@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Print where new work runs: "local", or the peer's machine name.
+# Desktop: local, unless a game runs and the laptop is reachable.
+# Laptop: the desktop, unless it is unreachable or a game runs there.
+set -euo pipefail
+. "$(dirname -- "$(readlink -f -- "$0")")/../lib/common.sh"
+
+peer_state() {
+  [ -n "$HERDR_PEER" ] || { echo unreachable; return; }
+  hc exec --on "$HERDR_PEER" --timeout 25 'herdr-game-check 2>/dev/null || ~/.local/bin/herdr-game-check' 2>/dev/null \
+    | tail -1 || echo unreachable
+}
+
+if [ "$HERDR_ROLE" = desktop ]; then
+  if [ "$(herdr-game-check)" = busy ] && [ -n "$HERDR_PEER" ] \
+    && hc exec --on "$HERDR_PEER" --timeout 10 true >/dev/null 2>&1; then
+    echo "$HERDR_PEER"
+  else
+    echo local
+  fi
+else
+  case "$(peer_state)" in
+    free) echo "$HERDR_PEER" ;;
+    *) echo local ;;
+  esac
+fi
