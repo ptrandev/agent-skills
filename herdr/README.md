@@ -26,6 +26,7 @@ The setup has two machines:
 | `worker.md` | Rules added to every worker's system prompt. |
 | `systemd/` | Desktop services that start `hc` and the orchestrator at boot. |
 | `app-mods/pr-status/` | A Herdr app panel with the PR and CI state of each space. |
+| `app-layouts/phillip.json` | A copy of Herdr's `main` layout with Agents above Spaces in the sidebar. Herdr does not update copies, so compare it with `main` after app updates. |
 
 New worktrees copy the ignored files that the repo's `.worktreeinclude` lists. Without that file,
 they copy `.env*` files. This matches Conductor.

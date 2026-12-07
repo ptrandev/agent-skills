@@ -30,6 +30,11 @@ if [ "$role" = laptop ]; then
     m=${m%/}
     link "$m" "$HOME/.config/herdr-app/mods/$(basename -- "$m")"
   done
+  mkdir -p "$HOME/.config/herdr-app/layouts"
+  for l in "$src"/app-layouts/*.json; do
+    [ -f "$l" ] || continue
+    link "$l" "$HOME/.config/herdr-app/layouts/$(basename -- "$l")"
+  done
 fi
 
 if [ ! -f "$config/local.env" ]; then
