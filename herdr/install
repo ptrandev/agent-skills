@@ -23,6 +23,15 @@ for f in "$src"/bin/*; do
 done
 link "$src/worker.md" "$config/worker.md"
 
+if [ "$role" = laptop ]; then
+  mkdir -p "$HOME/.config/herdr-app/mods"
+  for m in "$src"/app-mods/*/; do
+    [ -d "$m" ] || continue
+    m=${m%/}
+    link "$m" "$HOME/.config/herdr-app/mods/$(basename -- "$m")"
+  done
+fi
+
 if [ ! -f "$config/local.env" ]; then
   sed "s/^HERDR_ROLE=.*/HERDR_ROLE=$role/" "$src/local.env.example" >"$config/local.env"
   echo "wrote $config/local.env: fill in HERDR_PEER and HERDR_SELF_ON_PEER"
