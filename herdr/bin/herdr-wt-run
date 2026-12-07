@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Run a worktree's dev server on a free port. Start it in an hc terminal:
+#   hc run --bg --name web-NAME --cwd PATH -- herdr-wt-run PATH [TASK]
+set -euo pipefail
+. "$(dirname -- "$(readlink -f -- "$0")")/../lib/common.sh"
+
+[ "$#" -ge 1 ] || { echo "usage: herdr-wt-run PATH [TASK]" >&2; exit 2; }
+path=$(CDPATH= cd -- "$1" && pwd)
+task=${2:-}
+repo=$(repo_name_of "$path") || die "$path is not a git checkout"
+load_repo_hooks "$repo" || die "no hooks file for $repo"
+
+hook=run
+[ -n "$task" ] && hook="run_$task"
+declare -F "$hook" >/dev/null || die "$repo has no $hook hook"
+
+# Ports step by 10, so a server can also use port+1 (an inspector, for example).
+port_free() { ! (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+port=""
+for p in $(seq 3100 10 3990); do
+  if port_free "$p" && port_free "$((p + 1))"; then port=$p; break; fi
+done
+[ -n "$port" ] || die "no free port between 3100 and 3991"
+
+export HERDR_PORT=$port CONDUCTOR_PORT=$port
+echo "herdr-wt-run: $repo $hook on port $port"
+cd "$path"
+"$hook"

@@ -1,0 +1,9 @@
+[Unit]
+Description=Restart the Herdr orchestrator agent if it stops
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

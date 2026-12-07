@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Run a worktree's archive hook, then remove the worktree. The branch is kept.
+set -euo pipefail
+. "$(dirname -- "$(readlink -f -- "$0")")/../lib/common.sh"
+
+[ "$#" -ge 1 ] || { echo "usage: herdr-wt-archive PATH [--force]" >&2; exit 2; }
+path=$(CDPATH= cd -- "$1" && pwd)
+force=()
+[ "${2:-}" = "--force" ] && force=(--force)
+
+repo=$(repo_name_of "$path") || die "$path is not a git checkout"
+branch=$(git -C "$path" branch --show-current)
+clone="$HERDR_GIT_ROOT/$repo"
+[ "$path" != "$(CDPATH= cd -- "$clone" && pwd)" ] || die "refusing to archive the main clone"
+
+if load_repo_hooks "$repo" && declare -F archive >/dev/null; then
+  echo "running $repo archive"
+  (cd "$path" && archive) || echo "archive hook failed; continuing" >&2
+fi
+
+git -C "$clone" worktree remove ${force[@]+"${force[@]}"} "$path"
+echo "removed $path (branch $branch kept)"

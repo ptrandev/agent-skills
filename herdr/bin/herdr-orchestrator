@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Start the orchestrator, or show it if it already runs. It resumes its last conversation.
+#   herdr-orchestrator           start or focus
+#   herdr-orchestrator --ensure  start only if missing (for systemd and scripts)
+set -euo pipefail
+. "$(dirname -- "$(readlink -f -- "$0")")/../lib/common.sh"
+
+dir="$HOME/.herdr/orchestrator"
+profile="$HOME/.claude-work"
+mkdir -p "$dir"
+
+if state=$(hc get orchestrator --json 2>/dev/null) && printf '%s' "$state" | grep -q '"state":"live"'; then
+  if [ "${1:-}" != --ensure ] && command -v herdr-app >/dev/null; then
+    herdr-app do agent.focus --terminal orchestrator >/dev/null 2>&1 || true
+  fi
+  echo "orchestrator already runs"
+  exit 0
+fi
+hc rm orchestrator >/dev/null 2>&1 || true
+
+# Claude stores a folder's sessions under projects/<the path with / and . replaced by ->.
+slug=$(printf '%s' "$dir" | sed 's#[/.]#-#g')
+resume=()
+if ls "$profile/projects/$slug"/*.jsonl >/dev/null 2>&1; then
+  resume=(--continue)
+fi
+
+hc run --bg --json --name orchestrator --cwd "$dir" --no-parent --outlive-parent \
+  --label herdr.space=orchestrator --label herdr.tab=orchestrator-main --label herdr.pinned=1 -- \
+  env CLAUDE_CONFIG_DIR="$profile" claude --model "$HERDR_ORCHESTRATOR_MODEL" \
+  --permission-mode auto --name orchestrator ${resume[@]+"${resume[@]}"} "/orchestrator"

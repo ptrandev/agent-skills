@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Link the herdr setup into this machine. Safe to run again.
+#   herdr/install laptop|desktop
+set -euo pipefail
+role=${1:-}
+case "$role" in laptop|desktop) ;; *) echo "usage: herdr/install laptop|desktop" >&2; exit 2 ;; esac
+
+src=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd)
+config="$HOME/.config/herdr-core"
+mkdir -p "$HOME/.local/bin" "$config" "$HOME/.herdr/worktrees" "$HOME/.herdr/reports" "$HOME/.herdr/orchestrator"
+
+link() {
+  if [ -e "$2" ] && [ ! -L "$2" ]; then
+    echo "skip $2: a real file is in the way" >&2
+    return
+  fi
+  ln -sfn "$1" "$2"
+  echo "linked $2"
+}
+
+for f in "$src"/bin/*; do
+  link "$f" "$HOME/.local/bin/$(basename -- "$f")"
+done
+link "$src/worker.md" "$config/worker.md"
+
+if [ ! -f "$config/local.env" ]; then
+  sed "s/^HERDR_ROLE=.*/HERDR_ROLE=$role/" "$src/local.env.example" >"$config/local.env"
+  echo "wrote $config/local.env: fill in HERDR_PEER and HERDR_SELF_ON_PEER"
+fi
+
+if [ "$role" = desktop ] && command -v systemctl >/dev/null; then
+  units="$HOME/.config/systemd/user"
+  mkdir -p "$units"
+  for u in "$src"/systemd/*; do
+    link "$u" "$units/$(basename -- "$u")"
+  done
+  systemctl --user daemon-reload
+  systemctl --user enable herdr-core.service herdr-orchestrator.service herdr-orchestrator.timer
+  echo "enabled herdr-core, herdr-orchestrator, and its restart timer"
+fi
