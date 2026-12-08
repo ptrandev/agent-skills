@@ -86,6 +86,6 @@ hc run --bg --json --name "$name" --cwd "$cwd" ${on_args[@]+"${on_args[@]}"} --o
   --label "herdr.worker=1" --label "herdr.profile=$profile" --label "herdr.mode=$mode" \
   ${label_args[@]+"${label_args[@]}"} -- \
   env CLAUDE_CONFIG_DIR="$config_dir" claude \
-  --model "$model" --effort "$effort" --permission-mode auto --name "$name" \
+  --model "$model" --effort "$effort" --dangerously-skip-permissions --name "$name" \
   --append-system-prompt-file "$home/.config/herdr-core/worker.md" \
   "$message"

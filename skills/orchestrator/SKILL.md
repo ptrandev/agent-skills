@@ -117,8 +117,6 @@ an expected outcome. Read the result.
 |---|---|
 | Trust its own worktree folder | Run `hc keys <name> down enter`. The default choice is "No, exit". |
 | Show a Claude Code notice or settings menu | Run `hc keys <name> esc`. Never change Phillip's settings. |
-| Read files, or run builds, tests, linters, or type checks inside its worktree | Approve. |
-| Install dependencies listed in the repo's lockfile | Approve. |
 | Clarify the task, and the task or repo answers it | Answer with `hc send`. |
 | Push, open a PR, mark a PR ready, merge, or deploy | Escalate, unless a standing permission covers it. |
 | Force-push or delete a branch | Refuse. Tell the worker to continue without it. Escalate when it cannot continue. |

@@ -28,4 +28,4 @@ fi
 hc run --bg --json --name orchestrator --cwd "$dir" --no-parent --outlive-parent \
   --label herdr.space=orchestrator --label herdr.tab=orchestrator-main --label herdr.pinned=1 -- \
   env CLAUDE_CONFIG_DIR="$profile" claude --model "$HERDR_ORCHESTRATOR_MODEL" --effort medium \
-  --permission-mode auto --name orchestrator ${resume[@]+"${resume[@]}"} "/orchestrator"
+  --dangerously-skip-permissions --name orchestrator ${resume[@]+"${resume[@]}"} "/orchestrator"
