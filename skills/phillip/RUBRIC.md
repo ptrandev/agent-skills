@@ -90,6 +90,18 @@ table before writing a finding.
   write treated as success.
 - Comments: inaccurate code comments (the comment lies about what the code does).
 - Encoding: regex edge cases, UTF-16 / emoji / grapheme slicing.
+- Implicit state machine (MEDIUM): two or more booleans or flags change together to describe
+  one lifecycle (loading, streaming, stopping, retrying, open overlays), or a ternary over
+  several flags derives a phase. The flags allow impossible combinations. Require one status
+  union and one transition function. Require an exhaustive `switch` that ends in `assertNever`,
+  so the compiler flags every unhandled status. Independent toggles are fine. Do not flag them.
+
+  ```ts
+  // bad: three flags, eight combinations, four are legal
+  const [loading, streaming, stopping] = ...; const phase = stopping ? 'stop' : streaming ? 'live' : 'idle'
+  // good: one status, one transition function
+  type Status = 'idle' | 'loading' | 'streaming' | 'stopping'; const next = (s: Status, e: Event): Status => ...
+  ```
 
 ## Things Phillip does NOT do (so do not do them either)
 
