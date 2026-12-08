@@ -1,0 +1,6 @@
+# Python bytecode from checking herdr-show
+__pycache__/
+
+# Editor typings that the Herdr app writes into each mod folder
+app-mods/*/jsconfig.json
+app-mods/*/*.d.ts

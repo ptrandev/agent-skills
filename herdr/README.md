@@ -27,7 +27,7 @@ The setup has two machines:
 | `worker.md` | Rules added to every worker's system prompt. |
 | `systemd/` | Desktop services that start `hc` and the orchestrator at boot. |
 | `app-mods/pr-status/` | A Herdr app panel with the PR and CI state of each space. |
-| `app-mods/media/` | Opens image and video paths that you Cmd-click in a terminal. |
+| `app-mods/media/` | A viewer pane for images and videos. It opens the paths that you Cmd-click in a terminal. |
 | `app-layouts/phillip.json` | A copy of Herdr's `main` layout with Agents above Spaces in the sidebar. Herdr does not update copies, so compare it with `main` after app updates. |
 
 New worktrees copy the ignored files that the repo's `.worktreeinclude` lists. Without that file,
@@ -96,22 +96,29 @@ its space. Click the PR number to open the PR in the browser.
 
 ## Images and videos
 
-Cmd-click an image path in any terminal to show the image in a pane to the right. Cmd-click a
-video path to play it in the Mac's default player. The mod first copies a video from the desktop to
-`~/Library/Caches/herdr-media`.
+Cmd-click an image or video path in any terminal, on either machine. The `media` mod opens a
+viewer pane to the right, inside the Herdr app.
 
-To show a file from an agent or a shell, run this command:
+- An image fits the pane. Use Fit, −, 1:1 and +, or Cmd-scroll, to zoom. Preview opens the file.
+- A video plays as an animated preview without sound. QuickTime opens the original.
+- A video longer than 30 seconds or larger than 200 MB opens in QuickTime instead, because the app
+  keeps every preview frame in memory. `VIDEO_MAX_SECONDS` and `VIDEO_MAX_BYTES` in
+  `bin/herdr-show` set these limits.
+
+To show a file from an agent or a shell, run this command on either machine:
 
 ```sh
 herdr-show path/to/screenshot.png
 ```
 
-It opens a viewer pane beside the terminal that ran it. In the viewer, `q` closes the pane, `o`
-opens the file in Preview or QuickTime on the laptop, and `r` draws the image again.
-The viewer draws PNG files on both machines. Other image formats need `sips` or `ffmpeg`, so on the
-desktop use PNG. A video pane shows the first frame when `ffmpeg` is installed. On the desktop, the
-video pane prints the path for you to Cmd-click.
+It opens the same viewer pane beside the terminal that ran it. On the desktop, it asks the laptop
+through `hc`, with `HERDR_PEER` and `HERDR_SELF_ON_PEER` from `local.env`.
 
-The viewer runs on the machine that has the file, so `herdr/install` must link `herdr-show` on
-both machines. If `herdr-show` is missing on that machine, a Cmd-click opens the image in Preview
-and shows a warning. The `link_handlers` entry in `app-layouts/phillip.json` turns on the mod.
+The laptop does the work with `herdr-show --prepare`. It copies the file into
+`~/.config/herdr-app/data/media/cache`, and `ffmpeg` turns a video into an animated GIF there.
+Only the laptop needs `ffmpeg`. Each new file removes cached files older than 3 days, then the
+oldest files until the cache is under 1 GiB.
+
+If the app cannot open the pane, `herdr-show` opens a terminal pane that draws the file with Kitty
+graphics. In that pane, `q` closes it, `o` opens the file on the Mac, and `r` draws it again.
+The `link_handlers` entry in `app-layouts/phillip.json` turns on the mod.

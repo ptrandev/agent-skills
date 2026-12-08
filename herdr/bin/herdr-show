@@ -1,18 +1,33 @@
 #!/usr/bin/env python3
 """Show an image or video to Phillip in a Herdr pane.
 
-  herdr-show FILE         open a viewer pane beside this terminal (inside Herdr)
-  herdr-show --here FILE  draw FILE in this terminal and wait for a key
+  herdr-show FILE         open a viewer pane beside this terminal
+  herdr-show --here FILE  draw FILE in this terminal with Kitty graphics
 
-Images draw with Kitty graphics. A video shows its first frame (needs ffmpeg).
-Keys in the viewer: q, Esc or Enter close it. o opens the file in the macOS
-default app (Preview, QuickTime). r draws again.
+The viewer pane is the `media` mod in the Herdr app on the laptop. If the app
+cannot open it, a terminal pane draws the file with Kitty graphics instead.
+
+Laptop-only modes, used by the mod and by the desktop:
+  herdr-show --split [--from MACHINE] [--terminal T] FILE
+  herdr-show --prepare [--from MACHINE] FILE    print the mod's props as JSON
 """
-import base64, fcntl, os, shutil, signal, struct, subprocess, sys, tempfile, termios, tty, json
+import base64, fcntl, hashlib, json, os, shutil, signal, struct, subprocess, sys, tempfile, termios, time, tty
 
 VIDEO = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
 IMAGE = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic"}
 MAC = sys.platform == "darwin"
+HOME = os.path.expanduser("~")
+BIN = os.path.join(HOME, ".local/bin/herdr-show")
+APP_HOME = os.environ.get("HERDR_APP_HOME") or os.path.join(HOME, ".config/herdr-app")
+CACHE_REL = "data/media/cache"  # image() paths are relative to APP_HOME
+CACHE_DAYS = 3  # Delete cached files older than this.
+CACHE_MAX_BYTES = 1 << 30  # Then delete the oldest until the cache is under 1 GiB.
+# A video plays in Herdr as an animated GIF, which the app decodes into memory whole.
+# Longer or larger videos open in QuickTime instead.
+VIDEO_MAX_SECONDS = 30
+VIDEO_MAX_BYTES = 200 << 20
+PREVIEW_FPS = 12
+PREVIEW_WIDTH = 960
 
 
 def die(msg):
@@ -20,25 +35,185 @@ def die(msg):
     sys.exit(1)
 
 
-def open_pane(path):
-    """Start `herdr-show --here` in a new pane in the caller's Herdr tab."""
+def kind_of(path):
+    ext = os.path.splitext(path)[1].lower()
+    return "video" if ext in VIDEO else "image" if ext in IMAGE else None
+
+
+def local_env():
+    env = {}
+    try:
+        for line in open(os.path.join(HOME, ".config/herdr-core/local.env")):
+            key, sep, value = line.strip().partition("=")
+            if sep and not key.startswith("#"):
+                env[key] = value.strip("'\"")
+    except OSError:
+        pass
+    return env
+
+
+def run(argv, **kw):
+    return subprocess.run(argv, capture_output=True, text=True, **kw)
+
+
+# ---- Native viewer (laptop) ----
+
+def herdr_app():
+    return shutil.which("herdr-app") or (os.path.exists(os.path.join(HOME, ".local/bin/herdr-app")) and os.path.join(HOME, ".local/bin/herdr-app"))
+
+
+def split(path, machine, terminal):
+    """Open the media mod in a pane beside the terminal (app address, e.g. t5 or desktop/t5)."""
+    app = herdr_app()
+    if not app:
+        die("herdr-app is not on this machine")
+    pane = None
+    if terminal:
+        listing = run([app, "ls"])
+        if listing.returncode != 0:
+            die("the Herdr window is not running")
+        for space in json.loads(listing.stdout).get("spaces", []):
+            for tab in space.get("tabs", []):
+                for term in tab.get("terminals", []):
+                    if term.get("terminal") == terminal:
+                        pane = term.get("pane")
+    args = {"direction": "right", "mod": "media", "props": {"path": path, "machine": machine}}
+    if pane:
+        args["pane"] = pane
+    elif terminal:
+        die(f"terminal {terminal} has no pane in the Herdr window")
+    res = run([app, "do", "pane.split", json.dumps(args)])
+    if res.returncode != 0:
+        die(f"pane.split failed: {res.stdout.strip() or res.stderr.strip()}")
+    print(f"Showing {os.path.basename(path)} in a Herdr pane.")
+
+
+def sha(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()[:16]
+
+
+def clean_cache(cache):
+    now = time.time()
+    entries = []
+    for name in os.listdir(cache):
+        p = os.path.join(cache, name)
+        st = os.stat(p)
+        if now - st.st_mtime > CACHE_DAYS * 86400:
+            os.remove(p)
+        else:
+            entries.append((st.st_mtime, st.st_size, p))
+    total = sum(e[1] for e in entries)
+    for _, size, p in sorted(entries):
+        if total <= CACHE_MAX_BYTES:
+            break
+        os.remove(p)
+        total -= size
+
+
+def fetch(path, machine, cache):
+    """Return a local copy of path (in the cache when it is on another machine)."""
+    if not machine:
+        path = os.path.expanduser(path)
+        if not os.path.isfile(path):
+            die(f"no such file: {path}")
+        return path
+    tmp = os.path.join(cache, f".part-{os.getpid()}")
+    with open(tmp, "wb") as out:
+        cat = ["sh", "-c", 'exec cat "$HOME/$1"', "sh", path[2:]] if path.startswith("~/") else ["cat", path]
+        res = subprocess.run(["hc", "exec", "--on", machine, "--timeout", "600", "--", *cat],
+                             stdout=out, stderr=subprocess.PIPE, text=False)
+    if res.returncode != 0:
+        os.remove(tmp)
+        die(f"cannot copy {machine}:{path}: {res.stderr.decode(errors='replace').strip()}")
+    dest = os.path.join(cache, f"{sha(tmp)}-{os.path.basename(path)}")
+    os.replace(tmp, dest)
+    return dest
+
+
+def image_size(path):
+    with open(path, "rb") as f:
+        head = f.read(24)
+    if head[:8] == b"\x89PNG\r\n\x1a\n":
+        return struct.unpack(">II", head[16:24])
+    probe = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                 "-of", "json", path]) if shutil.which("ffprobe") else None
+    if probe and probe.returncode == 0:
+        s = json.loads(probe.stdout)["streams"][0]
+        return s["width"], s["height"]
+    return None, None
+
+
+def prepare(path, machine):
+    """Make the files the media mod shows, and return its view props."""
+    cache = os.path.join(APP_HOME, CACHE_REL)
+    os.makedirs(cache, exist_ok=True)
+    clean_cache(cache)
+    kind = kind_of(path)
+    if not kind:
+        die(f"not an image or video: {path}")
+    local = fetch(path, machine, cache)
+    origin = f"{machine}:{path}" if machine else path
+    props = {"name": os.path.basename(path), "origin": origin, "kind": kind, "open": local}
+    if kind == "image":
+        shown = local
+        if not local.startswith(cache + os.sep):
+            shown = os.path.join(cache, f"{sha(local)}-{os.path.basename(local)}")
+            if not os.path.exists(shown):
+                shutil.copyfile(local, shown)
+        os.utime(shown)
+        props["file"] = os.path.relpath(shown, APP_HOME)
+        props["width"], props["height"] = image_size(shown)
+        return props
+    if not shutil.which("ffprobe") or not shutil.which("ffmpeg"):
+        die("ffmpeg is not installed on the laptop")
+    probe = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                 "stream=width,height:format=duration", "-of", "json", local])
+    if probe.returncode != 0:
+        die(f"cannot read the video: {probe.stderr.strip()}")
+    info = json.loads(probe.stdout)
+    seconds = float(info.get("format", {}).get("duration") or 0)
+    size = os.path.getsize(local)
+    if seconds > VIDEO_MAX_SECONDS or size > VIDEO_MAX_BYTES:
+        subprocess.run(["open", "-a", "QuickTime Player", local])
+        props["external"] = (f"Opened in QuickTime: the video is {seconds:.0f} s and {size >> 20} MB. "
+                             f"Herdr plays videos up to {VIDEO_MAX_SECONDS} s and {VIDEO_MAX_BYTES >> 20} MB.")
+        return props
+    gif = os.path.join(cache, f"{sha(local)}-{PREVIEW_FPS}-{PREVIEW_WIDTH}.gif")
+    if not os.path.exists(gif):
+        vf = (f"fps={PREVIEW_FPS},scale='min({PREVIEW_WIDTH},iw)':-2:flags=lanczos,"
+              "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4")
+        res = run(["ffmpeg", "-loglevel", "error", "-y", "-i", local, "-vf", vf, "-loop", "0", gif + ".part.gif"])
+        if res.returncode != 0:
+            die(f"ffmpeg failed: {res.stderr.strip()}")
+        os.replace(gif + ".part.gif", gif)
+    os.utime(gif)
+    props["file"] = os.path.relpath(gif, APP_HOME)
+    props["width"], props["height"] = image_size(gif)
+    props["note"] = f"{seconds:.1f} s preview at {PREVIEW_FPS} fps, no sound. QuickTime plays the original."
+    return props
+
+
+# ---- Kitty graphics viewer (any machine) ----
+
+def open_kitty_pane(path):
+    """Start `herdr-show --here` in a new terminal pane in the caller's Herdr tab."""
     me = os.environ.get("HC_TERMINAL_ID")
-    labels = {}
-    if me and shutil.which("hc"):
-        got = subprocess.run(["hc", "get", "--json", me], capture_output=True, text=True)
-        if got.returncode == 0:
-            labels = json.loads(got.stdout).get("labels") or {}
+    if not me or not shutil.which("hc"):
+        return False
+    got = run(["hc", "get", "--json", me])
+    labels = json.loads(got.stdout).get("labels") or {} if got.returncode == 0 else {}
     if "herdr.space" not in labels:
         return False
     argv = ["hc", "run", "--bg", "--rm", "--no-parent", "--name", f"show-{os.getpid()}",
-            "--cwd", os.path.dirname(path),
-            "--label", f"herdr.space={labels['herdr.space']}"]
+            "--cwd", os.path.dirname(path), "--label", f"herdr.space={labels['herdr.space']}"]
     if "herdr.tab" in labels:
         argv += ["--label", f"herdr.tab={labels['herdr.tab']}"]
-    argv += [os.path.abspath(sys.argv[0]), "--here", path]
-    subprocess.run(argv, check=True, stdout=subprocess.DEVNULL)
-    print(f"Showing {path} in a Herdr pane beside this terminal.")
-    return True
+    argv += [BIN if os.path.exists(BIN) else os.path.abspath(sys.argv[0]), "--here", path]
+    return run(argv).returncode == 0
 
 
 def png_size(data):
@@ -98,19 +273,18 @@ def draw(png, title, footer):
 
 
 def show_here(path):
-    kind = "video" if os.path.splitext(path)[1].lower() in VIDEO else "image"
+    kind = kind_of(path)
     with tempfile.TemporaryDirectory() as tmp:
         png = to_png(path, kind, tmp)
     keys = "q close" + (" · o open in " + ("QuickTime" if kind == "video" else "Preview") if MAC else "") + " · r redraw"
     if kind == "video":
         note = "video, first frame. " if png else "video (no ffmpeg here for a preview). "
-        footer = note + ("Press o to play. " if MAC else "Cmd-click the path above to play it on the laptop. ") + keys
+        footer = note + ("Press o to play. " if MAC else "Cmd-click the path above to play it in Herdr. ") + keys
     elif png:
         footer = keys
     else:
         footer = "cannot convert this image to PNG here. " + keys
-    title = path
-    redraw = lambda *_: draw(png, title, footer)
+    redraw = lambda *_: draw(png, path, footer)
     signal.signal(signal.SIGWINCH, redraw)
     sys.stdout.write("\x1b[?25l")
     redraw()
@@ -135,21 +309,61 @@ def show_here(path):
         sys.stdout.flush()
 
 
+# ---- Entry ----
+
+def show(path):
+    """Agent entry: native pane on the laptop, else a Kitty pane, else draw here."""
+    me = os.environ.get("HC_TERMINAL_ID")
+    if MAC and herdr_app():
+        res = run([BIN if os.path.exists(BIN) else sys.argv[0], "--split", "--terminal", me or "", path])
+    else:
+        env = local_env()
+        peer, self_name = env.get("HERDR_PEER"), env.get("HERDR_SELF_ON_PEER")
+        res = None
+        if peer and self_name and me:
+            res = run(["hc", "exec", "--on", peer, "--", "sh", "-c", 'exec "$HOME/.local/bin/herdr-show" "$@"', "sh",
+                       "--split", "--from", self_name, "--terminal", f"{self_name}/{me}", path])
+    if res and res.returncode == 0:
+        print(res.stdout.strip())
+        return
+    if res:
+        print(f"herdr-show: native viewer failed ({(res.stderr or res.stdout).strip()}); using a terminal pane.",
+              file=sys.stderr)
+    if open_kitty_pane(path):
+        print(f"Showing {path} in a Herdr terminal pane beside this terminal.")
+    else:
+        show_here(path)
+
+
 def main():
     args = sys.argv[1:]
-    here = "--here" in args
-    args = [a for a in args if a != "--here"]
-    if len(args) != 1 or args[0] in ("-h", "--help"):
+    if not args or args[0] in ("-h", "--help"):
         print(__doc__.strip())
-        sys.exit(0 if args and args[0] in ("-h", "--help") else 2)
-    path = os.path.abspath(os.path.expanduser(args[0]))
-    if not os.path.isfile(path):
-        die(f"no such file: {path}")
-    ext = os.path.splitext(path)[1].lower()
-    if ext not in IMAGE | VIDEO:
+        sys.exit(0 if args else 2)
+    opts, rest = {}, []
+    while args:
+        a = args.pop(0)
+        if a in ("--here", "--split", "--prepare"):
+            opts["mode"] = a
+        elif a in ("--from", "--terminal"):
+            opts[a] = args.pop(0) if args else die(f"{a} needs a value")
+        else:
+            rest.append(a)
+    if len(rest) != 1:
+        die("give exactly one file")
+    machine = opts.get("--from") or None
+    path = rest[0] if machine else os.path.abspath(os.path.expanduser(rest[0]))
+    if not kind_of(path):
         die(f"not an image or video: {path}")
-    if here or not open_pane(path):
-        show_here(path)
+    mode = opts.get("mode")
+    if mode == "--prepare":
+        print(json.dumps(prepare(path, machine)))
+    elif mode == "--split":
+        split(path, machine, opts.get("--terminal") or None)
+    else:
+        if not os.path.isfile(path):
+            die(f"no such file: {path}")
+        show_here(path) if mode == "--here" else show(path)
 
 
 if __name__ == "__main__":
