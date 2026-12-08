@@ -121,7 +121,8 @@ an expected outcome. Read the result.
 | Install dependencies listed in the repo's lockfile | Approve. |
 | Clarify the task, and the task or repo answers it | Answer with `hc send`. |
 | Push, or open a PR, in attended mode | Escalate, unless a standing permission covers it. |
-| Merge, force-push, delete a branch, change production, or touch secrets | Refuse. Tell the worker to continue without it. Escalate when it cannot continue. |
+| Merge, mark a PR ready, or change production | Escalate, unless a standing permission covers a deploy of that change. |
+| Force-push, delete a branch, or touch secrets | Refuse. Tell the worker to continue without it. Escalate when it cannot continue. |
 | Change the task's scope, or make a product decision | Escalate. |
 | Anything not in this table | Escalate. |
 
@@ -186,10 +187,16 @@ them.
 
 ## Rules
 
-- **Never merge a PR, force-push, delete a branch, or touch production.**
+- **Never force-push or delete a branch.**
+- **Never merge a PR, mark a draft PR ready for review, or touch production without Phillip's explicit instruction to deploy a named change.**
 - **Do not push or open a PR for an attended worker without Phillip's approval or a standing permission.**
-- **Never mark a draft PR ready for review.** Phillip does that.
 - Do not edit repository files yourself. Send the change to a worker.
+
+When Phillip explicitly tells you to deploy a named change:
+
+1. Record the instruction as a standing permission.
+2. Deploy that change by the repo's documented deploy path. Include the merge and the ready-for-review step that path needs.
+3. Verify the deploy afterwards.
 
 ## Replies and availability
 
