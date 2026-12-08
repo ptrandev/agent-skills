@@ -185,7 +185,10 @@ Close setup, review, and helper terminals (`hc rm`) as soon as they finish.
    `~/.herdr/reports/<name>/`.
 2. Run `hc kill <name>`, then `hc rm <name>`.
 3. Run `herdr-wt-archive <path>` on the worker's machine, through `hc run`. It keeps the branch.
-4. Mark the worker `archived` in the ledger.
+4. Close the worker's space in the Herdr window, on the machine that runs the window:
+   `herdr-app do space.close '{"id":"<machine>/w-<name>","confirmed":true}'`. Then run
+   `herdr-app ls` and close every other space with no terminals.
+5. Mark the worker `archived` in the ledger.
 
 Ask Phillip only when the worker has uncommitted or unpushed work.
 
