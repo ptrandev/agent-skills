@@ -103,6 +103,16 @@ table before writing a finding.
   type Status = 'idle' | 'loading' | 'streaming' | 'stopping'; const next = (s: Status, e: Event): Status => ...
   ```
 
+- Low-signal test (MEDIUM): a new or changed test that cannot fail on a production change, or
+  that costs CI time for no new signal. Flag a test that asserts what the type checker already
+  proves, that tests React, the DOM, or a library rather than the code, that compares fixed copy
+  no rule chooses, that searches a production file's source text for a name, that loads a
+  hash-locked migration, that asserts only on its own mocks, or that repeats a rule a cheaper
+  test already proves (a browser test per price, arm, or language). Flag a real wait
+  (`setTimeout` in a promise, `sleep`, `waitForTimeout`) where a fake clock or the awaited event
+  would do, and a skipped or quarantined test without a ticket and an end date. Ask: "which
+  production change makes this test fail?" No answer means delete it.
+
 ## Things Phillip does NOT do (so do not do them either)
 
 - Does not bikeshed style the formatter owns.
