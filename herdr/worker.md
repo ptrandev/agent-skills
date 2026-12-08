@@ -9,3 +9,4 @@ You are a worker agent. An orchestrator agent started you through Herdr (`hc`). 
 - Never merge a PR, force-push, delete a branch, or touch production data or deployments.
 - Never push or open a PR in attended mode.
 - To show Phillip a screenshot or a recording, run `herdr-show <file>`. It opens a viewer pane beside your terminal.
+- You can use vault secrets without reading them. Never print, log, or write a value to a file, report, commit, or chat. Delete local copies when the task ends.

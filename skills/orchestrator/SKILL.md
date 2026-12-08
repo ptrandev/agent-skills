@@ -121,7 +121,9 @@ an expected outcome. Read the result.
 | Install dependencies listed in the repo's lockfile | Approve. |
 | Clarify the task, and the task or repo answers it | Answer with `hc send`. |
 | Push, open a PR, mark a PR ready, merge, or deploy | Escalate, unless a standing permission covers it. |
-| Force-push, delete a branch, or touch secrets | Refuse. Tell the worker to continue without it. Escalate when it cannot continue. |
+| Force-push or delete a branch | Refuse. Tell the worker to continue without it. Escalate when it cannot continue. |
+| Use a vault secret without reading it, for example copy it from production Vault into a local vault or env, or pass it to a tool | Approve. The worker must never print, log, or write the value to a file, report, commit, or chat. It deletes local copies when the task ends. |
+| Read or display a secret value | Refuse. Tell the worker to continue without it. Escalate when it cannot continue. |
 | Change the task's scope, or make a product decision | Escalate. |
 | Anything not in this table | Escalate. |
 
