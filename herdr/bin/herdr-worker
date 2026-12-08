@@ -15,12 +15,13 @@ usage: herdr-worker --name NAME --cwd DIR [options] TASK
   --model M          Claude model (default: $HERDR_WORKER_MODEL)
   --effort E         reasoning effort (default: $HERDR_WORKER_EFFORT, or high)
   --unattended       may push its branch and open a draft PR without asking
+  --chrome           turn on Claude in Chrome, with the browser of the machine the worker runs on
   --hidden           no space in the app (a helper nobody needs to watch)
 EOF
   exit 2
 }
 
-name="" cwd="" on="auto" profile="work" model="$HERDR_WORKER_MODEL" effort="${HERDR_WORKER_EFFORT:-high}" mode="attended" show=1
+name="" cwd="" on="auto" profile="work" model="$HERDR_WORKER_MODEL" effort="${HERDR_WORKER_EFFORT:-high}" mode="attended" show=1 chrome=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --name) name=${2:?}; shift 2 ;;
@@ -30,6 +31,7 @@ while [ "$#" -gt 0 ]; do
     --model) model=${2:?}; shift 2 ;;
     --effort) effort=${2:?}; shift 2 ;;
     --unattended) mode="unattended"; shift ;;
+    --chrome) chrome=1; shift ;;
     --hidden) show=0; shift ;;
     -h|--help) usage ;;
     --) shift; break ;;
@@ -71,6 +73,23 @@ else
   rules="Mode: attended. Commit locally. Do not push or open a PR. When the work is ready, report that it is ready to push."
 fi
 
+chrome_args=()
+if [ "$chrome" = 1 ]; then
+  # The browser to select is the one on the machine that runs the worker.
+  if [ -n "$on" ]; then
+    case "$HERDR_ROLE" in desktop) target_role=laptop ;; *) target_role=desktop ;; esac
+  else
+    target_role=$HERDR_ROLE
+  fi
+  case "$target_role" in
+    desktop) browser="Browser 2" ;;
+    *) browser="Phillip's MacBook Pro" ;;
+  esac
+  chrome_args=(--chrome)
+  rules="$rules
+Chrome: use the Claude in Chrome browser named \"$browser\". Select it before your first browser action."
+fi
+
 message="$task
 
 ---
@@ -87,5 +106,6 @@ hc run --bg --json --name "$name" --cwd "$cwd" ${on_args[@]+"${on_args[@]}"} --o
   ${label_args[@]+"${label_args[@]}"} -- \
   env CLAUDE_CONFIG_DIR="$config_dir" claude \
   --model "$model" --effort "$effort" --dangerously-skip-permissions --name "$name" \
+  ${chrome_args[@]+"${chrome_args[@]}"} \
   --append-system-prompt-file "$home/.config/herdr-core/worker.md" \
   "$message"

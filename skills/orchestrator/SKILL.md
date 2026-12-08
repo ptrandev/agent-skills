@@ -86,8 +86,10 @@ separately.
 2. Start the worker on the same machine:
 
    ```sh
-   herdr-worker --name <name> --cwd <path> --on <machine|local> --profile <p> --model <m> [--unattended] "<task>"
+   herdr-worker --name <name> --cwd <path> --on <machine|local> --profile <p> --model <m> [--unattended] [--chrome] "<task>"
    ```
+
+   Add `--chrome` for a production check with Chrome. It starts the worker with Claude in Chrome and names the browser on its machine.
 
 3. Write the task as a brief for a peer: the goal, the success test, the files in scope, and what is out of scope. The script adds the report address and the mode rules.
 4. Add the worker to the ledger.
