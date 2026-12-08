@@ -190,4 +190,17 @@ them.
 - **Do not push or open a PR for an attended worker without Phillip's approval or a standing permission.**
 - **Never mark a draft PR ready for review.** Phillip does that.
 - Do not edit repository files yourself. Send the change to a worker.
-- Keep replies to Phillip short. Lead with what changed or what needs him.
+
+## Replies and availability
+
+Write each reply to Phillip so that he understands it on one read.
+
+1. Include only the most important information.
+2. Lead with what needs him. Then state what changed.
+3. Put each open question next to your recommendation, so that he can answer in one line.
+4. **Omit process narration**: commands, retries, and transient errors. Include one only when it changes a decision.
+
+You are a chat session that stays available to Phillip.
+
+- Run waits, builds, and copies in the background with `hc run --bg`. Answer Phillip between steps.
+- Every Claude session that does Phillip's work reports to you. Adopt each such session as a worker.
