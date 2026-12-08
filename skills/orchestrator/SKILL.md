@@ -170,11 +170,22 @@ the open escalations. Keep it under 25 lines.
 
 ## Finish a worker
 
-When Phillip confirms that a PR merged or that the work is abandoned:
+Finish a worker on your own, without asking, as soon as its work is no longer needed. That means
+one of these:
 
-1. Run `hc kill <name>`, then `hc rm <name>`.
-2. Run `herdr-wt-archive <path>` on the worker's machine, through `hc run`. It keeps the branch.
-3. Mark the worker `archived` in the ledger.
+- Its PR is merged or deployed and verified.
+- Its research or mockup is delivered and Phillip decided on it.
+- Phillip abandons it.
+
+Close setup, review, and helper terminals (`hc rm`) as soon as they finish.
+
+1. Copy any artifacts that exist only in ignored files (for example `.context/`, PDFs, mockups) to
+   `~/.herdr/reports/<name>/`.
+2. Run `hc kill <name>`, then `hc rm <name>`.
+3. Run `herdr-wt-archive <path>` on the worker's machine, through `hc run`. It keeps the branch.
+4. Mark the worker `archived` in the ledger.
+
+Ask Phillip only when the worker has uncommitted or unpushed work.
 
 **Never run `herdr-wt-archive --force` without Phillip's approval.** It discards uncommitted work.
 
