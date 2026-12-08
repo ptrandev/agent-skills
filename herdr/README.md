@@ -113,4 +113,5 @@ desktop use PNG. A video pane shows the first frame when `ffmpeg` is installed. 
 video pane prints the path for you to Cmd-click.
 
 The viewer runs on the machine that has the file, so `herdr/install` must link `herdr-show` on
-both machines. The `link_handlers` entry in `app-layouts/phillip.json` turns on the mod.
+both machines. If `herdr-show` is missing on that machine, a Cmd-click opens the image in Preview
+and shows a warning. The `link_handlers` entry in `app-layouts/phillip.json` turns on the mod.
