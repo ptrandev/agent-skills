@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Show an image or video to Phillip in a Herdr pane.
+
+  herdr-show FILE         open a viewer pane beside this terminal (inside Herdr)
+  herdr-show --here FILE  draw FILE in this terminal and wait for a key
+
+Images draw with Kitty graphics. A video shows its first frame (needs ffmpeg).
+Keys in the viewer: q, Esc or Enter close it. o opens the file in the macOS
+default app (Preview, QuickTime). r draws again.
+"""
+import base64, fcntl, os, shutil, signal, struct, subprocess, sys, tempfile, termios, tty, json
+
+VIDEO = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
+IMAGE = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic"}
+MAC = sys.platform == "darwin"
+
+
+def die(msg):
+    print(f"herdr-show: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def open_pane(path):
+    """Start `herdr-show --here` in a new pane in the caller's Herdr tab."""
+    me = os.environ.get("HC_TERMINAL_ID")
+    labels = {}
+    if me and shutil.which("hc"):
+        got = subprocess.run(["hc", "get", "--json", me], capture_output=True, text=True)
+        if got.returncode == 0:
+            labels = json.loads(got.stdout).get("labels") or {}
+    if "herdr.space" not in labels:
+        return False
+    argv = ["hc", "run", "--bg", "--rm", "--no-parent", "--name", f"show-{os.getpid()}",
+            "--cwd", os.path.dirname(path),
+            "--label", f"herdr.space={labels['herdr.space']}"]
+    if "herdr.tab" in labels:
+        argv += ["--label", f"herdr.tab={labels['herdr.tab']}"]
+    argv += [os.path.abspath(sys.argv[0]), "--here", path]
+    subprocess.run(argv, check=True, stdout=subprocess.DEVNULL)
+    print(f"Showing {path} in a Herdr pane beside this terminal.")
+    return True
+
+
+def png_size(data):
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    return struct.unpack(">II", data[16:24])
+
+
+def to_png(path, kind, tmp):
+    """Return PNG bytes for the image, or for a video's first frame."""
+    if kind == "image" and path.lower().endswith(".png"):
+        return open(path, "rb").read()
+    out = os.path.join(tmp, "frame.png")
+    if kind == "video":
+        cmds = [["ffmpeg", "-loglevel", "error", "-y", "-i", path, "-frames:v", "1", out]]
+    else:
+        cmds = [["sips", "-s", "format", "png", path, "--out", out],
+                ["ffmpeg", "-loglevel", "error", "-y", "-i", path, "-frames:v", "1", out]]
+    for cmd in cmds:
+        if shutil.which(cmd[0]) and subprocess.run(cmd, capture_output=True).returncode == 0:
+            return open(out, "rb").read()
+    return None
+
+
+def term_size():
+    """Return (cols, rows, cell_w, cell_h) in characters and pixels."""
+    try:
+        rows, cols, xpx, ypx = struct.unpack("HHHH", fcntl.ioctl(sys.stdout, termios.TIOCGWINSZ, b"\0" * 8))
+    except OSError:
+        cols, rows = shutil.get_terminal_size()
+        xpx = ypx = 0
+    cw = xpx / cols if xpx and cols else 8.0
+    ch = ypx / rows if ypx and rows else 16.0
+    return cols, rows, cw, ch
+
+
+def draw(png, title, footer):
+    cols, rows, cw, ch = term_size()
+    out = ["\x1b_Ga=d,q=2\x1b\\", "\x1b[2J\x1b[H", title[: cols - 1], "\r\n"]
+    size = png_size(png) if png else None
+    if size:
+        w, h = size
+        box_c, box_r = max(cols - 1, 1), max(rows - 3, 1)
+        scale = min(box_c * cw / w, box_r * ch / h, 1.0 if cw > 8 or ch > 16 else 10.0)
+        c = max(1, min(box_c, round(w * scale / cw)))
+        r = max(1, min(box_r, round(h * scale / ch)))
+        data = base64.b64encode(png).decode()
+        chunks = [data[i:i + 4096] for i in range(0, len(data), 4096)]
+        for i, chunk in enumerate(chunks):
+            head = f"a=T,f=100,t=d,q=2,C=1,c={c},r={r}," if i == 0 else ""
+            more = 1 if i < len(chunks) - 1 else 0
+            out.append(f"\x1b_G{head}m={more};{chunk}\x1b\\")
+        out.append(f"\x1b[{r + 2};1H")
+    out.append(footer[: cols - 1])
+    sys.stdout.write("".join(out))
+    sys.stdout.flush()
+
+
+def show_here(path):
+    kind = "video" if os.path.splitext(path)[1].lower() in VIDEO else "image"
+    with tempfile.TemporaryDirectory() as tmp:
+        png = to_png(path, kind, tmp)
+    keys = "q close" + (" · o open in " + ("QuickTime" if kind == "video" else "Preview") if MAC else "") + " · r redraw"
+    if kind == "video":
+        note = "video, first frame. " if png else "video (no ffmpeg here for a preview). "
+        footer = note + ("Press o to play. " if MAC else "Cmd-click the path above to play it on the laptop. ") + keys
+    elif png:
+        footer = keys
+    else:
+        footer = "cannot convert this image to PNG here. " + keys
+    title = path
+    redraw = lambda *_: draw(png, title, footer)
+    signal.signal(signal.SIGWINCH, redraw)
+    sys.stdout.write("\x1b[?25l")
+    redraw()
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setcbreak(fd)
+        while True:
+            try:
+                key = os.read(fd, 1)
+            except InterruptedError:
+                continue
+            if key in (b"q", b"Q", b"\x1b", b"\r", b"\n", b""):
+                break
+            if key == b"o" and MAC:
+                subprocess.run(["open", path])
+            if key == b"r":
+                redraw()
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        sys.stdout.write("\x1b_Ga=d,q=2\x1b\\\x1b[2J\x1b[H\x1b[?25h")
+        sys.stdout.flush()
+
+
+def main():
+    args = sys.argv[1:]
+    here = "--here" in args
+    args = [a for a in args if a != "--here"]
+    if len(args) != 1 or args[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        sys.exit(0 if args and args[0] in ("-h", "--help") else 2)
+    path = os.path.abspath(os.path.expanduser(args[0]))
+    if not os.path.isfile(path):
+        die(f"no such file: {path}")
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in IMAGE | VIDEO:
+        die(f"not an image or video: {path}")
+    if here or not open_pane(path):
+        show_here(path)
+
+
+if __name__ == "__main__":
+    main()

@@ -21,11 +21,13 @@ The setup has two machines:
 | `bin/herdr-wt-archive` | Runs the repo's archive hook and removes the worktree. The branch stays. |
 | `bin/herdr-place` | Prints where new work runs. |
 | `bin/herdr-game-check` | Prints `busy` while a game runs on the desktop. |
+| `bin/herdr-show` | Shows an image or a video in a Herdr pane. |
 | `bin/herdr-ssh-wsl`, `bin/herdr-wsl-exec` | Let `hc` on the laptop reach WSL through Windows OpenSSH. |
 | `repos/<repo>.sh` | Per-repo hooks: `setup`, `run`, `run_<name>`, and `archive`. |
 | `worker.md` | Rules added to every worker's system prompt. |
 | `systemd/` | Desktop services that start `hc` and the orchestrator at boot. |
 | `app-mods/pr-status/` | A Herdr app panel with the PR and CI state of each space. |
+| `app-mods/media/` | Opens image and video paths that you Cmd-click in a terminal. |
 | `app-layouts/phillip.json` | A copy of Herdr's `main` layout with Agents above Spaces in the sidebar. Herdr does not update copies, so compare it with `main` after app updates. |
 
 New worktrees copy the ignored files that the repo's `.worktreeinclude` lists. Without that file,
@@ -91,3 +93,24 @@ herdr-app do tab.new '{"name":"PRs","mod":"pr-status"}'
 The panel needs `gh` and a `gh auth login` on each machine that has a space. It runs `gh` at most
 once per minute for each folder, and only while the Herdr window is active. Click a row to select
 its space. Click the PR number to open the PR in the browser.
+
+## Images and videos
+
+Cmd-click an image path in any terminal to show the image in a pane to the right. Cmd-click a
+video path to play it in the Mac's default player. The mod first copies a video from the desktop to
+`~/Library/Caches/herdr-media`.
+
+To show a file from an agent or a shell, run this command:
+
+```sh
+herdr-show path/to/screenshot.png
+```
+
+It opens a viewer pane beside the terminal that ran it. In the viewer, `q` closes the pane, `o`
+opens the file in Preview or QuickTime on the laptop, and `r` draws the image again.
+The viewer draws PNG files on both machines. Other image formats need `sips` or `ffmpeg`, so on the
+desktop use PNG. A video pane shows the first frame when `ffmpeg` is installed. On the desktop, the
+video pane prints the path for you to Cmd-click.
+
+The viewer runs on the machine that has the file, so `herdr/install` must link `herdr-show` on
+both machines. The `link_handlers` entry in `app-layouts/phillip.json` turns on the mod.
