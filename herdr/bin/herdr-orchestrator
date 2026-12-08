@@ -3,7 +3,8 @@
 #   herdr-orchestrator           start or focus
 #   herdr-orchestrator --ensure  start only if missing (for systemd and scripts)
 set -euo pipefail
-. "$(dirname -- "$(readlink -f -- "$0")")/../lib/common.sh"
+here=$(dirname -- "$(readlink -f -- "$0")")
+. "$here/../lib/common.sh"
 
 dir="$HOME/.herdr/orchestrator"
 profile="$HOME/.claude-work"
@@ -27,5 +28,7 @@ fi
 
 hc run --bg --json --name orchestrator --cwd "$dir" --no-parent --outlive-parent \
   --label herdr.space=orchestrator --label herdr.tab=orchestrator-main --label herdr.pinned=1 -- \
-  env CLAUDE_CONFIG_DIR="$profile" claude --model "$HERDR_ORCHESTRATOR_MODEL" --effort medium \
+  env CLAUDE_CONFIG_DIR="$profile" CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1 \
+  claude --model "$HERDR_ORCHESTRATOR_MODEL" --effort medium \
+  --settings "$here/../orchestrator-settings.json" \
   --dangerously-skip-permissions --name orchestrator ${resume[@]+"${resume[@]}"} "/orchestrator"

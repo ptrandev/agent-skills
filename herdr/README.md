@@ -24,6 +24,7 @@ The setup has two machines:
 | `bin/herdr-show` | Shows an image or a video in a Herdr pane. |
 | `bin/herdr-ssh-wsl`, `bin/herdr-wsl-exec` | Let `hc` on the laptop reach WSL through Windows OpenSSH. |
 | `repos/<repo>.sh` | Per-repo hooks: `setup`, `run`, `run_<name>`, and `archive`. |
+| `orchestrator-settings.json` | Claude Code settings for the orchestrator only. They hide tool steps, recaps, spinner tips, and turn times. |
 | `worker.md` | Rules added to every worker's system prompt. |
 | `systemd/` | Desktop services that start `hc` and the orchestrator at boot. |
 | `app-mods/pr-status/` | A Herdr app panel with the PR and CI state of each space. |
