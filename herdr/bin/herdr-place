@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Print where new work runs: "local", or the peer's machine name.
-# Desktop: local, unless a game runs and the laptop is reachable.
+# Desktop: local, unless a game runs or the desktop is overloaded, and the laptop is reachable.
+# Overloaded: under HERDR_MIN_FREE_GB (default 8) of available memory, or a 1-minute load
+# above 1.5 times the CPU count.
 # Laptop: the desktop, unless it is unreachable or a game runs there.
 set -euo pipefail
 . "$(dirname -- "$(readlink -f -- "$0")")/../lib/common.sh"
@@ -11,8 +13,16 @@ peer_state() {
     | tail -1 || echo unreachable
 }
 
+overloaded() {
+  local free_gb load cpus
+  free_gb=$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)
+  load=$(cut -d' ' -f1 /proc/loadavg)
+  cpus=$(nproc)
+  [ "$free_gb" -lt "${HERDR_MIN_FREE_GB:-8}" ] || awk -v l="$load" -v c="$cpus" 'BEGIN { exit !(l > 1.5 * c) }'
+}
+
 if [ "$HERDR_ROLE" = desktop ]; then
-  if [ "$(herdr-game-check)" = busy ] && [ -n "$HERDR_PEER" ] \
+  if { [ "$(herdr-game-check)" = busy ] || overloaded; } && [ -n "$HERDR_PEER" ] \
     && hc exec --on "$HERDR_PEER" --timeout 10 true >/dev/null 2>&1; then
     echo "$HERDR_PEER"
   else
