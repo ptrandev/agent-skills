@@ -22,8 +22,13 @@ name=${HERDR_ORCHESTRATOR_NAME:-orchestrator}
 dir=${HERDR_ORCHESTRATOR_DIR:-$HOME/.herdr/orchestrator}
 profile="$HOME/.claude-work"
 mkdir -p "$dir"
+if command -v flock >/dev/null; then
+  exec 9>"$dir/launch.lock"
+  flock 9
+fi
 
-if state=$(hc get "$name" --json 2>/dev/null) && printf '%s' "$state" | grep -q '"state":"live"'; then
+state=$(hc get "$name" --json 2>/dev/null) || state='{}'
+if printf '%s' "$state" | grep -q '"state":"live"'; then
   if [ "$ensure" = 0 ] && command -v herdr-app >/dev/null; then
     herdr-app do agent.focus --terminal "$name" >/dev/null 2>&1 || true
   fi
@@ -31,17 +36,24 @@ if state=$(hc get "$name" --json 2>/dev/null) && printf '%s' "$state" | grep -q 
   exit 0
 fi
 
-# A takeover publishes its handoff before it stops the previous terminal.
-if [ -z "$agent" ] && [ "$ensure" = 1 ]; then
-  if [ -f "$dir/takeover.md" ]; then
-    agent=codex
-  elif [ -s "$dir/agent" ]; then
-    agent=$(cat "$dir/agent")
-  fi
+if [ -z "$agent" ] && [ -s "$dir/agent" ]; then
+  agent=$(cat "$dir/agent")
 fi
 agent=${agent:-$HERDR_AGENT}
 case "$agent" in claude|codex) ;; *) die "invalid orchestrator agent '$agent'" ;; esac
-hc rm "$name" >/dev/null 2>&1 || true
+
+# Read the previous labels before the controller removes its terminal record.
+labels=$(printf '%s' "$state" | python3 -c '
+import json, sys
+labels = json.load(sys.stdin).get("labels") or {}
+name = sys.argv[1]
+print(labels.get("herdr.space") or name)
+print(labels.get("herdr.tab") or name + "-main")' "$name")
+{ read -r space; read -r tab; } <<<"$labels"
+handoff=""
+if [ -f "$dir/takeover.md" ]; then
+  handoff="Read takeover.md before you act. Keep Phillip's latest task and every review gate."
+fi
 
 # Claude stores a folder's sessions and auto memory under projects/<the path with / and . replaced
 # by ->. Both agents use that memory folder, so the orchestrator keeps one memory.
@@ -54,7 +66,8 @@ if [ "$agent" = codex ]; then
   # When that session is gone, codex resume exits with an error, so start a new session.
   codex_args "$dir" medium
   CODEX_ARGS+=("\$orchestrator
-Before anything else, run: printf %s \"\$CODEX_THREAD_ID\" > codex-session")
+Before anything else, run: printf %s \"\$CODEX_THREAD_ID\" > codex-session
+$handoff")
   if [ -s "$dir/codex-session" ]; then
     command=(sh -c 'codex resume "$0" "$@" || exec codex "$@"' "$(cat "$dir/codex-session")" "${CODEX_ARGS[@]}")
   else
@@ -65,13 +78,18 @@ else
   if ls "$profile/projects/$slug"/*.jsonl >/dev/null 2>&1; then
     resume=(--continue)
   fi
+  prompt="/orchestrator"
+  if [ -n "$handoff" ]; then
+    prompt="$prompt $handoff"
+  fi
   command=(env CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1
     claude --model "$HERDR_ORCHESTRATOR_MODEL" --effort medium
     --settings "$here/../orchestrator-settings.json"
-    --dangerously-skip-permissions --name "$name" ${resume[@]+"${resume[@]}"} "/orchestrator")
+    --dangerously-skip-permissions --name "$name" ${resume[@]+"${resume[@]}"} "$prompt")
 fi
 
 hc run --bg --json --name "$name" --cwd "$dir" --no-parent --outlive-parent \
-  --label "herdr.space=$name" --label "herdr.tab=$name-main" --label herdr.pinned=1 -- \
+  --label "herdr.space=$space" --label "herdr.tab=$tab" \
+  --label "herdr.agent=$agent" --label herdr.pinned=1 -- \
   env CLAUDE_CONFIG_DIR="$profile" HERDR_MEMORY_DIR="$memory" "${command[@]}"
 printf '%s\n' "$agent" > "$dir/agent"
