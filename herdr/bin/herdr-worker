@@ -123,7 +123,7 @@ fi
 
 if [ "$agent" = codex ]; then
   # Codex reads no system prompt file, so the worker rules go in as developer instructions.
-  codex_args "$cwd"
+  codex_args "$cwd" high
   command=(codex "${CODEX_ARGS[@]}"
     -c "developer_instructions=$(toml_str "$(cat "$HERDR_SETUP_DIR/worker.md")")" "$message")
 else

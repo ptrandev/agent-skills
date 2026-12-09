@@ -52,7 +52,7 @@ mkdir -p "$memory"
 if [ "$agent" = codex ]; then
   # The orchestrator saves its Codex session id on start, so a restart resumes it by id.
   # When that session is gone, codex resume exits with an error, so start a new session.
-  codex_args "$dir"
+  codex_args "$dir" medium
   CODEX_ARGS+=("\$orchestrator
 Before anything else, run: printf %s \"\$CODEX_THREAD_ID\" > codex-session")
   if [ -s "$dir/codex-session" ]; then

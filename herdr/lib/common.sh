@@ -35,12 +35,12 @@ toml_str() {
   printf '"%s"' "$s"
 }
 
-# Fill CODEX_ARGS for a Codex session in folder $1.
+# Fill CODEX_ARGS for a Codex session in folder $1 with effort $2.
 # Codex must run with --no-daemon, or its commands run outside hc.
 # The projects table trusts the folder for this session only, so Codex shows no trust dialog.
 codex_args() {
-  local cwd=$1
-  CODEX_ARGS=(--no-daemon -m gpt-6.2-sol -c 'model_reasoning_effort="high"'
+  local cwd=$1 effort=$2
+  CODEX_ARGS=(--no-daemon -m gpt-6.2-sol -c "model_reasoning_effort=\"$effort\""
     --dangerously-bypass-approvals-and-sandbox
     -c "projects={$(toml_str "$cwd")={trust_level=\"trusted\"}}")
 }
