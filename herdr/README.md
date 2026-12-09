@@ -16,6 +16,7 @@ The setup has two machines:
 |---|---|
 | `bin/herdr-orchestrator` | Starts the orchestrator, or shows it when it already runs. It resumes the last conversation. |
 | `bin/herdr-worker` | Starts a Claude Code or Codex worker in its own space, on this machine or the other one. |
+| `bin/herdr-takeover` | Replaces a Claude Code worker or the orchestrator with Codex, for example when Claude usage runs out. |
 | `bin/herdr-wt-new` | Creates a worktree, copies ignored env files, and runs the repo's setup hook. |
 | `bin/herdr-wt-run` | Runs the repo's dev server on a free port (`HERDR_PORT`). |
 | `bin/herdr-wt-archive` | Runs the repo's archive hook and removes the worktree. The branch stays. |
@@ -26,7 +27,7 @@ The setup has two machines:
 | `repos/<repo>.sh` | Per-repo hooks: `setup`, `run`, `run_<name>`, and `archive`. |
 | `orchestrator-settings.json` | Claude Code settings for the orchestrator only. They hide tool steps, recaps, spinner tips, and turn times. |
 | `worker.md` | Rules added to every worker's system prompt. Codex gets them as developer instructions. |
-| `systemd/` | Desktop services that start `hc` and the orchestrator at boot. |
+| `systemd/` | Desktop services that start `hc` and the orchestrator at boot, and the takeover timer. |
 | `app-mods/pr-status/` | A Herdr app panel with the PR and CI state of each space. |
 | `app-mods/media/` | A viewer pane for images and videos. It opens the paths that you Cmd-click in a terminal. |
 | `app-layouts/phillip.json` | A copy of Herdr's `main` layout with Agents above Spaces in the sidebar. Herdr does not update copies, so compare it with `main` after app updates. |
@@ -98,6 +99,20 @@ To move everything to Codex, for example when Claude usage runs out:
 3. Run `herdr-orchestrator`.
 
 Running workers keep their agent. To move back, set `HERDR_AGENT=claude` and do steps 2 and 3.
+
+### Takeover
+
+`herdr-takeover <worker>` stops a Claude worker and starts a Codex worker in its worktree. The
+Codex worker keeps the name, mode, model tier, effort, and parent. It gets the original task and
+a file, `~/.herdr/reports/takeover-<name>.md`, with the worker's `.context/handoff.md`, its ledger
+row, the git state, the PR, and the end of the Claude screen. `herdr-takeover orchestrator`
+replaces the orchestrator, which then reads the ledger, its memory, and the old screen.
+`herdr-takeover --all` replaces every Claude session.
+
+`herdr-takeover --auto` finds each Claude session whose last screen lines show a usage-limit stop:
+"You've hit your limit", "Usage limit reached", or "Out of usage credits". It ignores the fast-mode
+limit, which only turns fast mode off. On the desktop, `herdr-takeover.timer` runs it every 5
+minutes, for the workers on both machines. `herdr-takeover --check <name>` tests one terminal.
 
 ## Daily use
 
