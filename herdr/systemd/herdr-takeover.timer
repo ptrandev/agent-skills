@@ -1,0 +1,9 @@
+[Unit]
+Description=Check every 5 minutes for Claude Code sessions at their usage limit
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

@@ -30,7 +30,9 @@ yourself.
 
 ## On start and after every restart
 
-On Codex, first read `$HERDR_MEMORY_DIR/MEMORY.md` and every file it lists.
+On Codex, first read `$HERDR_MEMORY_DIR/MEMORY.md` and every file it lists. If `takeover.md` is
+in your working folder, read it, then delete it. It holds the end of the replaced orchestrator's
+screen.
 
 1. Run `hc ls --json` and `hc machine ls`.
 2. Read the ledger. Create it from the template below if it is missing.
@@ -205,6 +207,20 @@ Close setup, review, and helper terminals (`hc rm`) as soon as they finish.
 Ask Phillip only when the worker has uncommitted or unpushed work.
 
 **Never run `herdr-wt-archive --force` without Phillip's approval.** It discards uncommitted work.
+
+## Takeover
+
+`herdr-takeover` replaces a Claude Code session with Codex. A Codex worker keeps the name,
+worktree, mode, model tier, and parent, and gets the original task and a handoff file.
+
+| When | Action |
+|---|---|
+| A Claude worker shows "You've hit your limit", "Usage limit reached", or "Out of usage credits" | Run `herdr-takeover <name>`. |
+| Phillip asks to move everything to Codex | Run `herdr-takeover --all`. |
+| After each takeover | Set the worker's `agent` to `codex` in the ledger. |
+
+On the desktop, `herdr-takeover.timer` runs `herdr-takeover --auto` every 5 minutes. It replaces each
+Claude session that shows a usage-limit stop, the orchestrator included.
 
 ## Placement
 

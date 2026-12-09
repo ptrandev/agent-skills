@@ -22,11 +22,13 @@ usage: herdr-worker --name NAME --cwd DIR [options] TASK
   --chrome           turn on Claude in Chrome, with the browser of the machine the worker runs on
                      (Claude only)
   --hidden           no space in the app (a helper nobody needs to watch)
+  --parent T         the terminal on this machine that the worker reports to
+                     (default: $HC_TERMINAL_ID, the terminal that runs this script)
 EOF
   exit 2
 }
 
-name="" cwd="" on="auto" agent="$HERDR_AGENT" profile="work" model="$HERDR_WORKER_MODEL" effort="${HERDR_WORKER_EFFORT:-high}" mode="attended" show=1 chrome=0
+name="" cwd="" on="auto" agent="$HERDR_AGENT" profile="work" model="$HERDR_WORKER_MODEL" effort="${HERDR_WORKER_EFFORT:-high}" mode="attended" show=1 chrome=0 self=${HC_TERMINAL_ID:-}
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --name) name=${2:?}; shift 2 ;;
@@ -40,6 +42,7 @@ while [ "$#" -gt 0 ]; do
     --ship) mode="ship"; shift ;;
     --chrome) chrome=1; shift ;;
     --hidden) show=0; shift ;;
+    --parent) self=${2:?}; shift 2 ;;
     -h|--help) usage ;;
     --) shift; break ;;
     -*) usage ;;
@@ -54,7 +57,7 @@ if [ "$agent" = codex ]; then
   [ "$profile" = work ] || die "Codex has one profile: work"
   [ "$chrome" = 0 ] || die "--chrome needs --agent claude"
 fi
-[ -n "${HC_TERMINAL_ID:-}" ] || die "run this from an hc terminal, so the worker knows whom to report to"
+[ -n "$self" ] || die "run this from an hc terminal, or pass --parent, so the worker knows whom to report to"
 
 if [ "$on" = "auto" ]; then
   on=$(herdr-place)
@@ -66,10 +69,10 @@ if [ -n "$on" ]; then
   on_args=(--on "$on")
   home=$(hc exec --on "$on" --timeout 20 'printf %s "$HOME"') || die "cannot reach machine '$on'"
   [ -n "$HERDR_SELF_ON_PEER" ] || die "set HERDR_SELF_ON_PEER in $HERDR_LOCAL_ENV"
-  parent="$HERDR_SELF_ON_PEER/$HC_TERMINAL_ID"
+  parent="$HERDR_SELF_ON_PEER/$self"
 else
   home=$HOME
-  parent=$HC_TERMINAL_ID
+  parent=$self
 fi
 cwd=$(expand_home "$cwd" "$home")
 
@@ -128,6 +131,6 @@ else
     "$message")
 fi
 
-hc run --bg --json --name "$name" --cwd "$cwd" ${on_args[@]+"${on_args[@]}"} --outlive-parent \
+hc run --bg --json --name "$name" --cwd "$cwd" ${on_args[@]+"${on_args[@]}"} --parent "$self" --outlive-parent \
   --label "herdr.worker=1" --label "herdr.profile=$profile" --label "herdr.mode=$mode" \
   ${label_args[@]+"${label_args[@]}"} -- "${command[@]}"

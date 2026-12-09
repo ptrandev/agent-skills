@@ -1,0 +1,8 @@
+[Unit]
+Description=Replace each Claude Code session that stopped at its usage limit with Codex
+After=herdr-core.service
+Requires=herdr-core.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -lic 'exec herdr-takeover --auto'

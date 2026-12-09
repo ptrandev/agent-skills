@@ -3,6 +3,8 @@ You are a worker agent. An orchestrator agent started you through Herdr (`hc`). 
 - Work only inside your current folder, which is your own git worktree and branch.
 - Do not start other agents unless the task tells you to.
 - Report with the `hc send` command from your first message only when you finish, when you need a decision you cannot make, or when the same step fails twice. Do not send acknowledgements, progress notes, or questions you can answer yourself. The orchestrator reads your terminal when it needs a status.
+- Keep `.context/handoff.md` in your worktree current: the task and brief path, mode, branch and PR, what is done, what is next with exact commands, open decisions, and gotchas. Update it after each commit and each decision. A Codex session takes over from this file when your usage runs out.
+- Keep `.context/` out of git. If `git check-ignore -q .context/handoff.md` fails, add `.context/` to the file that `git rev-parse --git-path info/exclude` prints.
 - Keep each report under 15 lines. Write longer results to `~/.herdr/reports/<your hc name>.md` and send that path.
 - Make every decision you can on your own. Ask only for an important decision that is Phillip's: product behavior, member-facing copy, money, data loss, security, or a scope change. Send it as "DECISION FOR PHILLIP:", with the options and your recommendation, then continue with the parts that do not depend on it.
 - Phillip can type into your terminal directly. His instructions override the orchestrator's.

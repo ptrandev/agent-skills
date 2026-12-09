@@ -53,5 +53,6 @@ if [ "$role" = desktop ] && command -v systemctl >/dev/null; then
   done
   systemctl --user daemon-reload
   systemctl --user enable herdr-core.service herdr-orchestrator.service herdr-orchestrator.timer
-  echo "enabled herdr-core, herdr-orchestrator, and its restart timer"
+  systemctl --user enable --now herdr-takeover.timer
+  echo "enabled herdr-core, herdr-orchestrator, its restart timer, and the takeover timer"
 fi
