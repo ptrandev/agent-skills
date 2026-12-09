@@ -1,7 +1,7 @@
 # Herdr setup
 
 This folder sets up the [Herdr](https://herdr.dev) desktop app as an agent workspace. One
-orchestrator agent takes requests and runs Claude Code workers. Each worker has its own git
+orchestrator agent takes requests and runs Claude Code or Codex workers. Each worker has its own git
 worktree, branch, and Herdr space. The orchestrator's rules are in
 [`skills/orchestrator/SKILL.md`](../skills/orchestrator/SKILL.md).
 
@@ -15,7 +15,7 @@ The setup has two machines:
 | Path | What it does |
 |---|---|
 | `bin/herdr-orchestrator` | Starts the orchestrator, or shows it when it already runs. It resumes the last conversation. |
-| `bin/herdr-worker` | Starts a Claude worker in its own space, on this machine or the other one. |
+| `bin/herdr-worker` | Starts a Claude Code or Codex worker in its own space, on this machine or the other one. |
 | `bin/herdr-wt-new` | Creates a worktree, copies ignored env files, and runs the repo's setup hook. |
 | `bin/herdr-wt-run` | Runs the repo's dev server on a free port (`HERDR_PORT`). |
 | `bin/herdr-wt-archive` | Runs the repo's archive hook and removes the worktree. The branch stays. |
@@ -25,7 +25,7 @@ The setup has two machines:
 | `bin/herdr-ssh-wsl`, `bin/herdr-wsl-exec` | Let `hc` on the laptop reach WSL through Windows OpenSSH. |
 | `repos/<repo>.sh` | Per-repo hooks: `setup`, `run`, `run_<name>`, and `archive`. |
 | `orchestrator-settings.json` | Claude Code settings for the orchestrator only. They hide tool steps, recaps, spinner tips, and turn times. |
-| `worker.md` | Rules added to every worker's system prompt. |
+| `worker.md` | Rules added to every worker's system prompt. Codex gets them as developer instructions. |
 | `systemd/` | Desktop services that start `hc` and the orchestrator at boot. |
 | `app-mods/pr-status/` | A Herdr app panel with the PR and CI state of each space. |
 | `app-mods/media/` | A viewer pane for images and videos. It opens the paths that you Cmd-click in a terminal. |
@@ -53,6 +53,7 @@ Herdr app on the laptop.
 4. Keep WSL running after a reboot, with a startup task that runs `wsl.exe -d Ubuntu --exec /bin/sleep infinity` as your Windows user. WSL stops when no Windows-side process uses it.
 5. Run `wsl -d Ubuntu -u root loginctl enable-linger <wsl-user>` from Windows. The services then start without a login.
 6. In WSL, log in with `gh auth login` and `CLAUDE_CONFIG_DIR=~/.claude-work claude`, then `/login`.
+7. In WSL, log in to Codex with `codex login`.
 
 ### Connect the machines
 
@@ -68,6 +69,35 @@ In WSL on the desktop, after you add its SSH key to the laptop's `~/.ssh/authori
 ```sh
 hc machine add <mac-user>@<laptop> --name laptop
 ```
+
+## Claude Code or Codex
+
+The orchestrator and each worker run on Claude Code or Codex. `HERDR_AGENT` in `local.env` sets
+the default for both. `herdr-orchestrator --agent` and `herdr-worker --agent` override it.
+
+Both agents use the same files:
+
+| What | Claude Code | Codex |
+|---|---|---|
+| Global rules | `~/.claude/CLAUDE.md` | `~/.codex/AGENTS.md`, a link to `~/.claude/CLAUDE.md` that `herdr/install` makes |
+| Repository rules | `CLAUDE.md`, which imports `AGENTS.md` | `AGENTS.md` |
+| Skills | `~/.claude/skills/`, from `scripts/link-skills` | `~/.agents/skills/`, from `scripts/link-skills` |
+| Worker rules | `worker.md`, appended to the system prompt | `worker.md`, as developer instructions |
+| Orchestrator memory | Auto memory in `~/.claude-work/projects/<folder>/memory/` | The same folder, in `$HERDR_MEMORY_DIR` |
+| Resume the orchestrator | `--continue` | `codex resume <id>`, with the id in `~/.herdr/orchestrator/codex-session` |
+
+`herdr-worker` maps the Claude models `opus`, `sonnet`, and `haiku` to the Codex models in
+`HERDR_CODEX_OPUS`, `HERDR_CODEX_SONNET`, and `HERDR_CODEX_HAIKU`. Each effort level keeps its
+name. Codex has one login, so `--profile personal` and `--chrome` need Claude Code. Codex runs
+with `--no-daemon`, because without it, its commands run outside `hc`.
+
+To move everything to Codex, for example when Claude usage runs out:
+
+1. Set `HERDR_AGENT=codex` in `~/.config/herdr-core/local.env` on both machines.
+2. Run `hc kill orchestrator`, then `hc rm orchestrator`.
+3. Run `herdr-orchestrator`.
+
+Running workers keep their agent. To move back, set `HERDR_AGENT=claude` and do steps 2 and 3.
 
 ## Daily use
 

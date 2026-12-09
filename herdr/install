@@ -10,7 +10,7 @@ config="$HOME/.config/herdr-core"
 mkdir -p "$HOME/.local/bin" "$config" "$HOME/.herdr/worktrees" "$HOME/.herdr/reports" "$HOME/.herdr/orchestrator"
 
 link() {
-  if [ -e "$2" ] && [ ! -L "$2" ]; then
+  if [ -e "$2" ] && [ ! -L "$2" ] && [ -s "$2" ]; then
     echo "skip $2: a real file is in the way" >&2
     return
   fi
@@ -22,6 +22,9 @@ for f in "$src"/bin/*; do
   link "$f" "$HOME/.local/bin/$(basename -- "$f")"
 done
 link "$src/worker.md" "$config/worker.md"
+# Codex reads the same global rules as Claude Code.
+mkdir -p "$HOME/.codex"
+link "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"
 
 if [ "$role" = laptop ]; then
   mkdir -p "$HOME/.config/herdr-app/mods"

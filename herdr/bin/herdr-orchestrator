@@ -1,34 +1,66 @@
 #!/usr/bin/env bash
 # Start the orchestrator, or show it if it already runs. It resumes its last conversation.
-#   herdr-orchestrator           start or focus
-#   herdr-orchestrator --ensure  start only if missing (for systemd and scripts)
+#   herdr-orchestrator [--agent claude|codex]           start or focus
+#   herdr-orchestrator [--agent claude|codex] --ensure  start only if missing (for systemd and scripts)
+# The agent defaults to $HERDR_AGENT. HERDR_ORCHESTRATOR_NAME and HERDR_ORCHESTRATOR_DIR start a
+# second orchestrator for a test, with its own terminal name and folder.
 set -euo pipefail
 here=$(dirname -- "$(readlink -f -- "$0")")
 . "$here/../lib/common.sh"
 
-dir="$HOME/.herdr/orchestrator"
+agent=$HERDR_AGENT ensure=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --agent) agent=${2:?}; shift 2 ;;
+    --ensure) ensure=1; shift ;;
+    *) die "usage: herdr-orchestrator [--agent claude|codex] [--ensure]" ;;
+  esac
+done
+case "$agent" in claude|codex) ;; *) die "--agent must be claude or codex" ;; esac
+
+name=${HERDR_ORCHESTRATOR_NAME:-orchestrator}
+dir=${HERDR_ORCHESTRATOR_DIR:-$HOME/.herdr/orchestrator}
 profile="$HOME/.claude-work"
 mkdir -p "$dir"
 
-if state=$(hc get orchestrator --json 2>/dev/null) && printf '%s' "$state" | grep -q '"state":"live"'; then
-  if [ "${1:-}" != --ensure ] && command -v herdr-app >/dev/null; then
-    herdr-app do agent.focus --terminal orchestrator >/dev/null 2>&1 || true
+if state=$(hc get "$name" --json 2>/dev/null) && printf '%s' "$state" | grep -q '"state":"live"'; then
+  if [ "$ensure" = 0 ] && command -v herdr-app >/dev/null; then
+    herdr-app do agent.focus --terminal "$name" >/dev/null 2>&1 || true
   fi
-  echo "orchestrator already runs"
+  echo "$name already runs"
   exit 0
 fi
-hc rm orchestrator >/dev/null 2>&1 || true
+hc rm "$name" >/dev/null 2>&1 || true
 
-# Claude stores a folder's sessions under projects/<the path with / and . replaced by ->.
+# Claude stores a folder's sessions and auto memory under projects/<the path with / and . replaced
+# by ->. Both agents use that memory folder, so the orchestrator keeps one memory.
 slug=$(printf '%s' "$dir" | sed 's#[/.]#-#g')
-resume=()
-if ls "$profile/projects/$slug"/*.jsonl >/dev/null 2>&1; then
-  resume=(--continue)
+memory=${HERDR_MEMORY_DIR:-$profile/projects/$slug/memory}
+mkdir -p "$memory"
+
+if [ "$agent" = codex ]; then
+  # The orchestrator saves its Codex session id on start, so a restart resumes it by id.
+  # When that session is gone, codex resume exits with an error, so start a new session.
+  # Phillip runs every Codex session at high effort, the orchestrator too.
+  codex_args "$dir" "$HERDR_ORCHESTRATOR_MODEL" high
+  CODEX_ARGS+=("\$orchestrator
+Before anything else, run: printf %s \"\$CODEX_THREAD_ID\" > codex-session")
+  if [ -s "$dir/codex-session" ]; then
+    command=(sh -c 'codex resume "$0" "$@" || exec codex "$@"' "$(cat "$dir/codex-session")" "${CODEX_ARGS[@]}")
+  else
+    command=(codex "${CODEX_ARGS[@]}")
+  fi
+else
+  resume=()
+  if ls "$profile/projects/$slug"/*.jsonl >/dev/null 2>&1; then
+    resume=(--continue)
+  fi
+  command=(env CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1
+    claude --model "$HERDR_ORCHESTRATOR_MODEL" --effort medium
+    --settings "$here/../orchestrator-settings.json"
+    --dangerously-skip-permissions --name "$name" ${resume[@]+"${resume[@]}"} "/orchestrator")
 fi
 
-hc run --bg --json --name orchestrator --cwd "$dir" --no-parent --outlive-parent \
-  --label herdr.space=orchestrator --label herdr.tab=orchestrator-main --label herdr.pinned=1 -- \
-  env CLAUDE_CONFIG_DIR="$profile" CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1 \
-  claude --model "$HERDR_ORCHESTRATOR_MODEL" --effort medium \
-  --settings "$here/../orchestrator-settings.json" \
-  --dangerously-skip-permissions --name orchestrator ${resume[@]+"${resume[@]}"} "/orchestrator"
+hc run --bg --json --name "$name" --cwd "$dir" --no-parent --outlive-parent \
+  --label "herdr.space=$name" --label "herdr.tab=$name-main" --label herdr.pinned=1 -- \
+  env CLAUDE_CONFIG_DIR="$profile" HERDR_MEMORY_DIR="$memory" "${command[@]}"

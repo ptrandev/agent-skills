@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start a Claude Code worker in its own Herdr space, on this machine or the peer.
+# Start a Claude Code or Codex worker in its own Herdr space, on this machine or the peer.
 set -euo pipefail
 . "$(dirname -- "$(readlink -f -- "$0")")/../lib/common.sh"
 
@@ -11,23 +11,28 @@ usage: herdr-worker --name NAME --cwd DIR [options] TASK
   --cwd DIR          the worker's worktree (a ~/ path is expanded on the target machine)
   --on MACHINE|auto  where to run: a machine from `hc machine ls`, "local", or "auto"
                      (default: auto, which asks herdr-place)
-  --profile P        work (default) or personal
-  --model M          Claude model (default: $HERDR_WORKER_MODEL)
-  --effort E         reasoning effort (default: $HERDR_WORKER_EFFORT, or high)
+  --agent A          claude or codex (default: $HERDR_AGENT, or claude)
+  --profile P        work (default) or personal. Codex has one profile: work.
+  --model M          Claude model or tier (default: $HERDR_WORKER_MODEL). Codex maps
+                     opus, sonnet, and haiku to $HERDR_CODEX_OPUS, _SONNET, and _HAIKU,
+                     and takes any other name as a Codex model.
+  --effort E         low, medium, high, xhigh, or max (default: $HERDR_WORKER_EFFORT, or high)
   --unattended       may push its branch and open a draft PR without asking
   --ship             owns the task to production: PR, CI, merge, deploy, check, Linear
   --chrome           turn on Claude in Chrome, with the browser of the machine the worker runs on
+                     (Claude only)
   --hidden           no space in the app (a helper nobody needs to watch)
 EOF
   exit 2
 }
 
-name="" cwd="" on="auto" profile="work" model="$HERDR_WORKER_MODEL" effort="${HERDR_WORKER_EFFORT:-high}" mode="attended" show=1 chrome=0
+name="" cwd="" on="auto" agent="$HERDR_AGENT" profile="work" model="$HERDR_WORKER_MODEL" effort="${HERDR_WORKER_EFFORT:-high}" mode="attended" show=1 chrome=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --name) name=${2:?}; shift 2 ;;
     --cwd) cwd=${2:?}; shift 2 ;;
     --on) on=${2:?}; shift 2 ;;
+    --agent) agent=${2:?}; shift 2 ;;
     --profile) profile=${2:?}; shift 2 ;;
     --model) model=${2:?}; shift 2 ;;
     --effort) effort=${2:?}; shift 2 ;;
@@ -44,6 +49,11 @@ done
 task=${1:-}
 [ -n "$name" ] && [ -n "$cwd" ] && [ -n "$task" ] || usage
 [[ "$name" =~ ^[a-z0-9_-]{1,32}$ ]] || die "invalid --name '$name'"
+case "$agent" in claude|codex) ;; *) die "--agent must be claude or codex" ;; esac
+if [ "$agent" = codex ]; then
+  [ "$profile" = work ] || die "Codex has one profile: work"
+  [ "$chrome" = 0 ] || die "--chrome needs --agent claude"
+fi
 [ -n "${HC_TERMINAL_ID:-}" ] || die "run this from an hc terminal, so the worker knows whom to report to"
 
 if [ "$on" = "auto" ]; then
@@ -105,11 +115,19 @@ if [ "$show" = 1 ]; then
   label_args=(--label "herdr.space=w-$name" --label "herdr.tab=w-$name-main")
 fi
 
+if [ "$agent" = codex ]; then
+  # Codex reads no system prompt file, so the worker rules go in as developer instructions.
+  codex_args "$cwd" "$model" "$effort"
+  command=(codex "${CODEX_ARGS[@]}"
+    -c "developer_instructions=$(toml_str "$(cat "$HERDR_SETUP_DIR/worker.md")")" "$message")
+else
+  command=(env CLAUDE_CONFIG_DIR="$config_dir" claude
+    --model "$model" --effort "$effort" --dangerously-skip-permissions --name "$name"
+    ${chrome_args[@]+"${chrome_args[@]}"}
+    --append-system-prompt-file "$home/.config/herdr-core/worker.md"
+    "$message")
+fi
+
 hc run --bg --json --name "$name" --cwd "$cwd" ${on_args[@]+"${on_args[@]}"} --outlive-parent \
   --label "herdr.worker=1" --label "herdr.profile=$profile" --label "herdr.mode=$mode" \
-  ${label_args[@]+"${label_args[@]}"} -- \
-  env CLAUDE_CONFIG_DIR="$config_dir" claude \
-  --model "$model" --effort "$effort" --dangerously-skip-permissions --name "$name" \
-  ${chrome_args[@]+"${chrome_args[@]}"} \
-  --append-system-prompt-file "$home/.config/herdr-core/worker.md" \
-  "$message"
+  ${label_args[@]+"${label_args[@]}"} -- "${command[@]}"
