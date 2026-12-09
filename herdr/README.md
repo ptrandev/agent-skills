@@ -87,10 +87,9 @@ Both agents use the same files:
 | Orchestrator memory | Auto memory in `~/.claude-work/projects/<folder>/memory/` | The same folder, in `$HERDR_MEMORY_DIR` |
 | Resume the orchestrator | `--continue` | `codex resume <id>`, with the id in `~/.herdr/orchestrator/codex-session` |
 
-`herdr-worker` maps the Claude models `opus`, `sonnet`, and `haiku` to the Codex models in
-`HERDR_CODEX_OPUS`, `HERDR_CODEX_SONNET`, and `HERDR_CODEX_HAIKU`. Each effort level keeps its
-name. Codex has one login, so `--profile personal` and `--chrome` need Claude Code. Codex runs
-with `--no-daemon`, because without it, its commands run outside `hc`.
+The Codex orchestrator and all Codex workers use `gpt-6.2-sol` at high effort. The `--model`
+and `--effort` flags apply to Claude Code. Codex has one login, so `--profile personal` and
+`--chrome` need Claude Code. Codex runs with `--no-daemon` to keep its commands inside `hc`.
 
 To move everything to Codex, for example when Claude usage runs out:
 
@@ -99,20 +98,23 @@ To move everything to Codex, for example when Claude usage runs out:
 3. Run `herdr-orchestrator`.
 
 Running workers keep their agent. To move back, set `HERDR_AGENT=claude` and do steps 2 and 3.
+The restart timer uses the last agent that the launcher started.
 
 ### Takeover
 
 `herdr-takeover <worker>` stops a Claude worker and starts a Codex worker in its worktree. The
-Codex worker keeps the name, mode, model tier, effort, and parent. It gets the original task and
+Codex worker keeps the name, mode, and parent. It gets the original task and
 a file, `~/.herdr/reports/takeover-<name>.md`, with the worker's `.context/handoff.md`, its ledger
 row, the git state, the PR, and the end of the Claude screen. `herdr-takeover orchestrator`
 replaces the orchestrator, which then reads the ledger, its memory, and the old screen.
-`herdr-takeover --all` replaces every Claude session.
+`herdr-takeover --all` replaces the Claude orchestrator and its Claude workers that use the work
+profile.
 
-`herdr-takeover --auto` finds each Claude session whose last screen lines show a usage-limit stop:
-"You've hit your limit", "Usage limit reached", or "Out of usage credits". It ignores the fast-mode
-limit, which only turns fast mode off. On the desktop, `herdr-takeover.timer` runs it every 5
-minutes, for the workers on both machines. `herdr-takeover --check <name>` tests one terminal.
+`herdr-takeover --auto` looks for a usage notice at the start of a line near the bottom of the
+screen. It accepts notices such as `You've hit your limit`, `Usage limit reached`, and
+`Out of usage credits`. It skips sessions that still work and ignores the fast-mode limit. On
+the desktop, `herdr-takeover.timer` runs it every 5 minutes for both machines.
+`herdr-takeover --check <name>` tests one terminal.
 
 ## Daily use
 

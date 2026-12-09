@@ -2,29 +2,48 @@
 # Replace Claude Code sessions with Codex, for example when Claude usage runs out.
 #   herdr-takeover WORKER...     replace these workers (a name, or an address such as laptop/t5)
 #   herdr-takeover orchestrator  replace the orchestrator
-#   herdr-takeover --all         replace the orchestrator and every Claude worker
+#   herdr-takeover --all         replace the orchestrator and Claude workers with the work profile
 #   herdr-takeover --auto        replace each Claude session whose screen shows a usage-limit stop
 #   herdr-takeover --check NAME  exit 0 when NAME's screen shows a usage-limit stop
-# A worker keeps its name, worktree, mode, model tier, effort, and parent. Codex gets the original
+# A worker keeps its name, worktree, mode, and parent. Codex gets the original
 # task plus a takeover file with the handoff, the ledger row, git state, the PR, and the screen.
 set -euo pipefail
+umask 077
 here=$(dirname -- "$(readlink -f -- "$0")")
 . "$here/../lib/common.sh"
 
 orchestrator=${HERDR_ORCHESTRATOR_NAME:-orchestrator}
 orchestrator_dir=${HERDR_ORCHESTRATOR_DIR:-$HOME/.herdr/orchestrator}
+auto=0
 
-# Claude Code's messages when it stops for usage. "fast limit" only turns fast mode off.
-limit_re="you.ve hit your ([a-z0-9-]+ )?limit|usage limit reached|out of usage credits|is out of usage|monthly spend limit"
+# Match Claude's notice at the start of a line, after any terminal prefix.
+limit_re="you['’]ve hit your ([a-z0-9-]+ )?limit|usage limit reached|(you['’]re )?out of (extra usage|usage credits)|your (organization|team) is out of usage( credits)?|monthly spend limit"
+stop_re="reset|/upgrade|/usage-credits|/extra-usage|add funds|try again later"
 
 # True when the last lines of the terminal's screen show a usage-limit stop.
 at_limit() {
   hc read "$1" --lines 0 2>/dev/null | grep -v '^[[:space:]]*$' | tail -15 \
-    | grep -iE "$limit_re" | grep -qviE 'fast limit'
+    | grep -iE "^[[:space:]⎿│]*($limit_re)([[:space:].!]*$|[[:space:].!·:,]+.*($stop_re))" \
+    | grep -qviE 'fast limit'
 }
 
 live() {
   hc get "$1" --json 2>/dev/null | grep -q '"state":"live"'
+}
+
+stopped_at_limit() {
+  at_limit "$1" || return
+  hc get "$1" --json 2>/dev/null | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+status = d.get("status") or {}
+sys.exit(not (d.get("state") == "live" and status.get("app") == "claude-code"
+              and status.get("state") in ("blocked", "done", "error", "idle")))'
+}
+
+stop_terminal() {
+  hc kill "$1" >/dev/null 2>&1 || ! live "$1" || return 1
+  hc rm "$1" >/dev/null 2>&1 || true
 }
 
 # Run a shell command on a machine ("" is this one) and print its output.
@@ -37,7 +56,15 @@ on_machine() {
 }
 
 takeover_orchestrator() {
-  live "$orchestrator" || die "$orchestrator is not running"
+  local old children snapshot
+  old=$(hc get "$orchestrator" --json | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if d.get("state") == "live" and (d.get("status") or {}).get("app") == "claude-code":
+    print(d["address"])')
+  [ -n "$old" ] || die "$orchestrator is not a live Claude Code terminal"
+  children=$(workers | awk -v parent="$old" '$4 == parent { print $1 }')
+  snapshot=$(mktemp "$orchestrator_dir/.takeover.XXXXXX")
   # The new orchestrator reads takeover.md on start, then deletes it.
   {
     echo "# Takeover of the Claude orchestrator, $(date '+%Y-%m-%d %H:%M')"
@@ -45,15 +72,23 @@ takeover_orchestrator() {
     echo "The end of its screen:"
     echo
     echo '```text'
-    hc read "$orchestrator" --lines 200 2>/dev/null || true
+    hc read "$old" --lines 200 2>/dev/null || true
     echo '```'
-  } >"$orchestrator_dir/takeover.md"
-  hc kill "$orchestrator" >/dev/null 2>&1 || true
-  hc rm "$orchestrator" >/dev/null 2>&1 || true
-  herdr-orchestrator --agent codex --ensure >/dev/null
+  } >"$snapshot"
+  # The restart timer reads the pending handoff if it starts the agent first.
+  mv -- "$snapshot" "$orchestrator_dir/takeover.md"
+  if [ "$auto" = 1 ] && ! stopped_at_limit "$old"; then
+    rm -- "$orchestrator_dir/takeover.md"
+    return 0
+  fi
+  if ! stop_terminal "$old"; then
+    rm -- "$orchestrator_dir/takeover.md"
+    die "cannot stop $old"
+  fi
+  herdr-orchestrator --agent codex --ensure >/dev/null || live "$orchestrator"
   # Running workers report to the old terminal's address, which is gone. Give them the name.
   local w
-  for w in $(live_workers); do
+  for w in $children; do
     case "$w" in
       */*) hc send "$w" "The orchestrator restarted. From now on, report with: hc send $HERDR_SELF_ON_PEER/$orchestrator \"<result or blocker>\"" >/dev/null 2>&1 || true ;;
       *) hc send "$w" "The orchestrator restarted. From now on, report with: hc send $orchestrator \"<result or blocker>\"" >/dev/null 2>&1 || true ;;
@@ -68,28 +103,28 @@ takeover_worker() {
     */*) machine=${target%%/*} ;;
   esac
   json=$(hc get "$target" --json) || die "no terminal '$target'"
-  # Fields: name, cwd, agent, mode, profile, shown, model, effort, report address, task.
+  # Fields: address, name, cwd, agent, mode, profile, shown, report address, task.
   local fields
   fields=$(printf '%s' "$json" | python3 -c '
-import json, re, sys
+import json, sys
 d = json.load(sys.stdin)
 argv = d.get("argv") or []
 labels = d.get("labels") or {}
-def opt(flag, default):
-    return argv[argv.index(flag) + 1] if flag in argv[:-1] else default
+if d.get("state") != "live":
+    sys.exit("worker is no longer live")
 message = argv[-1] if argv else ""
 task, _, rest = message.partition("\n\n---\nParent: ")
 report = rest.split(".", 1)[0] if rest else ""
-for v in (d.get("name") or "", d.get("cwd") or "", (d.get("status") or {}).get("app") or "",
+for v in (d["address"], d.get("name") or "", d.get("cwd") or "", (d.get("status") or {}).get("app") or "",
           labels.get("herdr.mode", "attended"), labels.get("herdr.profile", "work"),
-          "1" if "herdr.space" in labels else "0", opt("--model", "opus"), opt("--effort", "high"),
-          report):
+          "1" if "herdr.space" in labels else "0", report):
     print(v.replace("\n", " "))
 print(task)')
-  local name cwd agent mode profile shown model effort report task
-  { read -r name; read -r cwd; read -r agent; read -r mode; read -r profile; read -r shown
-    read -r model; read -r effort; read -r report; task=$(cat); } <<<"$fields"
+  local name cwd agent mode profile shown report task
+  { read -r addr; read -r name; read -r cwd; read -r agent; read -r mode; read -r profile; read -r shown
+    read -r report; task=$(cat); } <<<"$fields"
   [ "$agent" = claude-code ] || die "$target runs ${agent:-no agent}, not Claude Code"
+  [ "$profile" = work ] || die "$target uses the Claude personal profile"
   [ -n "$task" ] && [ -n "$report" ] || die "$target was not started by herdr-worker"
 
   # The parent keeps its address when it still runs. Else the worker reports to the orchestrator.
@@ -124,15 +159,14 @@ print(task)')
     echo "## The end of the Claude screen"
     echo
     echo '```text'
-    hc read "$target" --lines 150 2>/dev/null || true
+    hc read "$addr" --lines 150 2>/dev/null || true
     echo '```'
   } | on_machine_write "$machine" "$file"
 
-  hc kill "$target" >/dev/null 2>&1 || true
-  hc rm "$target" >/dev/null 2>&1 || true
+  if [ "$auto" = 1 ] && ! stopped_at_limit "$addr"; then return 0; fi
+  stop_terminal "$addr" || die "cannot stop $addr"
 
-  local args=(--name "$name" --cwd "$cwd" --on "${machine:-local}" --agent codex --profile "$profile"
-    --model "$model" --effort "$effort" --parent "$parent")
+  local args=(--name "$name" --cwd "$cwd" --on "${machine:-local}" --agent codex --parent "$parent")
   case "$mode" in
     ship) args+=(--ship) ;;
     unattended) args+=(--unattended) ;;
@@ -152,29 +186,30 @@ $task" >/dev/null
 # Write stdin to a file on a machine ("" is this one).
 on_machine_write() {
   if [ -n "$1" ]; then
-    hc exec --on "$1" --timeout 60 -i "mkdir -p \"\$(dirname -- $(printf %q "$2"))\" && cat > $(printf %q "$2")"
+    hc exec --on "$1" --timeout 60 -i "umask 077 && mkdir -p \"\$(dirname -- $(printf %q "$2"))\" && cat > $(printf %q "$2")"
   else
     mkdir -p "$(dirname -- "$2")"
     cat >"$2"
   fi
 }
 
-# Live workers on both machines, one per line: the address, a space, and the agent.
+# Live workers on both machines: address, agent, status, and parent.
 # hc ls lists the peer's terminals too, as PEER/tN.
 workers() {
-  hc ls --json --label herdr.worker=1 | python3 -c '
+  hc ls --json --label herdr.worker=1 "$@" | python3 -c '
 import json, sys
 for t in json.load(sys.stdin).get("terminals", []):
     if t.get("state") == "live":
-        print(t["address"], t.get("agent") or "")'
-}
-
-live_workers() {
-  workers | cut -d' ' -f1
+        print(t["address"], t.get("agent") or "-", t.get("status") or "-", t.get("parent") or "-")'
 }
 
 claude_workers() {
-  workers | awk '$2 == "claude-code" { print $1 }'
+  workers --label herdr.profile=work | awk '$2 == "claude-code" { print $1 }'
+}
+
+# Claude workers that are not working. A working session can show the limit text in its own output.
+stopped_claude_workers() {
+  workers --label herdr.profile=work | awk '$2 == "claude-code" && $3 != "working" { print $1 }'
 }
 
 orchestrator_is_claude() {
@@ -191,10 +226,13 @@ case "$1" in
     for w in $(claude_workers); do takeover_worker "$w"; done
     ;;
   --auto)
+    auto=1
     # The Claude orchestrator goes first, so the new workers report to the new one.
-    if orchestrator_is_claude && at_limit "$orchestrator"; then takeover_orchestrator; fi
-    for w in $(claude_workers); do
-      if at_limit "$w"; then takeover_worker "$w"; fi
+    if orchestrator_is_claude && stopped_at_limit "$orchestrator"; then
+      takeover_orchestrator
+    fi
+    for w in $(stopped_claude_workers); do
+      if stopped_at_limit "$w"; then takeover_worker "$w"; fi
     done
     ;;
   *)

@@ -13,10 +13,9 @@ usage: herdr-worker --name NAME --cwd DIR [options] TASK
                      (default: auto, which asks herdr-place)
   --agent A          claude or codex (default: $HERDR_AGENT, or claude)
   --profile P        work (default) or personal. Codex has one profile: work.
-  --model M          Claude model or tier (default: $HERDR_WORKER_MODEL). Codex maps
-                     opus, sonnet, and haiku to $HERDR_CODEX_OPUS, _SONNET, and _HAIKU,
-                     and takes any other name as a Codex model.
-  --effort E         low, medium, high, xhigh, or max (default: $HERDR_WORKER_EFFORT, or high)
+  --model M          Claude model or tier (default: $HERDR_WORKER_MODEL)
+  --effort E         Claude effort (default: $HERDR_WORKER_EFFORT, or high)
+                     Codex always uses gpt-6.2-sol at high effort.
   --unattended       may push its branch and open a draft PR without asking
   --ship             owns the task to production: PR, CI, merge, deploy, check, Linear
   --chrome           turn on Claude in Chrome, with the browser of the machine the worker runs on
@@ -65,10 +64,14 @@ fi
 [ "$on" = "local" ] && on=""
 
 on_args=()
+parent_args=(--parent "$self")
 if [ -n "$on" ]; then
   on_args=(--on "$on")
   home=$(hc exec --on "$on" --timeout 20 'printf %s "$HOME"') || die "cannot reach machine '$on'"
   [ -n "$HERDR_SELF_ON_PEER" ] || die "set HERDR_SELF_ON_PEER in $HERDR_LOCAL_ENV"
+  # With --on, hc resolves an explicit --parent on the peer. Its implicit parent stays local.
+  self=$(hc get "$self" --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["address"])')
+  parent_args=()
   parent="$HERDR_SELF_ON_PEER/$self"
 else
   home=$HOME
@@ -120,7 +123,7 @@ fi
 
 if [ "$agent" = codex ]; then
   # Codex reads no system prompt file, so the worker rules go in as developer instructions.
-  codex_args "$cwd" "$model" "$effort"
+  codex_args "$cwd"
   command=(codex "${CODEX_ARGS[@]}"
     -c "developer_instructions=$(toml_str "$(cat "$HERDR_SETUP_DIR/worker.md")")" "$message")
 else
@@ -131,6 +134,7 @@ else
     "$message")
 fi
 
-hc run --bg --json --name "$name" --cwd "$cwd" ${on_args[@]+"${on_args[@]}"} --parent "$self" --outlive-parent \
+HC_TERMINAL_ID="$self" hc run --bg --json --name "$name" --cwd "$cwd" \
+  ${on_args[@]+"${on_args[@]}"} ${parent_args[@]+"${parent_args[@]}"} --outlive-parent \
   --label "herdr.worker=1" --label "herdr.profile=$profile" --label "herdr.mode=$mode" \
   ${label_args[@]+"${label_args[@]}"} -- "${command[@]}"

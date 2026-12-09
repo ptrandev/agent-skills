@@ -19,10 +19,6 @@ fi
 : "${HERDR_AGENT:=claude}"                     # claude or codex: the default for the orchestrator and workers
 : "${HERDR_WORKER_MODEL:=opus}"
 : "${HERDR_ORCHESTRATOR_MODEL:=claude-opus-5-5[1m]}"
-# The Codex model for each Claude tier.
-: "${HERDR_CODEX_OPUS:=gpt-6.2-astra}"
-: "${HERDR_CODEX_SONNET:=gpt-6.2-sol}"
-: "${HERDR_CODEX_HAIKU:=gpt-6-luna}"
 
 die() {
   echo "$(basename -- "$0"): $*" >&2
@@ -39,21 +35,12 @@ toml_str() {
   printf '"%s"' "$s"
 }
 
-# Fill the array CODEX_ARGS with the Codex options for a session in folder $1, with Claude
-# model $2 and Claude effort $3. Codex must run with --no-daemon, or its commands run outside hc.
+# Fill CODEX_ARGS for a Codex session in folder $1.
+# Codex must run with --no-daemon, or its commands run outside hc.
 # The projects table trusts the folder for this session only, so Codex shows no trust dialog.
 codex_args() {
-  local cwd=$1 model=$2 effort=$3
-  case "$model" in
-    opus|fable|claude-opus*|claude-fable*) model=$HERDR_CODEX_OPUS ;;
-    sonnet|claude-sonnet*) model=$HERDR_CODEX_SONNET ;;
-    haiku|claude-haiku*) model=$HERDR_CODEX_HAIKU ;;
-  esac
-  case "$effort" in
-    low|medium|high|xhigh|max) ;;
-    *) die "effort '$effort' has no Codex equivalent" ;;
-  esac
-  CODEX_ARGS=(--no-daemon -m "$model" -c "model_reasoning_effort=\"$effort\""
+  local cwd=$1
+  CODEX_ARGS=(--no-daemon -m gpt-6.2-sol -c 'model_reasoning_effort="high"'
     --dangerously-bypass-approvals-and-sandbox
     -c "projects={$(toml_str "$cwd")={trust_level=\"trusted\"}}")
 }

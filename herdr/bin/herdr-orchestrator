@@ -8,7 +8,7 @@ set -euo pipefail
 here=$(dirname -- "$(readlink -f -- "$0")")
 . "$here/../lib/common.sh"
 
-agent=$HERDR_AGENT ensure=0
+agent="" ensure=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --agent) agent=${2:?}; shift 2 ;;
@@ -16,7 +16,7 @@ while [ "$#" -gt 0 ]; do
     *) die "usage: herdr-orchestrator [--agent claude|codex] [--ensure]" ;;
   esac
 done
-case "$agent" in claude|codex) ;; *) die "--agent must be claude or codex" ;; esac
+case "$agent" in ""|claude|codex) ;; *) die "--agent must be claude or codex" ;; esac
 
 name=${HERDR_ORCHESTRATOR_NAME:-orchestrator}
 dir=${HERDR_ORCHESTRATOR_DIR:-$HOME/.herdr/orchestrator}
@@ -30,6 +30,17 @@ if state=$(hc get "$name" --json 2>/dev/null) && printf '%s' "$state" | grep -q 
   echo "$name already runs"
   exit 0
 fi
+
+# A takeover publishes its handoff before it stops the previous terminal.
+if [ -z "$agent" ] && [ "$ensure" = 1 ]; then
+  if [ -f "$dir/takeover.md" ]; then
+    agent=codex
+  elif [ -s "$dir/agent" ]; then
+    agent=$(cat "$dir/agent")
+  fi
+fi
+agent=${agent:-$HERDR_AGENT}
+case "$agent" in claude|codex) ;; *) die "invalid orchestrator agent '$agent'" ;; esac
 hc rm "$name" >/dev/null 2>&1 || true
 
 # Claude stores a folder's sessions and auto memory under projects/<the path with / and . replaced
@@ -41,8 +52,7 @@ mkdir -p "$memory"
 if [ "$agent" = codex ]; then
   # The orchestrator saves its Codex session id on start, so a restart resumes it by id.
   # When that session is gone, codex resume exits with an error, so start a new session.
-  # Phillip runs every Codex session at high effort, the orchestrator too.
-  codex_args "$dir" "$HERDR_ORCHESTRATOR_MODEL" high
+  codex_args "$dir"
   CODEX_ARGS+=("\$orchestrator
 Before anything else, run: printf %s \"\$CODEX_THREAD_ID\" > codex-session")
   if [ -s "$dir/codex-session" ]; then
@@ -64,3 +74,4 @@ fi
 hc run --bg --json --name "$name" --cwd "$dir" --no-parent --outlive-parent \
   --label "herdr.space=$name" --label "herdr.tab=$name-main" --label herdr.pinned=1 -- \
   env CLAUDE_CONFIG_DIR="$profile" HERDR_MEMORY_DIR="$memory" "${command[@]}"
+printf '%s\n' "$agent" > "$dir/agent"
