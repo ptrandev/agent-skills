@@ -1,5 +1,5 @@
 [Unit]
-Description=Replace each Claude Code session that stopped at its usage limit with Codex
+Description=Switch desktop Herdr sessions at the Claude Code weekly limit and reset
 After=herdr-core.service
 Requires=herdr-core.service
 

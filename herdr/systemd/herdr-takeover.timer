@@ -1,5 +1,5 @@
 [Unit]
-Description=Check every 5 minutes for Claude Code sessions at their usage limit
+Description=Check Claude Code plan usage every 5 minutes
 
 [Timer]
 OnBootSec=5min

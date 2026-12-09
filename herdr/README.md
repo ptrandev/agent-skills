@@ -16,7 +16,8 @@ The setup has two machines:
 |---|---|
 | `bin/herdr-orchestrator` | Starts the orchestrator, or shows it when it already runs. It resumes the last conversation. |
 | `bin/herdr-worker` | Starts a Claude Code or Codex worker in its own space, on this machine or the other one. |
-| `bin/herdr-takeover` | Replaces a Claude Code worker or the orchestrator with Codex, for example when Claude usage runs out. |
+| `bin/herdr-takeover` | Switches the desktop orchestrator and workers between Claude Code and Codex. |
+| `bin/herdr-claude-usage` | Prints weekly Claude Code usage and its reset time for the work profile. |
 | `bin/herdr-wt-new` | Creates a worktree, copies ignored env files, and runs the repo's setup hook. |
 | `bin/herdr-wt-run` | Runs the repo's dev server on a free port (`HERDR_PORT`). |
 | `bin/herdr-wt-archive` | Runs the repo's archive hook and removes the worktree. The branch stays. |
@@ -92,30 +93,29 @@ Workers use high effort. The `--model` and `--effort` flags apply to Claude Code
 login, so `--profile personal` and `--chrome` need Claude Code. Codex runs with `--no-daemon` to
 keep its commands inside `hc`.
 
-To move everything to Codex, for example when Claude usage runs out:
-
-1. Set `HERDR_AGENT=codex` in `~/.config/herdr-core/local.env` on both machines.
-2. Run `hc kill orchestrator`, then `hc rm orchestrator`.
-3. Run `herdr-orchestrator`.
-
-Running workers keep their agent. To move back, set `HERDR_AGENT=claude` and do steps 2 and 3.
-The restart timer uses the last agent that the launcher started.
-
 ### Takeover
 
-`herdr-takeover <worker>` stops a Claude worker and starts a Codex worker in its worktree. The
-Codex worker keeps the name, mode, and parent. It gets the original task and
-a file, `~/.herdr/reports/takeover-<name>.md`, with the worker's `.context/handoff.md`, its ledger
-row, the git state, the PR, and the end of the Claude screen. `herdr-takeover orchestrator`
-replaces the orchestrator, which then reads the ledger, its memory, and the old screen.
-`herdr-takeover --all` replaces the Claude orchestrator and its Claude workers that use the work
-profile.
+The desktop timer runs `herdr-takeover --auto` every five minutes. At 99% weekly use, it
+switches the orchestrator and work-profile workers to Codex. After the weekly reset, it
+switches them to Claude Code. Each switch sets the default for new workers and orchestrator
+restarts. The timer records the agent and reset time in `takeover-state.json`.
 
-`herdr-takeover --auto` looks for a usage notice at the start of a line near the bottom of the
-screen. It accepts notices such as `You've hit your limit`, `Usage limit reached`, and
-`Out of usage credits`. It skips sessions that still work and ignores the fast-mode limit. On
-the desktop, `herdr-takeover.timer` runs it every 5 minutes for both machines.
-`herdr-takeover --check <name>` tests one terminal.
+The timer also replaces a Claude Code session that shows a hard usage stop. It ignores
+fast-mode notices and notices on sessions that still work. The controller writes each switch
+to `takeover.log` and the ledger in `~/.herdr/orchestrator/`.
+
+| To | Command |
+|---|---|
+| Read the weekly percentage and reset time from Claude Code's [`/usage` command](https://code.claude.com/docs/en/commands) | `herdr-claude-usage` |
+| Move one Claude Code session to Codex | `herdr-takeover <name>` |
+| Move one Codex session to Claude Code | `herdr-takeover --to claude <name>` |
+| Move all eligible desktop sessions to a named agent | `herdr-takeover --to <agent> --all` |
+| Test one screen for a usage-stop notice | `herdr-takeover --check <name>` |
+
+Use `orchestrator` as the name for the orchestrator. A worker keeps its original task, name,
+worktree, mode, parent, and Herdr labels. It reads its prior conversation through a file in
+`~/.herdr/orchestrator/takeover-handoffs/`. The handoff also points to the ledger and the worker's
+`.context/handoff.md`. The restart preserves open decisions and review gates.
 
 ## Daily use
 

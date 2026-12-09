@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Read the weekly work subscription limit through Claude Code's /usage command."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+WEEKLY = re.compile(
+    r"^Current week \(all models\): ([0-9]+(?:\.[0-9]+)?)% used"
+    r"(?: · resets (.+) \(UTC\))?$", re.MULTILINE
+)
+
+
+def parse_usage(output, now):
+    # /usage is a built-in command. Its output arrives as an assistant text event.
+    for line in output.splitlines():
+        event = json.loads(line)
+        if event.get("type") != "assistant":
+            continue
+        for part in event.get("message", {}).get("content", []):
+            match = WEEKLY.search(part.get("text", ""))
+            if not match:
+                continue
+            percent = float(match[1])
+            if not 0 <= percent <= 100 or (match[2] is None and percent != 0):
+                continue
+            reset = None
+            if match[2]:
+                for fmt in ("%Y %b %d, %I%p", "%Y %b %d, %I:%M%p"):
+                    try:
+                        reset = datetime.strptime(f"{now.year} {match[2]}", fmt).replace(tzinfo=timezone.utc)
+                        break
+                    except ValueError:
+                        pass
+                if reset is None:
+                    continue
+                # The display omits the year, including across New Year's Day.
+                if (now - reset).days > 7:
+                    reset = reset.replace(year=now.year + 1)
+                if not 0 < (reset - now).total_seconds() <= 8 * 86400:
+                    continue
+            return {"used_percentage": percent, "resets_at": int(reset.timestamp()) if reset else None}
+    raise ValueError("weekly plan usage is unavailable")
+
+
+def main():
+    env = {
+        key: value for key, value in os.environ.items()
+        if key not in {"CLAUDECODE", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
+    }
+    env.update(CLAUDE_CONFIG_DIR=str(Path.home() / ".claude-work"), TZ="UTC", LC_ALL="C.UTF-8")
+    try:
+        with tempfile.TemporaryDirectory(prefix="herdr-usage-") as cwd:
+            result = subprocess.run(
+                ["claude", "--print", "--restricted", "--tools", "", "--no-session-persistence",
+                 "--output-format", "stream-json", "--verbose", "/usage"],
+                env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, text=True, timeout=45, check=True,
+            )
+        print(json.dumps(parse_usage(result.stdout, datetime.now(timezone.utc))))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        print("herdr-claude-usage: weekly work plan usage is unavailable", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

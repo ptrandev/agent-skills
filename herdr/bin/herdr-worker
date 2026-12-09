@@ -28,6 +28,7 @@ EOF
 }
 
 name="" cwd="" on="auto" agent="$HERDR_AGENT" profile="work" model="$HERDR_WORKER_MODEL" effort="${HERDR_WORKER_EFFORT:-high}" mode="attended" show=1 chrome=0 self=${HC_TERMINAL_ID:-}
+handoff="" space="" tab=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --name) name=${2:?}; shift 2 ;;
@@ -42,6 +43,9 @@ while [ "$#" -gt 0 ]; do
     --chrome) chrome=1; shift ;;
     --hidden) show=0; shift ;;
     --parent) self=${2:?}; shift 2 ;;
+    --handoff) handoff=${2:?}; shift 2 ;;
+    --space) space=${2:?}; shift 2 ;;
+    --tab) tab=${2:?}; shift 2 ;;
     -h|--help) usage ;;
     --) shift; break ;;
     -*) usage ;;
@@ -54,7 +58,7 @@ task=${1:-}
 case "$agent" in claude|codex) ;; *) die "--agent must be claude or codex" ;; esac
 if [ "$agent" = codex ]; then
   [ "$profile" = work ] || die "Codex has one profile: work"
-  [ "$chrome" = 0 ] || die "--chrome needs --agent claude"
+  [ "$chrome" = 0 ] || [ -n "$handoff" ] || die "--chrome needs --agent claude"
 fi
 [ -n "$self" ] || die "run this from an hc terminal, or pass --parent, so the worker knows whom to report to"
 
@@ -94,7 +98,7 @@ else
 fi
 
 chrome_args=()
-if [ "$chrome" = 1 ]; then
+if [ "$chrome" = 1 ] && [ "$agent" = claude ]; then
   # The browser to select is the one on the machine that runs the worker.
   if [ -n "$on" ]; then
     case "$HERDR_ROLE" in desktop) target_role=laptop ;; *) target_role=desktop ;; esac
@@ -109,6 +113,10 @@ if [ "$chrome" = 1 ]; then
   rules="$rules
 Chrome: use the Claude in Chrome browser named \"$browser\". Select it before your first browser action."
 fi
+if [ -n "$handoff" ]; then
+  rules="$rules
+Takeover: read $handoff before you act. Keep Phillip's latest task and every review gate."
+fi
 
 message="$task
 
@@ -116,9 +124,12 @@ message="$task
 Parent: $parent. Report with: hc send $parent \"<result or blocker>\"
 $rules"
 
-label_args=()
+label_args=(--label "herdr.agent=$agent" --label "herdr.claude-model=$model" --label "herdr.claude-effort=$effort")
+if [ "$chrome" = 1 ]; then
+  label_args+=(--label herdr.claude-chrome=1)
+fi
 if [ "$show" = 1 ]; then
-  label_args=(--label "herdr.space=w-$name" --label "herdr.tab=w-$name-main")
+  label_args+=(--label "herdr.space=${space:-w-$name}" --label "herdr.tab=${tab:-w-$name-main}")
 fi
 
 if [ "$agent" = codex ]; then

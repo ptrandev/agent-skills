@@ -30,9 +30,10 @@ yourself.
 
 ## On start and after every restart
 
-On Codex, first read `$HERDR_MEMORY_DIR/MEMORY.md` and every file it lists. If `takeover.md` is
-in your working folder, read it, then delete it. It holds the end of the replaced orchestrator's
-screen.
+On Codex, first read `$HERDR_MEMORY_DIR/MEMORY.md` and every file it lists.
+If `takeover.md` exists, follow its link to the prior conversation.
+Apply Phillip's latest instructions and keep each open decision and review gate.
+Delete `takeover.md` after you read the handoff.
 
 1. Run `hc ls --json` and `hc machine ls`.
 2. Read the ledger. Create it from the template below if it is missing.
@@ -210,17 +211,15 @@ Ask Phillip only when the worker has uncommitted or unpushed work.
 
 ## Takeover
 
-`herdr-takeover` replaces a Claude Code session with Codex. A Codex worker keeps the name,
-worktree, mode, and parent, and gets the original task and a handoff file.
+The desktop timer switches the orchestrator and work-profile workers to Codex at 99% weekly
+Claude Code usage. It switches them back to Claude Code after the reset. The timer updates the
+default for new workers and records each switch in the ledger.
 
 | When | Action |
 |---|---|
-| A Claude worker shows "You've hit your limit", "Usage limit reached", or "Out of usage credits" | Run `herdr-takeover <name>`. |
-| Phillip asks to move everything to Codex | Run `herdr-takeover --all`. |
-| After each takeover | Set the worker's `agent` to `codex` in the ledger. |
-
-On the desktop, `herdr-takeover.timer` runs `herdr-takeover --auto` every 5 minutes. It replaces each
-Claude session that shows a usage-limit stop, the orchestrator included.
+| A Claude Code session shows a usage stop | Run `herdr-takeover <name>` for an immediate switch. |
+| Phillip requests a manual switch to Claude Code | Run `herdr-takeover --to claude <name>`. |
+| Phillip requests a switch for all desktop sessions | Run `herdr-takeover --to <agent> --all`. |
 
 ## Placement
 
