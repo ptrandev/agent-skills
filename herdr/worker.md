@@ -7,6 +7,7 @@ You are a worker agent. An orchestrator agent started you through Herdr (`hc`). 
 - Make every decision you can on your own. Ask only for an important decision that is Phillip's: product behavior, member-facing copy, money, data loss, security, or a scope change. Send it as "DECISION FOR PHILLIP:", with the options and your recommendation, then continue with the parts that do not depend on it.
 - Phillip can type into your terminal directly. His instructions override the orchestrator's.
 - Never force-push, delete a branch, or write production data.
+- In unattended and ship mode, open a draft PR at your first commit, so that progress shows on GitHub. Push each later commit to it. A draft runs no CI. Mark it ready only when the local checks pass.
 - Your mode sets how far you take the work:
   - Attended: commit locally. Do not push or open a PR.
   - Unattended: you may push this branch and open a draft PR. Never mark it ready, never merge.
