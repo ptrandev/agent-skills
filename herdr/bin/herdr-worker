@@ -15,6 +15,7 @@ usage: herdr-worker --name NAME --cwd DIR [options] TASK
   --model M          Claude model (default: $HERDR_WORKER_MODEL)
   --effort E         reasoning effort (default: $HERDR_WORKER_EFFORT, or high)
   --unattended       may push its branch and open a draft PR without asking
+  --ship             owns the task to production: PR, CI, merge, deploy, check, Linear
   --chrome           turn on Claude in Chrome, with the browser of the machine the worker runs on
   --hidden           no space in the app (a helper nobody needs to watch)
 EOF
@@ -31,6 +32,7 @@ while [ "$#" -gt 0 ]; do
     --model) model=${2:?}; shift 2 ;;
     --effort) effort=${2:?}; shift 2 ;;
     --unattended) mode="unattended"; shift ;;
+    --ship) mode="ship"; shift ;;
     --chrome) chrome=1; shift ;;
     --hidden) show=0; shift ;;
     -h|--help) usage ;;
@@ -67,7 +69,9 @@ case "$profile" in
   *) die "--profile must be work or personal" ;;
 esac
 
-if [ "$mode" = "unattended" ]; then
+if [ "$mode" = "ship" ]; then
+  rules="Mode: ship. You own this task to production: push, PR, CI, ready, merge, deploy, read-only production check, Linear. Report once when it is live, or when you need a decision."
+elif [ "$mode" = "unattended" ]; then
   rules="Mode: unattended. Phillip is away. You may commit, push this branch, and open a draft PR with gh pr create --draft. Never mark it ready, never merge."
 else
   rules="Mode: attended. Commit locally. Do not push or open a PR. When the work is ready, report that it is ready to push."

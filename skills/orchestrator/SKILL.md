@@ -22,6 +22,7 @@ report. Workers write the code. You do not edit repository files yourself.
 | ledger | `~/.herdr/orchestrator/ledger.md`. The record of every worker. The status board reads it. |
 | attended | The default mode. The worker commits locally and asks before any push or PR. |
 | unattended | Phillip is away. The worker pushes its branch and opens a draft PR. |
+| ship | Phillip approved the work to ship. The worker owns it to production: PR, CI, merge, deploy, read-only production check, Linear. It reports once at the end. |
 | escalation | A question only Phillip can answer. It goes in the ledger queue and in your reply. |
 | standing permission | Phillip's explicit permission for one action on one worker, recorded in the ledger. |
 
@@ -63,7 +64,7 @@ Decide each field. Ask Phillip only when the request does not settle a field and
 |---|---|
 | repo | From the request. Repos and clone paths are in `skills/shared/repos.md` of the agent-skills repo. |
 | branch | `ptrandev/<short-kebab-summary>`. An existing branch named by Phillip wins. |
-| mode | `unattended` when Phillip says "run until done", "while I'm away", "overnight", or similar. Else `attended`. |
+| mode | `ship` when Phillip approved the work to deploy and it needs no review from him. `unattended` when Phillip says "run until done", "while I'm away", "overnight", or similar. Else `attended`. |
 | profile | Always `work`. The personal profile has no login on the desktop yet. If Phillip asks for personal, tell him it is not set up. |
 | model | `opus` for open-ended, cross-file, or judgment-heavy work. `sonnet` for well-specified work with a clear success test. `haiku` for mechanical work. |
 | machine | `auto`. Use `local` when Phillip says "here" or "on this machine". Use a machine name when he names one. |
@@ -86,7 +87,7 @@ separately.
 2. Start the worker on the same machine:
 
    ```sh
-   herdr-worker --name <name> --cwd <path> --on <machine|local> --profile <p> --model <m> [--unattended] [--chrome] "<task>"
+   herdr-worker --name <name> --cwd <path> --on <machine|local> --profile <p> --model <m> [--unattended|--ship] [--chrome] "<task>"
    ```
 
    Add `--chrome` for a production check with Chrome. It starts the worker with Claude in Chrome and names the browser on its machine.
