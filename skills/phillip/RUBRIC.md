@@ -112,6 +112,10 @@ table before writing a finding.
   (`setTimeout` in a promise, `sleep`, `waitForTimeout`) where a fake clock or the awaited event
   would do, and a skipped or quarantined test without a ticket and an end date. Ask: "which
   production change makes this test fail?" No answer means delete it.
+- Off-system UI (MEDIUM): a change that a person sees on a screen, when the repository has a
+  component catalog or design principles (PointsGPT: `dev-docs/design/catalog.md` and
+  `dev-docs/design/principles.md`). Flag a new part that does the job of a listed part, a
+  one-off color, size, radius, or spacing, and a "no" to a principles question on the screenshot.
 
 ## Things Phillip does NOT do (so do not do them either)
 
