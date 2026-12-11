@@ -106,22 +106,24 @@ result.
    the problem and how to check the answer, and batch similar items, about 10
    to 15 per subagent. Do not use it for coding.
 
-4. **Well-specified work → `sonnet`.** One clear goal, a known pattern to
-   follow, a success test I can state in a sentence before spawning: a test
-   for a described function, a documented refactor across files, a build
-   script, a structured read of one subsystem.
+4. **Sonnet: only two uses.** (a) An extra reviewer beside Opus, such as one of
+   several parallel code or design reviews, because a different model catches
+   different things. It never replaces the Opus review. (b) A fallback for
+   low-risk read-only work (searches, summaries, status checks) when Opus
+   usage is near its limit. Everything else goes to Haiku or Opus. Sonnet often
+   costs about as much as Opus and does worse, so it saves nothing on real work.
 
-5. **Open-ended or judgment-heavy work → `opus` when the session runs
-   Fable; otherwise inherit the main model (omit `model`).** No stated
-   success test, cross-file design choices, correctness or security calls,
+5. **Judgment, code, and well-specified work → `opus` when the session runs
+   Fable; otherwise inherit the main model (omit `model`).** Any work with
+   judgment, code, or a result we act on, with or without a stated success
+   test, cross-file design choices, correctness or security calls,
    verification fan-outs whose verdicts I act on. Opus is near-Fable on
    self-contained coding and deep reads, so a Fable session spawns Fable
    subagents only when the subagent's verdict is final or verifying it
    would mean redoing it (see 6, 7, 8).
 
-6. **Two tiers equally plausible → take the smaller one, then verify.** A
-   main-loop reread costs less than an Opus subagent I did not need.
-   Escalate on a failed verification, not on a hunch.
+6. **Two tiers equally plausible → take the larger one.** Quality comes first.
+   Use the smaller tier only when it clearly does the task as well.
 
 7. **The main-loop model verifies delegated work.** Any delegated output
    that feeds a decision or lands in the codebase gets a main-loop pass:
@@ -149,8 +151,8 @@ result.
 
 12. **Herdr workers run on Opus and lead their own subagents.** The
     orchestrator understands the request and writes the brief. Each worker
-    does the work on Opus and may, but need not, delegate parts to Haiku,
-    Sonnet, or Opus subagents under these rules. Design workers run on Fable.
+    does the work on Opus and may, but need not, delegate parts to Haiku
+    or Opus subagents under these rules, and to Sonnet only for the two uses in rule 4. Design workers run on Fable.
 
 ## Personal recording preferences
 
