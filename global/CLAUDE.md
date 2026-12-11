@@ -79,9 +79,11 @@ procedure. The rules above bind on their own when that file is not on disk.
 
 This is a standing request to use subagents. Do not wait for me to ask.
 Delegate when the rules below say that a subagent finishes the work faster or
-cheaper at the same quality. Look hardest for work that a smaller model can do.
+cheaper at the same quality. Look for wide, easy-to-check work that Haiku does
+as well.
 
-Pick the smallest model that can do the task at full quality. Match the tier
+Pick the model that does the task at full quality, and use a smaller one only
+when it does the task as well. Match the tier
 to the task, not to the session model. Never delegate to a model stronger
 than the main loop, except for design work (rule 11). The verifier must not
 be weaker than the workers. All final judgment stays with the main-loop model
@@ -114,9 +116,9 @@ result.
    costs about as much as Opus and does worse, so it saves nothing on real work.
 
 5. **Judgment, code, and well-specified work → `opus` when the session runs
-   Fable; otherwise inherit the main model (omit `model`).** Any work with
+   Fable; otherwise inherit the main model (omit `model`).** Work with
    judgment, code, or a result we act on, with or without a stated success
-   test, cross-file design choices, correctness or security calls,
+   test: cross-file design choices, correctness or security calls, and
    verification fan-outs whose verdicts I act on. Opus is near-Fable on
    self-contained coding and deep reads, so a Fable session spawns Fable
    subagents only when the subagent's verdict is final or verifying it
@@ -152,7 +154,8 @@ result.
 12. **Herdr workers run on Opus and lead their own subagents.** The
     orchestrator understands the request and writes the brief. Each worker
     does the work on Opus and may, but need not, delegate parts to Haiku
-    or Opus subagents under these rules, and to Sonnet only for the two uses in rule 4. Design workers run on Fable.
+    or Opus subagents under these rules, and to Sonnet only for the two uses
+    in rule 4. Design workers run on Fable.
 
 ## Personal recording preferences
 
