@@ -83,9 +83,14 @@ cheaper at the same quality. Look hardest for work that a smaller model can do.
 
 Pick the smallest model that can do the task at full quality. Match the tier
 to the task, not to the session model. Never delegate to a model stronger
-than the main loop; the verifier must not be weaker than the workers. All
-final judgment stays with the main-loop model (whatever model this session
-runs, e.g. Fable, Opus, or Sonnet).
+than the main loop, except for design work (rule 11). The verifier must not
+be weaker than the workers. All final judgment stays with the main-loop model
+(whatever model this session runs, e.g. Fable, Opus, or Sonnet).
+
+**Quality comes first.** Never trade quality for lower cost or usage.
+Delegation is a tool, not a duty: use a smaller model only when it does that
+part as well as the larger one would, and never let a model choice weaken the
+result.
 
 1. **Parallelize first.** Independent multi-item work (searches, reads,
    verifications, per-file mechanical edits) → concurrent subagents in one
@@ -96,6 +101,10 @@ runs, e.g. Fable, Opus, or Sonnet).
 
 3. **Mechanical work → `haiku`.** Searches, file location, extraction,
    summarizing docs and logs. A wrong answer is obvious and cheap to check.
+   Haiku fits wide, easy-to-check work best: many parallel searches, batch
+   reads, log or data triage, and testing several hypotheses at once. Give it
+   the problem and how to check the answer, and batch similar items, about 10
+   to 15 per subagent. Do not use it for coding.
 
 4. **Well-specified work → `sonnet`.** One clear goal, a known pattern to
    follow, a success test I can state in a sentence before spawning: a test
@@ -133,6 +142,15 @@ runs, e.g. Fable, Opus, or Sonnet).
     (main loop needs raw evidence, not summaries), sequential dependent steps
     (no fan-out = pure overhead), small precision edits, and stateful/risky
     ops (git, deploys, prod data: one visible actor, in order).
+
+11. **Design → `fable`.** Visual and product design work (mockups, UI
+    layouts, design systems, design critique) goes to Fable, whatever model
+    the main loop runs. Phillip finds that Fable designs better.
+
+12. **Herdr workers run on Opus and lead their own subagents.** The
+    orchestrator understands the request and writes the brief. Each worker
+    does the work on Opus and may, but need not, delegate parts to Haiku,
+    Sonnet, or Opus subagents under these rules. Design workers run on Fable.
 
 ## Personal recording preferences
 
