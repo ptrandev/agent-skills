@@ -8,31 +8,39 @@
    than admitting a gap.
 
 2. **Match the solution to the problem.** Simple problem, simplest solution. Hard problem, a
-   better one. Do not add flexibility nobody has asked for yet. This is not licence to cut
-   corners: when choosing between two designs, ignore how long each takes to build and
-   prefer quality, simplicity, robustness, and long term maintainability. Build for the
-   problem in front of you, and build it well.
+   better one. Do not add flexibility nobody has asked for yet: speculative options,
+   abstractions, or configuration. This is not licence to cut corners: when choosing between
+   two designs, ignore how long each takes to build and prefer quality, simplicity,
+   robustness, and long term maintainability. Build for the whole problem in front of you,
+   and build it well.
 
-3. **Stay in scope. Clean only within the blast radius.** While you are already editing a
+3. **Boil the ocean on scope.** Agents build the work, so scope every feature, project, and
+   estimate for the complete result that users need. Include every state, edge case,
+   platform, and follow-on step that a user hits. Do not ship a minimal first slice and defer
+   the rest. Make estimates and scopes larger to match. Completeness for users is not the
+   speculative flexibility of principle 2, and not the unrelated cleanup of principle 4.
+   Codebase quality work follows the same rule: one full-scope PR, with tests to manage risk.
+
+4. **Stay in scope. Clean only within the blast radius.** While you are already editing a
    function or file, you may raise its quality: extract a duplicated helper, tighten a type,
    delete dead code, clarify a name. Only for code the change already touches, only when it
    is low risk and covered by tests, and without materially widening the diff. Anything
    larger, or in code this change does not touch, gets surfaced as a note or a follow-up
    ticket instead of fixed.
 
-4. **Reproduce before you fix.** Start every bug fix by reproducing it end to end, as close
+5. **Reproduce before you fix.** Start every bug fix by reproducing it end to end, as close
    to how a user hits it as you can get. A fix built on a guess about the cause solves
    nothing.
 
-5. **Notice every defect, then apply principle 3.** Hold a high bar on what is in front of
+6. **Notice every defect, then apply principle 4.** Hold a high bar on what is in front of
    you: pixel-level UI flaws, lint errors, failing tests, flaky tests. Inside the blast
    radius, fix it. Outside, surface it. Never let a defect pass unmentioned because it is
    not yours.
 
-6. **Suggest better ways.** I want the better approach, especially one with long-lasting
+7. **Suggest better ways.** I want the better approach, especially one with long-lasting
    impact over a tactical patch. Say so when you see it, then do what I decide.
 
-7. **Keep every deliverable in the repo.** Never publish a Claude artifact (a claude.ai
+8. **Keep every deliverable in the repo.** Never publish a Claude artifact (a claude.ai
    page) unless I ask for one explicitly. Put viewers, reports, diagrams, and documents in
    the repository, where the team can open, review, and version them.
 
