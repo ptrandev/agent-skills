@@ -93,7 +93,7 @@ as well.
 Pick the model that does the task at full quality, and use a smaller one only
 when it does the task as well. Match the tier
 to the task, not to the session model. Never delegate to a model stronger
-than the main loop, except for design work (rule 11). The verifier must not
+than the main loop, unless Phillip asks for that model. The verifier must not
 be weaker than the workers. All final judgment stays with the main-loop model
 (whatever model this session runs, e.g. Fable, Opus, or Sonnet).
 
@@ -155,15 +155,11 @@ result.
     (no fan-out = pure overhead), small precision edits, and stateful/risky
     ops (git, deploys, prod data: one visible actor, in order).
 
-11. **Design → `fable`.** Visual and product design work (mockups, UI
-    layouts, design systems, design critique) goes to Fable, whatever model
-    the main loop runs. Phillip finds that Fable designs better.
-
-12. **Herdr workers run on Opus and lead their own subagents.** The
+11. **Herdr workers run on Opus and lead their own subagents.** The
     orchestrator understands the request and writes the brief. Each worker
     does the work on Opus and may, but need not, delegate parts to Haiku
     or Opus subagents under these rules, and to Sonnet only for the two uses
-    in rule 4. Design workers run on Fable.
+    in rule 4. Use Fable for design only when Phillip asks for it.
 
 ## Personal recording preferences
 
