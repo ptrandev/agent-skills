@@ -458,6 +458,23 @@ test("failed subscription list: unproven charges are withheld", async () => {
   assertUnresolved(await unresolvedCase({ override: { [LIST_T]: new TypeError("network") } }));
 });
 
+test("a linked guest's charge metadata wins over the customer's member mapping", async () => {
+  const db = fakeDb({
+    links: [link(G, T)],
+    waitlist: [{ user_id: T, stripe_customer_id: "cus_T" }],
+  });
+  const stripe = fakeStripe({
+    charges: [charge("ch_guest", "cus_T", { metadata: { supabase_user_id: G } })],
+    override: { [LIST_T]: { error: { type: "api_error" } } },
+  });
+  const { report, text } = await run({ target: T, db, stripe });
+
+  assert.equal(report.complete, false);
+  assert.deepEqual(report.charges.map((c) => c.id), ["ch_guest"]);
+  const chargeLine = text.split("\n").find((line) => line.startsWith("charge ch_guest "));
+  assert.ok(chargeLine?.endsWith(`from ${G} (linked, depth 1) via charge metadata`), chargeLine);
+});
+
 test("malformed subscription list: unproven charges are withheld", async () => {
   assertUnresolved(await unresolvedCase({ override: { [LIST_T]: { object: "list" } } }));
 });

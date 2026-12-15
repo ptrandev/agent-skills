@@ -375,9 +375,13 @@ export function formatBilling(report, { et, now = Date.now(), entitlement = null
     }
   }
   for (const x of report.charges) {
+    const owner = x.metadata?.supabase_user_id;
+    const from = label.has(owner)
+      ? `${who(owner)} via charge metadata`
+      : whoAll(identitiesOf(report, "cus", x.customer));
     line(
       `charge ${x.id} · ${dollars(x.amount)} · ${x.status} · ${et(x.created)} · refunded ${dollars(x.amount_refunded)}` +
-        ` · customer ${x.customer} · from ${whoAll(identitiesOf(report, "cus", x.customer))}`,
+        ` · customer ${x.customer} · from ${from}`,
     );
   }
   if (report.withheldCharges) line(`${report.withheldCharges} charge(s) not attributed: the charge or its customer names another user, the customer is shared, or its subscription list is incomplete`);
