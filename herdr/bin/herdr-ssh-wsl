@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# An `hc machine add --via` command for a WSL distro behind Windows OpenSSH.
+# Windows sshd hands the remote command to cmd.exe, which mangles quotes. So the shell line
+# travels as base64, and herdr-wsl-exec decodes it inside WSL.
+#   hc machine add --name desktop --via 'herdr-ssh-wsl "user name@host" Ubuntu /home/me/.local/bin/herdr-wsl-exec'
+set -euo pipefail
+[ "$#" -eq 4 ] || { echo "usage: herdr-ssh-wsl SSH_TARGET DISTRO WSL_EXEC_PATH SHELL_LINE" >&2; exit 2; }
+target=$1 distro=$2 wsl_exec=$3
+line=$(printf '%s' "$4" | base64 | tr -d '\n')
+exec ssh -T -o BatchMode=yes -o ServerAliveInterval=30 -o LogLevel=ERROR "$target" \
+  wsl.exe -d "$distro" -- "$wsl_exec" "$line"

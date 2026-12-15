@@ -89,6 +89,7 @@ else.** Each cache owns its app's tokens, type, component rules, breakpoints and
 |---|---|
 | `codebase/apps/agents-portal` | [references/atllas-agents-portal.md](references/atllas-agents-portal.md) |
 | `neema-simple-hyzl/web` | [references/neema-simple-hyzl.md](references/neema-simple-hyzl.md) |
+| `pointsgpt/site/web` (`/app`) | [references/pointsgpt.md](references/pointsgpt.md). It also replaces `shell.html` in Phase 4. |
 | anything else | [references/grounding.md](references/grounding.md) |
 
 **Read [references/grounding.md](references/grounding.md) before writing any CSS for an uncached

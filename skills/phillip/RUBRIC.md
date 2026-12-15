@@ -90,6 +90,32 @@ table before writing a finding.
   write treated as success.
 - Comments: inaccurate code comments (the comment lies about what the code does).
 - Encoding: regex edge cases, UTF-16 / emoji / grapheme slicing.
+- Implicit state machine (MEDIUM): two or more booleans or flags change together to describe
+  one lifecycle (loading, streaming, stopping, retrying, open overlays), or a ternary over
+  several flags derives a phase. The flags allow impossible combinations. Require one status
+  union and one transition function. Require an exhaustive `switch` that ends in `assertNever`,
+  so the compiler flags every unhandled status. Independent toggles are fine. Do not flag them.
+
+  ```ts
+  // bad: three flags, eight combinations, four are legal
+  const [loading, streaming, stopping] = ...; const phase = stopping ? 'stop' : streaming ? 'live' : 'idle'
+  // good: one status, one transition function
+  type Status = 'idle' | 'loading' | 'streaming' | 'stopping'; const next = (s: Status, e: Event): Status => ...
+  ```
+
+- Low-signal test (MEDIUM): a new or changed test that cannot fail on a production change, or
+  that costs CI time for no new signal. Flag a test that asserts what the type checker already
+  proves, that tests React, the DOM, or a library rather than the code, that compares fixed copy
+  no rule chooses, that searches a production file's source text for a name, that loads a
+  hash-locked migration, that asserts only on its own mocks, or that repeats a rule a cheaper
+  test already proves (a browser test per price, arm, or language). Flag a real wait
+  (`setTimeout` in a promise, `sleep`, `waitForTimeout`) where a fake clock or the awaited event
+  would do, and a skipped or quarantined test without a ticket and an end date. Ask: "which
+  production change makes this test fail?" No answer means delete it.
+- Off-system UI (MEDIUM): a change that a person sees on a screen, when the repository has a
+  component catalog or design principles (PointsGPT: `dev-docs/design/catalog.md` and
+  `dev-docs/design/principles.md`). Flag a new part that does the job of a listed part, a
+  one-off color, size, radius, or spacing, and a "no" to a principles question on the screenshot.
 
 ## Things Phillip does NOT do (so do not do them either)
 

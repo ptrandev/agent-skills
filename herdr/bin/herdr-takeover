@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+here=$(dirname -- "$(readlink -f -- "$0")")
+. "$here/../lib/common.sh"
+export HERDR_LOCAL_ENV HERDR_ROLE HERDR_AGENT
+exec python3 "$here/../lib/takeover.py" "$@"

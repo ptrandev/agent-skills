@@ -1,0 +1,6 @@
+{
+  "place": "none",
+  "link_handlers": [
+    { "kind": "file", "pattern": "(?i)\\.(png|jpe?g|gif|webp|bmp|tiff?|heic|mp4|mov|m4v|webm|mkv|avi)$" }
+  ]
+}

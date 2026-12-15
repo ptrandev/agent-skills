@@ -8,31 +8,39 @@
    than admitting a gap.
 
 2. **Match the solution to the problem.** Simple problem, simplest solution. Hard problem, a
-   better one. Do not add flexibility nobody has asked for yet. This is not licence to cut
-   corners: when choosing between two designs, ignore how long each takes to build and
-   prefer quality, simplicity, robustness, and long term maintainability. Build for the
-   problem in front of you, and build it well.
+   better one. Do not add flexibility nobody has asked for yet: speculative options,
+   abstractions, or configuration. This is not licence to cut corners: when choosing between
+   two designs, ignore how long each takes to build and prefer quality, simplicity,
+   robustness, and long term maintainability. Build for the whole problem in front of you,
+   and build it well.
 
-3. **Stay in scope. Clean only within the blast radius.** While you are already editing a
+3. **Boil the ocean on scope.** Agents build the work, so scope every feature, project, and
+   estimate for the complete result that users need. Include every state, edge case,
+   platform, and follow-on step that a user hits. Do not ship a minimal first slice and defer
+   the rest. Make estimates and scopes larger to match. Completeness for users is not the
+   speculative flexibility of principle 2, and not the unrelated cleanup of principle 4.
+   Codebase quality work follows the same rule: one full-scope PR, with tests to manage risk.
+
+4. **Stay in scope. Clean only within the blast radius.** While you are already editing a
    function or file, you may raise its quality: extract a duplicated helper, tighten a type,
    delete dead code, clarify a name. Only for code the change already touches, only when it
    is low risk and covered by tests, and without materially widening the diff. Anything
    larger, or in code this change does not touch, gets surfaced as a note or a follow-up
    ticket instead of fixed.
 
-4. **Reproduce before you fix.** Start every bug fix by reproducing it end to end, as close
+5. **Reproduce before you fix.** Start every bug fix by reproducing it end to end, as close
    to how a user hits it as you can get. A fix built on a guess about the cause solves
    nothing.
 
-5. **Notice every defect, then apply principle 3.** Hold a high bar on what is in front of
+6. **Notice every defect, then apply principle 4.** Hold a high bar on what is in front of
    you: pixel-level UI flaws, lint errors, failing tests, flaky tests. Inside the blast
    radius, fix it. Outside, surface it. Never let a defect pass unmentioned because it is
    not yours.
 
-6. **Suggest better ways.** I want the better approach, especially one with long-lasting
+7. **Suggest better ways.** I want the better approach, especially one with long-lasting
    impact over a tactical patch. Say so when you see it, then do what I decide.
 
-7. **Keep every deliverable in the repo.** Never publish a Claude artifact (a claude.ai
+8. **Keep every deliverable in the repo.** Never publish a Claude artifact (a claude.ai
    page) unless I ask for one explicitly. Put viewers, reports, diagrams, and documents in
    the repository, where the team can open, review, and version them.
 
@@ -79,13 +87,20 @@ procedure. The rules above bind on their own when that file is not on disk.
 
 This is a standing request to use subagents. Do not wait for me to ask.
 Delegate when the rules below say that a subagent finishes the work faster or
-cheaper at the same quality. Look hardest for work that a smaller model can do.
+cheaper at the same quality. Look for wide, easy-to-check work that Haiku does
+as well.
 
-Pick the smallest model that can do the task at full quality. Match the tier
+Pick the model that does the task at full quality, and use a smaller one only
+when it does the task as well. Match the tier
 to the task, not to the session model. Never delegate to a model stronger
-than the main loop; the verifier must not be weaker than the workers. All
-final judgment stays with the main-loop model (whatever model this session
-runs, e.g. Fable, Opus, or Sonnet).
+than the main loop, unless Phillip asks for that model. The verifier must not
+be weaker than the workers. All final judgment stays with the main-loop model
+(whatever model this session runs, e.g. Fable, Opus, or Sonnet).
+
+**Quality comes first.** Never trade quality for lower cost or usage.
+Delegation is a tool, not a duty: use a smaller model only when it does that
+part as well as the larger one would, and never let a model choice weaken the
+result.
 
 1. **Parallelize first.** Independent multi-item work (searches, reads,
    verifications, per-file mechanical edits) → concurrent subagents in one
@@ -96,23 +111,29 @@ runs, e.g. Fable, Opus, or Sonnet).
 
 3. **Mechanical work → `haiku`.** Searches, file location, extraction,
    summarizing docs and logs. A wrong answer is obvious and cheap to check.
+   Haiku fits wide, easy-to-check work best: many parallel searches, batch
+   reads, log or data triage, and testing several hypotheses at once. Give it
+   the problem and how to check the answer, and batch similar items, about 10
+   to 15 per subagent. Do not use it for coding.
 
-4. **Well-specified work → `sonnet`.** One clear goal, a known pattern to
-   follow, a success test I can state in a sentence before spawning: a test
-   for a described function, a documented refactor across files, a build
-   script, a structured read of one subsystem.
+4. **Sonnet: only two uses.** (a) An extra reviewer beside Opus, such as one of
+   several parallel code or design reviews, because a different model catches
+   different things. It never replaces the Opus review. (b) A fallback for
+   low-risk read-only work (searches, summaries, status checks) when Opus
+   usage is near its limit. Everything else goes to Haiku or Opus. Sonnet often
+   costs about as much as Opus and does worse, so it saves nothing on real work.
 
-5. **Open-ended or judgment-heavy work → `opus` when the session runs
-   Fable; otherwise inherit the main model (omit `model`).** No stated
-   success test, cross-file design choices, correctness or security calls,
+5. **Judgment, code, and well-specified work → `opus` when the session runs
+   Fable; otherwise inherit the main model (omit `model`).** Work with
+   judgment, code, or a result we act on, with or without a stated success
+   test: cross-file design choices, correctness or security calls, and
    verification fan-outs whose verdicts I act on. Opus is near-Fable on
    self-contained coding and deep reads, so a Fable session spawns Fable
    subagents only when the subagent's verdict is final or verifying it
    would mean redoing it (see 6, 7, 8).
 
-6. **Two tiers equally plausible → take the smaller one, then verify.** A
-   main-loop reread costs less than an Opus subagent I did not need.
-   Escalate on a failed verification, not on a hunch.
+6. **Two tiers equally plausible → take the larger one.** Quality comes first.
+   Use the smaller tier only when it clearly does the task as well.
 
 7. **The main-loop model verifies delegated work.** Any delegated output
    that feeds a decision or lands in the codebase gets a main-loop pass:
@@ -133,6 +154,12 @@ runs, e.g. Fable, Opus, or Sonnet).
     (main loop needs raw evidence, not summaries), sequential dependent steps
     (no fan-out = pure overhead), small precision edits, and stateful/risky
     ops (git, deploys, prod data: one visible actor, in order).
+
+11. **Herdr workers run on Opus and lead their own subagents.** The
+    orchestrator understands the request and writes the brief. Each worker
+    does the work on Opus and may, but need not, delegate parts to Haiku
+    or Opus subagents under these rules, and to Sonnet only for the two uses
+    in rule 4. Use Fable for design only when Phillip asks for it.
 
 ## Personal recording preferences
 

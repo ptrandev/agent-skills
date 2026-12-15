@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Print "busy" when the desktop is in use for a game, else "free".
+# Busy when: the busy file exists (a manual switch, also used for tests), or a Windows process
+# runs from a game library folder, or a process name is in HERDR_GAME_PROCESSES.
+set -euo pipefail
+. "$(dirname -- "$(readlink -f -- "$0")")/../lib/common.sh"
+
+if [ -e "$HERDR_BUSY_FILE" ]; then
+  echo busy
+  exit 0
+fi
+
+ps_exe=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+if [ "$HERDR_ROLE" != desktop ] || [ ! -x "$ps_exe" ]; then
+  echo free
+  exit 0
+fi
+
+names=$(printf '%s' "$HERDR_GAME_PROCESSES" | tr ' ' ',')
+# shellcheck disable=SC2016
+script='
+$libs = "\\steamapps\\common\\", "\\Epic Games\\", "\\Riot Games\\", "\\Battle.net\\", "\\EA Games\\", "\\Ubisoft Game Launcher\\games\\", "\\XboxGames\\"
+$names = "'"$names"'".Split(",", [StringSplitOptions]::RemoveEmptyEntries)
+$hit = Get-Process | Where-Object {
+  $p = $_.Path
+  ($p -and ($libs | Where-Object { $p -like "*$_*" })) -or ($names -contains ($_.ProcessName + ".exe"))
+} | Select-Object -First 1
+if ($hit) { "busy" } else { "free" }'
+result=$(timeout 20 "$ps_exe" -NoProfile -NonInteractive -Command "$script" 2>/dev/null | tr -d '\r' | tail -1)
+echo "${result:-free}"

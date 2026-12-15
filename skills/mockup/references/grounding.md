@@ -5,10 +5,11 @@ mockup gets a colour, size, weight, radius, spacing or shadow that did not come 
 
 ## Route 0: the cache
 
-Two products are already transcribed. **Stop reading this file and read the cache when the surface
-is one of them:** [atllas-agents-portal.md](atllas-agents-portal.md) for
+Three products are already transcribed. **Stop reading this file and read the cache when the
+surface is one of them:** [atllas-agents-portal.md](atllas-agents-portal.md) for
 `codebase/apps/agents-portal`, [neema-simple-hyzl.md](neema-simple-hyzl.md) for
-`neema-simple-hyzl/web`. Route A and Route B are for every other product.
+`neema-simple-hyzl/web`, [pointsgpt.md](pointsgpt.md) for the PointsGPT web app `/app`. Route A
+and Route B are for every other product.
 
 ## Route A: read the theme (default)
 

@@ -1,0 +1,11 @@
+[Unit]
+Description=herdr-core (hc) server, started with the login shell's environment
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash -lic 'exec hc server start'
+ExecStop=/bin/bash -lic 'exec hc server stop'
+
+[Install]
+WantedBy=default.target

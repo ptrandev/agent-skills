@@ -1,0 +1,5 @@
+#!/bin/sh
+# Inside WSL: decode a base64 shell line from herdr-ssh-wsl and run it.
+set -eu
+line=$(printf '%s' "$1" | base64 -d)
+exec sh -c "$line"

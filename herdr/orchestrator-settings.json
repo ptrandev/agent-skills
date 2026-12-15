@@ -1,0 +1,8 @@
+{
+  "viewMode": "focus",
+  "awaySummaryEnabled": false,
+  "spinnerTipsEnabled": false,
+  "spinnerVerbs": { "mode": "replace", "verbs": ["Working"] },
+  "showTurnDuration": false,
+  "showThinkingSummaries": false
+}
