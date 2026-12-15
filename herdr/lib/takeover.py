@@ -12,6 +12,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+# Weekly Claude Code use at which sessions switch to Codex (Phillip, 15 Dec 2026).
+SWITCH_PERCENT = 98
+
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 AGENTS = ("claude", "codex")
@@ -376,11 +379,11 @@ Use git and the PR to check current work before you act.
             reset_passed = last_reset is not None and (
                 time.time() >= last_reset or (reset is not None and reset > last_reset)
             )
-            if usage["used_percentage"] >= 99:
+            if usage["used_percentage"] >= SWITCH_PERCENT:
                 if reset is None or reset <= time.time():
                     return
                 if previous != "codex" or "agent" not in self.state:
-                    reason = "weekly usage reached 99%"
+                    reason = f"weekly usage reached {SWITCH_PERCENT}%"
                 agent = "codex"
             elif previous == "codex" and (last_reset is None or reset_passed):
                 agent, reason = "claude", "weekly usage reset"

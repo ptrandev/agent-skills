@@ -95,7 +95,7 @@ keep its commands inside `hc`.
 
 ### Takeover
 
-The desktop timer runs `herdr-takeover --auto` every five minutes. At 99% weekly use, it
+The desktop timer runs `herdr-takeover --auto` every five minutes. At 98% weekly use, it
 switches the orchestrator and work-profile workers to Codex. After the weekly reset, it
 switches them to Claude Code. Each switch sets the default for new workers and orchestrator
 restarts. The timer records the agent and reset time in `takeover-state.json`.

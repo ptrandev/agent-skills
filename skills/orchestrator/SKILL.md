@@ -211,7 +211,7 @@ Ask Phillip only when the worker has uncommitted or unpushed work.
 
 ## Takeover
 
-The desktop timer switches the orchestrator and work-profile workers to Codex at 99% weekly
+The desktop timer switches the orchestrator and work-profile workers to Codex at 98% weekly
 Claude Code usage. It switches them back to Claude Code after the reset. The timer updates the
 default for new workers and records each switch in the ledger.
 

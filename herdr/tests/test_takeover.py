@@ -155,7 +155,7 @@ os.execv({shutil.which('hc')!r}, ['hc', *argv])
 
         now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
         limit = now + timedelta(hours=1)
-        self.reading(99, limit)
+        self.reading(98, limit)
         self.fail_launch.touch()
         self.call(str(BIN / "herdr-takeover"), "--auto", exit_code=1)
         self.assertEqual(self.get("worker")["state"], "finished")
