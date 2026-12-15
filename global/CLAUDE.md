@@ -161,7 +161,7 @@ result.
     or Opus subagents under these rules, and to Sonnet only for the two uses
     in rule 4. Use Fable for design only when Phillip asks for it.
 
-## Personal recording preferences
+## Product recording
 
-Before recording or delegating recording, read [recording.md](recording.md).
-It owns Phillip's personal MacBook preferences and their machine scope.
+Read [recording.md](recording.md) before you record, narrate, or delegate a product demo.
+It owns capture, voice, captions, and Phillip's display preferences.

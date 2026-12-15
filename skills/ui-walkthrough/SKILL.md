@@ -205,6 +205,8 @@ out of it.
 
 ### Video capability: `CAN_VIDEO`
 
+**Read [recording.md](../../global/recording.md) before you record, narrate, or delegate video.**
+
 Pick the video driver from `HOST_PLATFORM`. **Read the driver's file before probing or recording.**
 It owns the probe, the capture, the teardown, and the `Video:` line for that driver.
 
