@@ -12,6 +12,17 @@ Read these rules before you record, narrate, or delegate a product demo.
 - End the video at the last verified step and name any gate the viewer still needs to complete.
 - Trim idle waits and repeat actions. Keep transitions that explain what happened.
 
+## Pointer and taps
+
+- Keep the actual desktop pointer visible as it moves and clicks.
+- Use a visible synthetic pointer when automation bypasses the desktop pointer. Move it to the actual click target.
+- Keep the synthetic pointer from intercepting input.
+- Mark actual phone taps with a brief ring at the touch point. Keep the tapped control readable.
+- Add markers to existing footage only when interaction evidence verifies their timing and position.
+- Check pointer and tap ring visibility in the rendered export at the viewer's device size.
+
+**Read the [UI walkthrough cursor recipe](../skills/ui-walkthrough/opencap.md#3-show-a-cursor) before adding a synthetic pointer to a browser capture.**
+
 ## Narration and captions
 
 - Use Kokoro-82M, the Heart voice (`af_heart`), and speed `0.95`.
