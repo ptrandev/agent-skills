@@ -155,7 +155,7 @@ test("duplicates: each subscription, customer, and charge is read and printed on
   const { report, text } = await run({ target: T, db, stripe });
   const counts = stripe.calls.reduce((m, p) => m.set(p, (m.get(p) ?? 0) + 1), new Map());
   assert.ok([...counts.values()].every((n) => n === 1), "no Stripe path is read twice");
-  assert.ok(!stripe.calls.includes("subscriptions/sub_paid"), "a search result is not retrieved again");
+  assert.equal(counts.get("subscriptions/sub_paid"), 1, "the subscription is retrieved once by id");
   assert.equal(stripe.calls.filter((p) => p.startsWith("charges?customer=cus_G")).length, 1);
   assert.equal(report.subscriptions.length, 1);
   assert.equal(report.customers.length, 1);
@@ -163,6 +163,22 @@ test("duplicates: each subscription, customer, and charge is read and printed on
   assert.equal(text.match(/^sub_paid · /gm).length, 1);
   assert.equal(text.match(/^charge ch_paid /gm).length, 1);
   assert.deepEqual([...identitiesOf(report, "sub", "sub_paid")].sort(), [T, G].sort());
+});
+
+test("stale subscription search cannot report an authoritative canceled trial as live", async () => {
+  const db = fakeDb({ links: [link(G, T)] });
+  const canceled = sub("sub_guest", "cus_G", "canceled", G, { canceled_at: NOW });
+  const stale = sub("sub_guest", "cus_G", "trialing", G, { trial_end: NOW + 7200 });
+  const q = encodeURIComponent(`metadata['supabase_user_id']:'${G}'`);
+  const stripe = fakeStripe({
+    subscriptions: [canceled],
+    override: { [`subscriptions/search?query=${q}&limit=100`]: { object: "list", data: [stale] } },
+  });
+  const { report, text } = await run({ target: T, db, stripe });
+  assert.equal(report.subscriptions[0].obj.status, "canceled");
+  assert.equal(stripe.calls.filter((p) => p === "subscriptions/sub_guest").length, 1);
+  assert.match(text, /^sub_guest · canceled ·/m);
+  assert.doesNotMatch(text, /LIVE TRIAL/);
 });
 
 test("outgoing link and siblings are never followed", async () => {
@@ -384,7 +400,7 @@ test("conflicting customer: an explicit mapping to another user's customer is no
   assert.match(text, /no Stripe subscription in the reads that succeeded/);
 });
 
-test("a charge whose own metadata names another user is withheld, even under an unowned customer", async () => {
+test("another user's charge prevents attribution of unmarked charges under the same customer", async () => {
   const db = fakeDb({ waitlist: [{ user_id: T, stripe_customer_id: "cus_T" }] });
   const stripe = fakeStripe({
     subscriptions: [sub("sub_T", "cus_T", "active", T)],
@@ -395,13 +411,13 @@ test("a charge whose own metadata names another user is withheld, even under an 
     ],
   });
   const { report, text } = await run({ target: T, db, stripe });
-  assert.deepEqual(report.charges.map((c) => c.id), ["ch_plain", "ch_own"]);
-  assert.equal(report.withheldCharges, 1);
+  assert.deepEqual(report.charges.map((c) => c.id), ["ch_own"]);
+  assert.equal(report.withheldCharges, 2);
   assert.deepEqual(report.subscriptions.map((s) => s.id), ["sub_T"]);
   assert.equal(report.complete, false);
-  assert.match(text, new RegExp(`evidence conflict: charge ch_other under cus_T has supabase_user_id metadata ${U}.*\\(charge withheld\\)`));
-  assert.match(text, /1 charge\(s\) not attributed/);
-  assert.doesNotMatch(text, /^charge ch_other /m);
+  assert.match(text, new RegExp(`evidence conflict: charge ch_other under cus_T has supabase_user_id metadata ${U}.*\\(charge withheld\\.`));
+  assert.match(text, /2 charge\(s\) not attributed/);
+  assert.doesNotMatch(text, /^charge ch_(other|plain) /m);
 });
 
 test("conflicting customer: own-metadata and stored-mapping subscriptions stay with a warning, others are never attributed", async () => {

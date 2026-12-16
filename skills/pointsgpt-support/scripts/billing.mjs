@@ -214,7 +214,8 @@ export async function collectBilling({ target, db, stripe, limits = {} }) {
       const found = await get(`${kind} metadata search for ${id}`, `${path}/search?query=${q}&limit=100`, true);
       for (const o of found?.data ?? []) {
         if (o?.metadata?.supabase_user_id !== id) { note("invalid", `${kind} metadata search for ${id} returned another user's ${kind}`); continue; }
-        addOne(o.id, { how, ref: id }, o);
+        // Search discovers subscriptions. Read the current object before reporting its status.
+        addOne(o.id, { how, ref: id }, kind === "subscription" ? undefined : o);
       }
     }
   }
@@ -259,7 +260,11 @@ export async function collectBilling({ target, db, stripe, limits = {} }) {
         if (charges.has(x.id)) continue;
         // A charge's own metadata outranks its customer's: a charge for another user is withheld.
         const other = outsider(x);
-        if (other) note("conflict", `charge ${x.id} under ${id} has supabase_user_id metadata ${other}, outside the resolved identities`, "charge withheld");
+        if (other) {
+          c.hasForeignCharge = true;
+          note("conflict", `charge ${x.id} under ${id} has supabase_user_id metadata ${other}, outside the resolved identities`,
+            "charge withheld. Only charges with matching metadata are attributed");
+        }
         charges.set(x.id, { obj: x, customer: id, conflict: other });
       }
     }
@@ -275,7 +280,10 @@ export async function collectBilling({ target, db, stripe, limits = {} }) {
       note("conflict", `customer ${cus} also holds ${id} for user ${s.conflict}`, "charges of this customer are not attributed");
     }
   }
-  const proven = (c) => !customers.get(c.customer)?.unresolved || resolved.has(c.obj.metadata?.supabase_user_id);
+  const proven = (c) => {
+    const customer = customers.get(c.customer);
+    return resolved.has(c.obj.metadata?.supabase_user_id) || (!customer.unresolved && !customer.hasForeignCharge);
+  };
   const kept = [...charges.values()]
     .filter((c) => !c.conflict && !shared.has(c.customer) && !customers.get(c.customer)?.conflict && proven(c));
 
@@ -384,7 +392,7 @@ export function formatBilling(report, { et, now = Date.now(), entitlement = null
         ` · customer ${x.customer} · from ${from}`,
     );
   }
-  if (report.withheldCharges) line(`${report.withheldCharges} charge(s) not attributed: the charge or its customer names another user, the customer is shared, or its subscription list is incomplete`);
+  if (report.withheldCharges) line(`${report.withheldCharges} charge(s) not attributed: ownership conflicts or missing subscription evidence`);
   if (!report.subscriptions.length) {
     const n = report.identities.length;
     line(report.complete
