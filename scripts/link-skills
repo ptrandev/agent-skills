@@ -3,6 +3,7 @@ set -eu
 
 usage() {
   echo "usage: link-skills [--dry-run] [--scope all|repo|user] [--host all|claude|codex] [--claude-dir DIR] [--codex-dir DIR]" >&2
+  echo "Turns off every Claude skill that matches a glob in \${XDG_CONFIG_HOME:-~/.config}/agent-skills/disabled." >&2
   exit 2
 }
 
@@ -16,6 +17,7 @@ claude_dir=${HOME}/.claude/skills
 codex_dir=${HOME}/.agents/skills
 repo_claude_dir=$repo_root/.claude/skills
 repo_codex_dir=$repo_root/.agents/skills
+disabled_file=${XDG_CONFIG_HOME:-$HOME/.config}/agent-skills/disabled
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -152,5 +154,76 @@ for skill_file in "$skills_root"/*/SKILL.md; do
   skill_dir=$(dirname -- "$skill_file")
   link_source "$skill_dir"
 done
+
+# Each line of the disabled file is a shell glob. A glob matches a Claude skill folder name or the
+# skill's frontmatter name. A line without glob characters also names a bundled skill that has no
+# folder. The file owns every "off" entry in skillOverrides: an "off" entry it does not name is removed.
+disabled_names() {
+  while IFS= read -r pattern || [ -n "$pattern" ]; do
+    case "$pattern" in
+      ''|'#'*) continue ;;
+      *'*'*|*'?'*|*'['*) ;;
+      *) echo "$pattern" ;;
+    esac
+    for skill_file in "$claude_dir"/*/SKILL.md; do
+      [ -f "$skill_file" ] || continue
+      folder_name=$(basename -- "$(dirname -- "$skill_file")")
+      front_name=$(sed -n '/^name:/{s/^name:[[:space:]]*//;s/[[:space:]]*$//;p;q;}' "$skill_file")
+      for name in "$folder_name" "$front_name"; do
+        # shellcheck disable=SC2254
+        case "$name" in
+          '') ;;
+          $pattern) echo "$name" ;;
+        esac
+      done
+    done
+  done <"$disabled_file" | sort -u
+}
+
+apply_disabled() {
+  settings_file=$1
+  names_json=$2
+
+  current_settings='{}'
+  [ -f "$settings_file" ] && current_settings=$(cat "$settings_file")
+  new_settings=$(printf '%s\n' "$current_settings" | jq --argjson off "$names_json" '
+    .skillOverrides = ((.skillOverrides // {}) | with_entries(select(.value != "off")))
+      + ($off | map({key: ., value: "off"}) | from_entries)
+    | if .skillOverrides == {} then del(.skillOverrides) else . end
+  ') || {
+    echo "ERROR cannot read $settings_file as JSON" >&2
+    return 1
+  }
+  if [ "$(printf '%s\n' "$current_settings" | jq -S .)" = "$(printf '%s\n' "$new_settings" | jq -S .)" ]; then
+    echo "ok      claude-settings $settings_file"
+    return 0
+  fi
+  if [ "$dry_run" = true ]; then
+    echo "write   claude-settings $settings_file skillOverrides off: $(printf '%s' "$names_json" | jq -r 'join(" ")')"
+    return 0
+  fi
+  # Write through the path, so a symlinked settings file stays a symlink.
+  printf '%s\n' "$new_settings" >"$settings_file"
+  echo "wrote   claude-settings $settings_file"
+}
+
+if [ -f "$disabled_file" ] && { [ "$selected_scope" = all ] || [ "$selected_scope" = user ]; } \
+  && { [ "$selected_host" = all ] || [ "$selected_host" = claude ]; }; then
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "ERROR jq is required to apply $disabled_file" >&2
+    exit 1
+  fi
+  names_json=$(disabled_names | jq -R . | jq -cs .)
+  applied=
+  for settings_file in "$HOME/.claude/settings.json" "$HOME/.claude-work/settings.json"; do
+    [ -d "$(dirname -- "$settings_file")" ] || continue
+    # The work profile can link to the same file. Write each file once.
+    if [ -n "$applied" ] && [ -e "$settings_file" ] && [ "$settings_file" -ef "$applied" ]; then
+      continue
+    fi
+    apply_disabled "$settings_file" "$names_json" || status=1
+    applied=$settings_file
+  done
+fi
 
 exit "$status"

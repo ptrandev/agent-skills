@@ -54,6 +54,17 @@ Use `./scripts/link-skills --scope repo` to create only repository-local adapter
 `--scope user` to create only user-level adapters. The `--host` flag limits either scope to one
 host.
 
+To turn off Claude skills on one machine, list them in `~/.config/agent-skills/disabled`. Put
+one shell glob per line, for example `gstack-*`. A line can name a bundled skill too, for
+example `dataviz`. The linker matches each glob against the folder names and `name:` values in
+`~/.claude/skills`. It sets each match to `"off"` under `skillOverrides` in
+`~/.claude/settings.json` and `~/.claude-work/settings.json`. The file owns every `"off"` entry,
+so the linker removes an `"off"` entry that the file does not name. Codex skills stay on.
+
+1. To turn a skill back on, delete its line from the file.
+2. Run `./scripts/link-skills --scope user --host claude`.
+3. Run the same command after a gstack upgrade, because an upgrade can add new skill names.
+
 `skills/shared/` holds reference files that more than one skill reads. It is not a skill.
 The linker exposes it beside installed skills so `../shared/<file>` paths resolve. A Routine setup
 script must copy `shared` next to each skill it installs.
