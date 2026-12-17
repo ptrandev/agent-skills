@@ -21,6 +21,7 @@ describing the work. Parse them in this order:
      regardless of size.
    - `fan` (orthogonal, combines with any of the above) → force the Phase 3C parallel waves
      regardless of size. Without either keyword, the implement path is gated in Phase 3.0.
+   - `thorough` (orthogonal, combines with any of the above) → run Phase 5 as `/phillip thorough`.
 2. **Remaining invocation input:**
    - A ticket ID (e.g. `AP-1234`) → fetch it (Phase 0).
    - Free-text with no ticket ID → treat as a **raw idea/spec** and synthesize a ticket (Phase 0).
@@ -390,7 +391,8 @@ git commit -m "feat(<scope>): <ticket title>"   # 3A; or fix(<scope>): <what the
 
 ## Phase 5: Self-Review (`/phillip`)
 
-Invoke the loaded `phillip` skill through the host's skill mechanism. It writes a report to the
+Invoke the loaded `phillip` skill through the host's skill mechanism. Pass `thorough` when the
+full-send input carries `thorough`. Otherwise pass no mode. It writes a report to the
 host's configured plans directory (the branch slug replaces `/` with `-`).
 
 Operative gate: when `/phillip` cannot be installed, **skip this phase** and flag prominently on the
@@ -398,13 +400,12 @@ PR and Done summary that **no self-review ran**. When `/phillip` is present but 
 unauthenticated, let `/phillip` degrade to the reviewers that are available (down to Claude-only).
 **Do not** block.
 
-- Let it run to completion, up to its cap of 2 finding rounds plus 1 confirmation round. **Never** run `/phillip` a second time to get more rounds. It applies the HIGH/MEDIUM fixes directly to the working tree, and it can commit them itself.
+- Let it run to completion: one round by default, or up to 2 finding rounds plus 1 confirmation round with `thorough`. **Never** run `/phillip` a second time to get more rounds. It applies the HIGH/MEDIUM fixes directly to the working tree, and it can commit them itself.
 - Commit any fixes it left uncommitted: `git add <the files it changed>` then `git commit -m "fix(<scope>): address /phillip self-review findings"`. Skip the commit when it changed nothing.
 - **Do not** stop for the verdict (zero stops). Carry it forward to Phase 9 (Done):
   - **"Ready for PR"** → proceed normally.
   - **"Needs human review -> cap hit, ..."**, or any verdict with unresolved HIGH/MEDIUM → proceed. Record the unresolved items and the report path, so the Done summary surfaces them on the PR.
 
-For a small or low-risk diff, `/phillip quick` is acceptable (it auto-scales down on trivial diffs anyway).
 
 ---
 

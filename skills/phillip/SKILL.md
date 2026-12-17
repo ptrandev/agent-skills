@@ -34,7 +34,8 @@ arrows, not em dashes.
 
 ## 0. Setup for this run
 
-- Treat text accompanying the skill invocation as the input. `quick` selects quick mode.
+- Treat text accompanying the skill invocation as the input. `thorough` selects thorough mode.
+  `quick` is an alias of the default.
 - Locate the directories containing the loaded `phillip` and `claude` skills. Call them
   `PHILLIP_DIR` and `CLAUDE_SKILL_DIR`. Use those directories for every skill file, rubric,
   reference, and script path below.
@@ -43,10 +44,11 @@ arrows, not em dashes.
 
 ### Mode
 
-- Default -> full multi-round loop, both reviewers.
-- `quick` -> one round. Claude-only under 200 changed lines. At 200+ changed lines,
+- Default -> one round. Claude-only under 200 changed lines. At 200+ changed lines,
   or on any diff touching auth, payments, or a data migration, add Codex as the one external.
   "Claude-only" still means the blind sub-agent, not an in-session pass.
+- `quick` -> the default. Keep accepting it for old callers.
+- `thorough` -> the multi-round loop in section 2's stopping rule, both reviewers.
 - Auto-scale by diff size: run Claude-only when the diff is docs-only, or under \~30 changed
   lines with no logic change, and say so in the report.
 - Under 10 changed lines, still use the isolated Claude runner. Independence is cheap enough
@@ -110,11 +112,13 @@ discipline, and the HONESTY RULE that the rest of this file references.
 
 Skip every rubric row whose `Repo` column names a repo other than the one under review.
 
-## 2. The multi-round adversarial loop
+## 2. The review round
 
-Run rounds until convergence. Each round uses two independent CLI processes: Codex and a BLIND
-Claude reviewer through the `claude` skill's runner. You (the orchestrating session) are NOT a
-reviewer -> you are the integrator/verifier, and you carry author bias. **Do not** collapse the
+Every run does one round as this section describes it. Only `thorough` runs more rounds, under
+the stopping rule at the end of this section. A round uses up to two independent CLI
+processes: Codex and a BLIND Claude reviewer through the `claude` skill's runner. You (the
+orchestrating session) are NOT a reviewer -> you are the integrator/verifier, and you carry
+author bias. **Do not** collapse the
 blind Claude reviewer back into an in-session pass.
 
 ### Per round (run both reviewers in PARALLEL)
@@ -230,7 +234,9 @@ band-aids. Note when a single change resolves multiple findings. After fixing, n
 commit SHA (or staged hunk) next to each finding. Diff each fix against the finding it
 targets to confirm it FULLY resolves it before counting it done.
 
-### Stopping rule (no theater)
+### Stopping rule (no theater, `thorough` only)
+
+Skip this subsection in the default mode: the run ends after its one round.
 
 A round is "dry" ONLY if every reviewer's HIGH/MEDIUM findings this round are either
 already-fixed-and-confirmed-resolved or rejected-with-reason -> counting NEW findings,
@@ -264,7 +270,7 @@ a nested path that does not exist.
 ```
 ### Phillip self-review -> <branch>, <date>
 Reviewers: Claude (blind|blind, subprocess|inline, not blind) + Codex   Rounds run: <n> (<f> finding, <c> confirmation)
-Stopped because: dry round / finding-round cap
+Stopped because: one round / dry round / finding-round cap
 
 | # | Severity | File:line | Finding | Source | Status |
 |---|----------|-----------|---------|--------|--------|
@@ -281,7 +287,9 @@ Then:
   ("Checked Linear -> not tracked, created AP-XXXX"). If you cannot file it, say so
   explicitly so the user does it manually.
 - Verdict:
-  - "Ready for PR" ONLY if the loop stopped on a dry round with zero unresolved
+  - Default mode: "Ready for PR" ONLY if zero HIGH/MEDIUM remain unresolved. Mark each fix
+    "not re-reviewed (one round)" in the Status column.
+  - `thorough`: "Ready for PR" ONLY if the loop stopped on a dry round with zero unresolved
     HIGH/MEDIUM. The dry round is what confirms the last fixes.
   - If it stopped on the finding-round cap (not a dry round), the verdict is "Needs human
     review -> cap hit, final-round fixes unconfirmed," never "Ready for PR," regardless

@@ -24,8 +24,8 @@ It reviews committed, staged, and unstaged changes against the repository's defa
 
 | Mode | Use it for |
 |---|---|
-| `/phillip` | Substantive changes. Runs the full multi-reviewer loop. |
-| `/phillip quick` | Small, low-risk changes. Runs one review round. |
+| `/phillip` | Most changes. Runs one review round. |
+| `/phillip thorough` | High-risk changes. Runs review rounds until a round finds nothing new. |
 
 Tiny or documentation-only diffs can scale down automatically.
 

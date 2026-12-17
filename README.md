@@ -13,7 +13,7 @@ agents, so a `git pull` updates every linked copy.
 | Skill | What it does | Common forms |
 |---|---|---|
 | [`full-send`](skills/full-send/SKILL.md) | Takes a Linear ticket or idea through implementation, review, CI, and UI and behavior evidence. Per-repo tracker routes and verify commands in [`repos.md`](skills/full-send/repos.md). | `/full-send [ticket\|idea]`<br>`/full-send interactive <ticket\|idea>`<br>`/full-send loop <ticket\|idea>`<br>`/full-send fan <ticket\|idea>` |
-| [`phillip`](skills/phillip/SKILL.md) | Reviews the current diff against a senior engineering rubric and fixes verified findings. | `/phillip [quick]` |
+| [`phillip`](skills/phillip/SKILL.md) | Reviews the current diff against a senior engineering rubric and fixes verified findings. | `/phillip [thorough]` |
 | [`phillip-sync`](skills/phillip-sync/SKILL.md) | Updates the Phillip rubric from recurring patterns in resolved PR reviews. | `/phillip-sync` |
 | [`babysit-prs`](skills/babysit-prs/SKILL.md) | Handles safe review feedback on open PRs you authored and leaves ambiguous threads open. Verify commands and the auto-resolve bar in [`repos.md`](skills/babysit-prs/repos.md). | `/babysit-prs [PR# ...] [--repo owner/name]` |
 | [`review-pr`](skills/review-pr/SKILL.md) | Reviews PRs awaiting your review, posts inline findings, and manages the verdict. Target repos and verify commands in [`repos.md`](skills/review-pr/repos.md). | `/review-pr [PR#\|URL] [quick]`<br>`--repo owner/name`<br>`--draft`, `--no-approve`, `--no-live`, `--no-resolve-bots` |
