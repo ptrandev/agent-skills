@@ -96,6 +96,8 @@ elif [ "$mode" = "unattended" ]; then
 else
   rules="Mode: attended. Commit locally. Do not push or open a PR. When the work is ready, report that it is ready to push."
 fi
+rules="$rules
+Split the work: before you start, hand independent parts (searches, reads, per-file edits, checks, verifications) to parallel subagents with the delegate skill, by the model rules in CLAUDE.md. Keep sequential, risky, and git steps yourself, and verify what subagents return."
 
 chrome_args=()
 if [ "$chrome" = 1 ] && [ "$agent" = claude ]; then
