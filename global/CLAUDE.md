@@ -44,6 +44,11 @@
    page) unless I ask for one explicitly. Put viewers, reports, diagrams, and documents in
    the repository, where the team can open, review, and version them.
 
+9. **Estimate for AI coding agents such as Claude Code, not for a human developer.** Give
+   agent wall-clock time, with parallel agents where the work splits. State the basis of
+   each estimate, for example a past run of the same step. Mark a guess from the change size
+   as a guess. List human-only steps (reviews, sign-ins, approvals) separately.
+
 ## Writing style
 
 When you write technical text (documentation, READMEs, runbooks, procedures, error messages, release notes, reports), write plain English in the spirit of ASD-STE100 Simplified Technical English, so that a smart reader outside the field understands it on one read. Obey these rules:
