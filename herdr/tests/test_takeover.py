@@ -201,6 +201,22 @@ os.execv({shutil.which('hc')!r}, ['hc', *argv])
         self.assertEqual(labels["herdr.space"], "w-worker")
         self.assertEqual(labels["herdr.tab"], "w-worker-main")
 
+    def test_codex_model_choice(self):
+        orchestrator = "scratch-orchestrator"
+        self.call(str(BIN / "herdr-orchestrator"), "--ensure")
+        for name, model, expected in (("tier", "sonnet", "gpt-6.2-sol"), ("chosen", "gpt-test-1", "gpt-test-1")):
+            self.call(str(BIN / "herdr-worker"), "--name", name, "--cwd", str(self.worktree), "--parent",
+                      orchestrator, "--on", "local", "--agent", "codex", "--model", model, "--hidden", TASK)
+            term = self.get(name)
+            self.assertEqual(term["argv"][term["argv"].index("-m") + 1], expected)
+            self.assertEqual(term["labels"]["herdr.codex-model"], expected)
+
+        # A Codex model id must not reach Claude after a takeover.
+        self.call(str(BIN / "herdr-takeover"), "--to", "claude", "tier", "chosen")
+        for name, model in (("tier", "sonnet"), ("chosen", "opus")):
+            argv = self.get(name)["argv"]
+            self.assertEqual(argv[argv.index("--model") + 1], model)
+
     def assert_move(self, before, after, target):
         for name, term in after.items():
             old = before[name]

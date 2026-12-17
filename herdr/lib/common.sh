@@ -35,12 +35,24 @@ toml_str() {
   printf '"%s"' "$s"
 }
 
-# Fill CODEX_ARGS for a Codex session in folder $1 with effort $2.
+HERDR_CODEX_MODEL=gpt-6.2-sol
+
+# Print the Codex model for a --model value $1.
+# An empty value or a Claude model or tier gives HERDR_CODEX_MODEL, so the Claude default never reaches Codex.
+codex_model() {
+  case "$1" in
+    ""|opus*|sonnet*|haiku*|fable*|claude-*) printf '%s' "$HERDR_CODEX_MODEL" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# Fill CODEX_ARGS for a Codex session in folder $1 with effort $2 and model $3.
 # Codex must run with --no-daemon, or its commands run outside hc.
 # The projects table trusts the folder for this session only, so Codex shows no trust dialog.
 codex_args() {
-  local cwd=$1 effort=$2
-  CODEX_ARGS=(--no-daemon -m gpt-6.2-sol -c "model_reasoning_effort=\"$effort\""
+  local cwd=$1 effort=$2 model
+  model=$(codex_model "${3:-}")
+  CODEX_ARGS=(--no-daemon -m "$model" -c "model_reasoning_effort=\"$effort\""
     --dangerously-bypass-approvals-and-sandbox
     -c "projects={$(toml_str "$cwd")={trust_level=\"trusted\"}}")
 }

@@ -88,8 +88,9 @@ Both agents use the same files:
 | Orchestrator memory | Auto memory in `~/.claude-work/projects/<folder>/memory/` | The same folder, in `$HERDR_MEMORY_DIR` |
 | Resume the orchestrator | `--continue` | `codex resume <id>`, with the id in `~/.herdr/orchestrator/codex-session` |
 
-The Codex orchestrator and workers use `gpt-6.2-sol`. The orchestrator uses medium effort.
-Workers use high effort. The `--model` and `--effort` flags apply to Claude Code. Codex has one
+The Codex orchestrator uses `gpt-6.2-sol` at medium effort. Codex workers use high effort and the
+model that `--model` names. If `--model` is empty or a Claude model or tier, Codex workers use
+`gpt-6.2-sol`. The `--effort` flag applies to Claude Code only. Codex has one
 login, so `--profile personal` and `--chrome` need Claude Code. Codex runs with `--no-daemon` to
 keep its commands inside `hc`.
 

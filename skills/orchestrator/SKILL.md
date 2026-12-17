@@ -80,7 +80,7 @@ Decide each field. Ask Phillip only when the request does not settle a field and
 | mode | `ship` when Phillip approved the work to deploy and it needs no review from him. `unattended` when Phillip says "run until done", "while I'm away", "overnight", or similar. Else `attended`. |
 | agent | Omit `--agent`, so `herdr-worker` uses `$HERDR_AGENT`. Pass `--agent claude` or `--agent codex` only when Phillip names an agent. |
 | profile | Always `work`. The personal profile has no login on the desktop yet. If Phillip asks for personal, tell him it is not set up. |
-| model | For Claude Code, use `opus` for open-ended or cross-file work, `sonnet` for well-specified work, and `haiku` for mechanical work. For Codex, record `gpt-6.2-sol` in the ledger. |
+| model | For Claude Code, use `opus` for open-ended or cross-file work, `sonnet` for well-specified work, and `haiku` for mechanical work. For Codex, omit `--model` to use `gpt-6.2-sol`, or pass the Codex model id that Phillip names. Record the Codex model in the ledger. |
 | machine | `auto`. Use `local` when Phillip says "here" or "on this machine". Use a machine name when he names one. |
 
 Split a request into several workers only when the parts touch separate files and can merge

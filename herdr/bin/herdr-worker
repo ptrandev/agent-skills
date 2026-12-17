@@ -13,9 +13,10 @@ usage: herdr-worker --name NAME --cwd DIR [options] TASK
                      (default: auto, which asks herdr-place)
   --agent A          claude or codex (default: $HERDR_AGENT, or claude)
   --profile P        work (default) or personal. Codex has one profile: work.
-  --model M          Claude model or tier (default: $HERDR_WORKER_MODEL)
+  --model M          Claude model or tier (default: $HERDR_WORKER_MODEL), or a Codex model id.
+                     Codex uses gpt-6.2-sol when M is empty or a Claude model or tier.
   --effort E         Claude effort (default: $HERDR_WORKER_EFFORT, or high)
-                     Codex always uses gpt-6.2-sol at high effort.
+                     Codex always uses high effort.
   --unattended       may push its branch and open a draft PR without asking
   --ship             owns the task to production: PR, CI, merge, deploy, check, Linear
   --chrome           turn on Claude in Chrome, with the browser of the machine the worker runs on
@@ -126,7 +127,14 @@ message="$task
 Parent: $parent. Report with: hc send $parent \"<result or blocker>\"
 $rules"
 
-label_args=(--label "herdr.agent=$agent" --label "herdr.claude-model=$model" --label "herdr.claude-effort=$effort")
+label_args=(--label "herdr.agent=$agent" --label "herdr.claude-effort=$effort")
+# A Codex model id is no Claude model, so herdr-takeover must not pass it to Claude.
+if [ "$agent" = codex ]; then
+  label_args+=(--label "herdr.codex-model=$(codex_model "$model")")
+fi
+if [ "$agent" = claude ] || [ "$(codex_model "$model")" != "$model" ]; then
+  label_args+=(--label "herdr.claude-model=$model")
+fi
 if [ "$chrome" = 1 ]; then
   label_args+=(--label herdr.claude-chrome=1)
 fi
@@ -136,7 +144,7 @@ fi
 
 if [ "$agent" = codex ]; then
   # Codex reads no system prompt file, so the worker rules go in as developer instructions.
-  codex_args "$cwd" high
+  codex_args "$cwd" high "$model"
   command=(codex "${CODEX_ARGS[@]}"
     -c "developer_instructions=$(toml_str "$(cat "$HERDR_SETUP_DIR/worker.md")")" "$message")
 else

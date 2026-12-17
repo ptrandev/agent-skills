@@ -18,6 +18,8 @@ SWITCH_PERCENT = 98
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 AGENTS = ("claude", "codex")
+# The Claude models and tiers that lib/common.sh codex_model() maps to the default Codex model.
+CLAUDE_MODEL = re.compile(r"(?:opus|sonnet|haiku|fable|claude-)")
 LIMIT_NOTICE = re.compile(
     r"^[\s⎿│]*(?:you['’]ve hit your (?:[a-z0-9-]+ )?limit|usage limit reached|"
     r"(?:you['’]re )?out of (?:extra usage|usage credits)|your (?:organization|team) is out of usage"
@@ -195,7 +197,7 @@ class Takeover:
                     columns[6] = agent
                     if agent == "codex":
                         columns[8] = "gpt-6.2-sol"
-                    elif columns[8] == "gpt-6.2-sol":
+                    elif not CLAUDE_MODEL.match(columns[8]):
                         columns[8] = os.environ.get("HERDR_WORKER_MODEL", "opus")
                     lines[index] = "| " + " | ".join(columns) + " |"
                     break
