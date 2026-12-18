@@ -29,13 +29,14 @@ Read these rules before you record, narrate, or delegate a product demo.
 - On Apple Silicon, use the MLX model `mlx-community/Kokoro-82M-bf16`.
 - On Linux or Windows, use Kokoro ONNX with the same voice and speed.
 - Write short narration cues that explain what changed or what the viewer needs to notice.
-- Burn captions into the video pixels of every narrated review MP4, even when the player supports optional closed captions.
-- Keep an SRT or WebVTT sidecar for optional closed captions or transcript reuse.
+- Burn captions into the video pixels of every narrated review MP4.
+- **Do not** put a subtitle track in the MP4. Deliver one video stream and one audio stream only.
+- **Do not** deliver an SRT or WebVTT file next to the video. Use it only as a temporary input for burning in, and delete it after export.
 - Show one short cue at a time. Prefer one line and use two lines at most.
 - Keep captions in a narrow, high-contrast strip near the bottom. Move the strip above any controls it covers.
 - Add a narrow footer below the product frame when the controls leave no clear space for captions.
 - Play the exported MP4 with sound. Check timing, privacy, and the final state.
-- Play it muted with optional closed captions off. Check that the burned-in captions remain legible at the viewer's device size.
+- Play it muted. Check that the burned-in captions remain legible at the viewer's device size.
 
 **Read [narration.md](narration.md) before rendering narration or captions.** It owns local model setup and export commands.
 

@@ -22,18 +22,19 @@ The voice runs on your computer. The first download fetches model weights. It re
 ## Burn in captions
 
 Run the export in the private evidence directory. Keep the source video, narration, caption files, and temporary images there.
-Use the final edit with narration as `edited.mp4`. Save its timed cues as `captions.srt`.
+Use the final edit with narration as `edited.mp4`. Save its timed cues as `captions.srt`, a temporary build input.
 Convert WebVTT with `ffmpeg -i captions.vtt captions.srt` when WebVTT is the source.
 
 Run `ffmpeg -hide_banner -filters` to check for the `subtitles` filter. Use this command when it is listed.
 Raise `MarginV` to clear controls. Adjust `FontSize` for the viewer's device.
 For a separate black footer, prefix the video filter with `pad=iw:ih+120:0:0:black,`.
 Adjust the footer height and `MarginV` to fit the tallest cue below the product frame.
+Keep `-map 0:v:0 -map 0:a:0` and `-sn` so that `review.mp4` holds one video stream and one audio stream.
 
 ```sh
 ffmpeg -n -i edited.mp4 -map 0:v:0 -map 0:a:0 \
   -vf "subtitles=captions.srt:force_style='Alignment=2,FontName=Arial,FontSize=12,PrimaryColour=&H00FFFFFF,OutlineColour=&H19000000,BorderStyle=3,Outline=2,Shadow=0,MarginL=20,MarginR=20,MarginV=12'" \
-  -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a copy -movflags +faststart review.mp4
+  -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a copy -sn -movflags +faststart review.mp4
 ```
 
 ### macOS without the subtitles filter
@@ -95,5 +96,18 @@ ffmpeg -n -i edited.mp4 -i cue-1.png -i cue-2.png \
     [base][1:v]overlay=x=(W-w)/2:y=H-(${footer_height}+h)/2:enable='gte(t,0.8)*lt(t,2.4)'[v1];
     [v1][2:v]overlay=x=(W-w)/2:y=H-(${footer_height}+h)/2:enable='gte(t,2.4)*lt(t,4.8)'[video]" \
   -map "[video]" -map 0:a:0 -c:v libx264 -crf 18 -pix_fmt yuv420p \
-  -c:a copy -movflags +faststart review.mp4
+  -c:a copy -sn -movflags +faststart review.mp4
 ```
+
+## Check the export
+
+Run this command on `review.mp4`:
+
+```sh
+ffprobe -v error -show_streams review.mp4 | grep codec_type=
+```
+
+Make sure that the output shows exactly `codec_type=video` and `codec_type=audio`, one line each.
+If the output shows `codec_type=subtitle`, export again without the subtitle stream.
+After the check passes, delete `captions.srt`, any `captions.vtt`, and the cue PNG and text files.
+Deliver `review.mp4` alone.
