@@ -209,6 +209,27 @@ Ask Phillip only when the worker has uncommitted or unpushed work.
 
 **Never run `herdr-wt-archive --force` without Phillip's approval.** It discards uncommitted work.
 
+## Cleanup sweep
+
+Run this sweep on both machines without being asked:
+
+- after every alert watch
+- after a worker finishes
+- when a machine has less than 30 GB of free disk space
+
+1. Finish each worker that matches the list in "Finish a worker". A worker that only waits for a
+   timed check is finished too. Take the check over as a cron or a ledger reminder.
+2. Run `hc ls --all`, then `hc rm` each terminal in state `finished`.
+3. List `~/.herdr/worktrees` on each machine. Archive each worktree that no live worker uses.
+   Check it for uncommitted or unpushed work first.
+4. List the laptop simulators with
+   `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun simctl list devices`.
+   Ask the worker that owns each simulator if it still needs it. Delete each simulator that no
+   live worker needs. Shut down each idle booted simulator. Then run `xcrun simctl delete unavailable`.
+5. Stop each dev server and Docker container that no live worker uses.
+6. Close each Herdr space with no terminals.
+7. Log one ledger line: what you removed, and the free disk space on each machine.
+
 ## Takeover
 
 The desktop timer switches the orchestrator and work-profile workers to Codex at 98% weekly
