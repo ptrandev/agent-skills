@@ -127,10 +127,17 @@ message="$task
 Parent: $parent. Report with: hc send $parent \"<result or blocker>\"
 $rules"
 
+# HERDR_CODEX_WORKER_MODEL and HERDR_CODEX_WORKER_EFFORT (local.env) set the Codex model and effort for
+# workers started with a Claude model or tier. The orchestrator keeps its own Codex defaults.
+codex_worker_model=$(codex_model "$model")
+if [ -n "${HERDR_CODEX_WORKER_MODEL:-}" ] && [ "$codex_worker_model" != "$model" ]; then
+  codex_worker_model=$HERDR_CODEX_WORKER_MODEL
+fi
+
 label_args=(--label "herdr.agent=$agent" --label "herdr.claude-effort=$effort")
 # A Codex model id is no Claude model, so herdr-takeover must not pass it to Claude.
 if [ "$agent" = codex ]; then
-  label_args+=(--label "herdr.codex-model=$(codex_model "$model")")
+  label_args+=(--label "herdr.codex-model=$codex_worker_model")
 fi
 if [ "$agent" = claude ] || [ "$(codex_model "$model")" != "$model" ]; then
   label_args+=(--label "herdr.claude-model=$model")
@@ -144,7 +151,7 @@ fi
 
 if [ "$agent" = codex ]; then
   # Codex reads no system prompt file, so the worker rules go in as developer instructions.
-  codex_args "$cwd" high "$model"
+  codex_args "$cwd" "${HERDR_CODEX_WORKER_EFFORT:-high}" "$codex_worker_model"
   command=(codex "${CODEX_ARGS[@]}"
     -c "developer_instructions=$(toml_str "$(cat "$HERDR_SETUP_DIR/worker.md")")" "$message")
 else

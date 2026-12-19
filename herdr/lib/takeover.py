@@ -196,7 +196,7 @@ class Takeover:
                 if line.startswith("|") and len(columns) >= 11 and columns[0] == terminal:
                     columns[6] = agent
                     if agent == "codex":
-                        columns[8] = "gpt-6.2-sol"
+                        columns[8] = os.environ.get("HERDR_CODEX_WORKER_MODEL") or "gpt-6.2-sol"
                     elif not CLAUDE_MODEL.match(columns[8]):
                         columns[8] = os.environ.get("HERDR_WORKER_MODEL", "opus")
                     lines[index] = "| " + " | ".join(columns) + " |"
