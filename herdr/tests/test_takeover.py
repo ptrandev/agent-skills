@@ -16,25 +16,53 @@ parse_usage = runpy.run_path(str(BIN / "herdr-claude-usage"))["parse_usage"]
 TASK = "Preserve the release review gate. Ask Phillip before public release."
 
 
-def usage_event(percent, date=""):
-    reset = f" · resets {date} (UTC)" if date else ""
-    report = (
-        f"Current week (all models): {percent}% used{reset}\n"
-        "Current week (Fable): 100% used · resets Dec 9, 3pm (UTC)"
+def usage_event(percent, date="", zone="UTC", middle=""):
+    return text_event(
+        "You are currently using your subscription to power your Claude Code usage\n\n"
+        f"Current week (all models): {percent}% used{middle}"
+        + (f" · resets {date} ({zone})" if date else "") + "\n"
+        "Current week (Fable): 100% used · resets Dec 9, 3pm (UTC)\n"
     )
+
+
+def text_event(report):
     message = {"content": [{"type": "text", "text": report}]}
     return json.dumps({"type": "assistant", "message": message})
 
 
 class UsageTest(unittest.TestCase):
     def test_weekly_reset_is_source_time(self):
+        # Claude Code 2.1.x before December 2026.
         now = datetime(2026, 12, 8, tzinfo=timezone.utc)
         reading = parse_usage(usage_event(99, "Dec 9, 3pm"), now)
         self.assertEqual(reading, {"used_percentage": 99, "resets_at": 1796828400})
 
+    def test_extra_fields_and_named_time_zones(self):
+        # Claude Code 2.1.353 adds "· day N of 7" and names the reader's IANA time zone.
+        now = datetime(2026, 12, 19, 22, tzinfo=timezone.utc)
+        expected = {"used_percentage": 85, "resets_at": int(datetime(2026, 12, 23, 15, tzinfo=timezone.utc).timestamp())}
+        for date, zone in (("Dec 23, 3pm", "UTC"), ("Dec 23, 10am", "America/Toronto"),
+                           ("Dec 23 at 10am", "America/Toronto"), ("Dec 23 at 10:00am", "America/New_York")):
+            with self.subTest(date=date, zone=zone):
+                self.assertEqual(parse_usage(usage_event(85, date, zone, " · day 4 of 7"), now), expected)
+
+    def test_named_time_zone_follows_daylight_saving(self):
+        now = datetime(2026, 6, 30, tzinfo=timezone.utc)
+        reading = parse_usage(usage_event(98, "Jul 2 at 10:30am", "America/Toronto"), now)
+        self.assertEqual(reading["resets_at"], datetime(2026, 7, 2, 14, 30, tzinfo=timezone.utc).timestamp())
+
+    def test_time_alone_means_the_next_such_time(self):
+        now = datetime(2026, 12, 19, 22, tzinfo=timezone.utc)  # 5pm in Toronto
+        later = parse_usage(usage_event(98, "9pm", "America/Toronto"), now)
+        tomorrow = parse_usage(usage_event(98, "10am", "America/Toronto"), now)
+        self.assertEqual(later["resets_at"], datetime(2026, 12, 20, 2, tzinfo=timezone.utc).timestamp())
+        self.assertEqual(tomorrow["resets_at"], datetime(2026, 12, 20, 15, tzinfo=timezone.utc).timestamp())
+
     def test_reset_time_can_be_empty_at_zero(self):
         now = datetime(2026, 12, 9, tzinfo=timezone.utc)
         self.assertEqual(parse_usage(usage_event(0), now),
+                         {"used_percentage": 0, "resets_at": None})
+        self.assertEqual(parse_usage(usage_event(0, middle=" · day 1 of 7"), now),
                          {"used_percentage": 0, "resets_at": None})
         with self.assertRaisesRegex(ValueError, "weekly plan usage is unavailable"):
             parse_usage(usage_event(99), now)
@@ -44,6 +72,31 @@ class UsageTest(unittest.TestCase):
         reading = parse_usage(usage_event(99, "Jan 2, 3:12pm"), now)
         expected = datetime(2027, 1, 2, 15, 12, tzinfo=timezone.utc)
         self.assertEqual(reading["resets_at"], expected.timestamp())
+        reading = parse_usage(usage_event(99, "Jan 2 at 10am", "America/Toronto"), now)
+        self.assertEqual(reading["resets_at"], datetime(2027, 1, 2, 15, tzinfo=timezone.utc).timestamp())
+
+    def test_malformed_output_is_unavailable(self):
+        now = datetime(2026, 12, 19, 22, tzinfo=timezone.utc)
+        events = [
+            usage_event(85, "Dec 23, 10am", "Mars/Olympus_Mons"),
+            usage_event(85, "Dec 23, 10am", "../../etc/passwd"),
+            usage_event(85, "Dec 32, 10am"),
+            usage_event(85, "Dce 23, 10am"),
+            usage_event(85, "Dec 23, 13pm"),
+            usage_event(85, "Dec 23, 10:75am"),
+            usage_event(85, "Dec 23, 10am", "America/Toronto", " · resets Dec 24, 10am (UTC)"),
+            usage_event(85, "next Tuesday"),
+            usage_event(85, "Jan 9, 10am"),  # more than 8 days ahead
+            usage_event(101, "Dec 23, 3pm"),
+            text_event("Current week (all models): 85% used · day 4 of 7 · resets Dec 23 at 10am America/Toronto"),
+            text_event("Current week (all models): eighty-five% used · resets Dec 23, 3pm (UTC)"),
+            text_event("Current session: 85% used · resets 3pm (UTC)"),
+            json.dumps({"type": "result", "result": "Current week (all models): 0% used"}),
+        ]
+        for event in events:
+            with self.subTest(event=event):
+                with self.assertRaisesRegex(ValueError, "weekly plan usage is unavailable"):
+                    parse_usage(event, now)
 
 
 @unittest.skipUnless(shutil.which("hc"), "Herdr Core (hc) is required")

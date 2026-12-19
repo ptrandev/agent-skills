@@ -7,14 +7,51 @@ import re
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
-WEEKLY = re.compile(
-    r"^Current week \(all models\): ([0-9]+(?:\.[0-9]+)?)% used"
-    r"(?: · resets (.+) \(UTC\))?$", re.MULTILINE
+# Claude Code changes the middle fields between releases, for example "· day 4 of 7".
+# Match the percent and the reset field, and ignore any other field.
+WEEKLY = re.compile(r"^Current week \(all models\): ([0-9]+(?:\.[0-9]+)?)% used((?: · [^\n]*)?)$", re.MULTILINE)
+MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+RESET = re.compile(r"^resets (.+) \(([^()]+)\)$")
+# "Dec 23, 3pm", "Dec 23 at 10am", "Jan 2, 3:12pm", or a time alone when the reset is less than a day away.
+WHEN = re.compile(
+    r"^(?:([A-Z][a-z]{2}) ([0-9]{1,2})(?:,| at) )?([0-9]{1,2})(?::([0-9]{2}))? ?([ap]m)$", re.IGNORECASE
 )
+
+
+def parse_reset(text, now):
+    """Return the reset as an aware UTC datetime, or None when the text does not parse."""
+    match = RESET.match(text)
+    when = WHEN.match(match[1].strip()) if match else None
+    if not when:
+        return None
+    try:
+        zone = ZoneInfo(match[2].strip())
+    except (ValueError, ZoneInfoNotFoundError):
+        return None
+    month, day, hour, minute, half = when.groups()
+    local_now = now.astimezone(zone)
+    # Parse by hand, because strptime reads month names and am/pm from the locale.
+    try:
+        hour, minute = int(hour), int(minute or 0)
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if half.lower() == "pm" else 0)
+        date = (local_now.year, MONTHS.index(month.lower()) + 1, int(day)) if month else \
+            (local_now.year, local_now.month, local_now.day)
+        reset = datetime(*date, hour, minute, tzinfo=zone)
+    except ValueError:
+        return None
+    if not month and reset <= local_now:
+        reset += timedelta(days=1)
+    # The display omits the year, including across New Year's Day.
+    if month and (local_now - reset).days > 7:
+        reset = reset.replace(year=local_now.year + 1)
+    return reset.astimezone(timezone.utc)
 
 
 def parse_usage(output, now):
@@ -28,22 +65,13 @@ def parse_usage(output, now):
             if not match:
                 continue
             percent = float(match[1])
-            if not 0 <= percent <= 100 or (match[2] is None and percent != 0):
+            resets = [field for field in match[2].split(" · ") if field.startswith("resets ")]
+            if not 0 <= percent <= 100 or len(resets) > 1 or (not resets and percent != 0):
                 continue
             reset = None
-            if match[2]:
-                for fmt in ("%Y %b %d, %I%p", "%Y %b %d, %I:%M%p"):
-                    try:
-                        reset = datetime.strptime(f"{now.year} {match[2]}", fmt).replace(tzinfo=timezone.utc)
-                        break
-                    except ValueError:
-                        pass
-                if reset is None:
-                    continue
-                # The display omits the year, including across New Year's Day.
-                if (now - reset).days > 7:
-                    reset = reset.replace(year=now.year + 1)
-                if not 0 < (reset - now).total_seconds() <= 8 * 86400:
+            if resets:
+                reset = parse_reset(resets[0].strip(), now)
+                if reset is None or not 0 < (reset - now).total_seconds() <= 8 * 86400:
                     continue
             return {"used_percentage": percent, "resets_at": int(reset.timestamp()) if reset else None}
     raise ValueError("weekly plan usage is unavailable")
