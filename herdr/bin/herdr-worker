@@ -3,6 +3,11 @@
 set -euo pipefail
 . "$(dirname -- "$(readlink -f -- "$0")")/../lib/common.sh"
 
+# These options run inside the worker's terminal.
+case "${1:-}" in
+  --in-terminal|--resume|--save-session) exec bash "$HERDR_SETUP_DIR/lib/worker-terminal.sh" "$@" ;;
+esac
+
 usage() {
   cat >&2 <<'EOF'
 usage: herdr-worker --name NAME --cwd DIR [options] TASK
@@ -68,19 +73,29 @@ if [ "$on" = "auto" ]; then
 fi
 [ "$on" = "local" ] && on=""
 
+# The worker reports to its parent by name, because a name also reaches a parent that moved to a new
+# terminal. A terminal without a name has only its address.
+{ read -r self; read -r report; } <<<"$(hc get "$self" --json | python3 -c '
+import json, sys
+terminal = json.load(sys.stdin)
+print(terminal["address"])
+print(terminal.get("name") or terminal["address"])' 2>/dev/null)"
+[ -n "$self" ] || die "the parent terminal does not exist"
+
 on_args=()
 parent_args=(--parent "$self")
+run="$HERDR_SETUP_DIR/bin/herdr-worker"
 if [ -n "$on" ]; then
   on_args=(--on "$on")
   home=$(hc exec --on "$on" --timeout 20 'printf %s "$HOME"') || die "cannot reach machine '$on'"
   [ -n "$HERDR_SELF_ON_PEER" ] || die "set HERDR_SELF_ON_PEER in $HERDR_LOCAL_ENV"
   # With --on, hc resolves an explicit --parent on the peer. Its implicit parent stays local.
-  self=$(hc get "$self" --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["address"])')
   parent_args=()
-  parent="$HERDR_SELF_ON_PEER/$self"
+  parent="$HERDR_SELF_ON_PEER/$report"
+  run="$home/.local/bin/herdr-worker"
 else
   home=$HOME
-  parent=$self
+  parent=$report
 fi
 cwd=$(expand_home "$cwd" "$home")
 
@@ -153,16 +168,16 @@ if [ "$agent" = codex ]; then
   # Codex reads no system prompt file, so the worker rules go in as developer instructions.
   codex_args "$cwd" "${HERDR_CODEX_WORKER_EFFORT:-high}" "$codex_worker_model"
   command=(codex "${CODEX_ARGS[@]}"
-    -c "developer_instructions=$(toml_str "$(cat "$HERDR_SETUP_DIR/worker.md")")" "$message")
+    -c "developer_instructions=$(toml_str "$(cat "$HERDR_SETUP_DIR/worker.md")")")
 else
   command=(env CLAUDE_CONFIG_DIR="$config_dir" claude
     --model "$model" --effort "$effort" --dangerously-skip-permissions --name "$name"
     ${chrome_args[@]+"${chrome_args[@]}"}
-    --append-system-prompt-file "$home/.config/herdr-core/worker.md"
-    "$message")
+    --append-system-prompt-file "$home/.config/herdr-core/worker.md")
 fi
 
-HC_TERMINAL_ID="$self" hc run --bg --json --name "$name" --cwd "$cwd" \
+HC_TERMINAL_ID="$self" hc run --bg --json --keep --name "$name" --cwd "$cwd" \
   ${on_args[@]+"${on_args[@]}"} ${parent_args[@]+"${parent_args[@]}"} --outlive-parent \
   --label "herdr.worker=1" --label "herdr.profile=$profile" --label "herdr.mode=$mode" \
-  ${label_args[@]+"${label_args[@]}"} -- "${command[@]}"
+  ${label_args[@]+"${label_args[@]}"} -- \
+  "$run" --in-terminal "$agent" "${command[@]}" "$message"

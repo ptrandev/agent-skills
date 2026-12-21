@@ -57,6 +57,27 @@ codex_args() {
     -c "projects={$(toml_str "$cwd")={trust_level=\"trusted\"}}")
 }
 
+# Become the program "$@", and give hc the command in RESUME_ARGV. hc runs that command when it
+# brings back this terminal after a machine restart or a crash. hc forgets it when the program exits.
+# The report is OSC 7577: https://www.superlogical.com/rex/docs/build/program-resume
+exec_resumable() {
+  local arg argv="" body
+  if [ -n "${OSC7577_TOKEN:-}" ]; then
+    for arg in "${RESUME_ARGV[@]}"; do
+      argv="$argv,$(printf '%s' "$arg" | base64 | tr -d '\n')"
+    done
+    body="pid=$$:time=$(date +%s):argv=${argv#,}"
+    printf '\033]7577;%s:mac=%s\033\\' "$body" "$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | sha256)"
+    # The agent and its children must not replace this report.
+    unset OSC7577_TOKEN
+  fi
+  exec "$@"
+}
+
+sha256() {
+  python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'
+}
+
 # The folder name Herdr's worktree dialog uses for a branch.
 branch_slug() {
   printf '%s' "$1" | sed -E 's/[^A-Za-z0-9._-]+/-/g; s/^-+//; s/-+$//'

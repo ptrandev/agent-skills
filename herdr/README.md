@@ -14,10 +14,11 @@ The setup has two machines:
 
 | Path | What it does |
 |---|---|
-| `bin/herdr-orchestrator` | Starts the orchestrator, or shows it when it already runs. It resumes the last conversation. |
+| `bin/herdr-orchestrator` | Starts the orchestrator, or shows it when it already runs. It resumes the last conversation. A terminal that holds only a shell gets the orchestrator back in place. |
 | `bin/herdr-worker` | Starts a Claude Code or Codex worker in its own space, on this machine or the other one. |
 | `bin/herdr-takeover` | Switches the desktop orchestrator and workers between Claude Code and Codex. |
 | `bin/herdr-claude-usage` | Prints weekly Claude Code usage and its reset time for the work profile. |
+| `lib/worker-terminal.sh` | The part of `herdr-worker` that runs in the worker's terminal. It starts the agent, and resumes it after a restart. |
 | `bin/herdr-wt-new` | Creates a worktree, copies ignored env files, and runs the repo's setup hook. |
 | `bin/herdr-wt-run` | Runs the repo's dev server on a free port (`HERDR_PORT`). |
 | `bin/herdr-wt-archive` | Runs the repo's archive hook and removes the worktree. The branch stays. |
@@ -52,7 +53,13 @@ Herdr app on the laptop.
 1. Turn on systemd in WSL: `/etc/wsl.conf` needs `[boot]` and `systemd=true`.
 2. Set `networkingMode=mirrored` under `[wsl2]` in `%USERPROFILE%\.wslconfig`. Without it, SSH from WSL to the laptop stops after the TCP connection.
 3. Install the Windows OpenSSH server, and authorize the laptop's key.
-4. Keep WSL running after a reboot, with a startup task that runs `wsl.exe -d Ubuntu --exec /bin/sleep infinity` as your Windows user. WSL stops when no Windows-side process uses it.
+4. Keep WSL running, with a Windows scheduled task named `WSL keepalive`:
+   - Trigger: at startup.
+   - Action: `wsl.exe -d Ubuntu --exec /bin/sleep infinity`, as your Windows user, whether you are logged on or not.
+   - Settings: no time limit, and no stop on battery power.
+
+   Make sure that the task runs. In PowerShell, `Get-ScheduledTask 'WSL keep*'` must show `Running`, not `Disabled`.
+   When no Windows process uses WSL, WSL stops, and every agent stops with it.
 5. Run `wsl -d Ubuntu -u root loginctl enable-linger <wsl-user>` from Windows. The services then start without a login.
 6. In WSL, log in with `gh auth login` and `CLAUDE_CONFIG_DIR=~/.claude-work claude`, then `/login`.
 7. In WSL, log in to Codex with `codex login`.
@@ -72,6 +79,35 @@ In WSL on the desktop, after you add its SSH key to the laptop's `~/.ssh/authori
 hc machine add <mac-user>@<laptop> --name laptop
 ```
 
+## Restarts
+
+The orchestrator and the workers come back on their own after a reboot, a WSL stop, or a crash of
+`hc`. Each one keeps its terminal address, parent, labels, conversation, profile, model, effort, and mode.
+
+1. The agents run in kept terminals (`hc run --keep`). Each start gives `hc` a resume command through
+   [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume).
+2. When `hc` starts again, it runs that command in the same terminal: `herdr-orchestrator --here` or
+   `herdr-worker --resume`.
+3. Each worker gets a message that a restart happened and that its processes and subagents are gone.
+
+`hc` drops the resume command when the agent exits or when you run `hc kill`. A finished worker stays finished.
+
+`~/.herdr/workers/<terminal id>/` holds the command, first message, and current session of each worker.
+A session-start hook updates the session, so the worker also resumes the right one after `/clear`.
+
+The timer also runs `herdr-orchestrator --ensure` every ten minutes. It starts the orchestrator when
+its terminal is missing or holds only an idle shell. It never touches a terminal that runs an agent
+or another program.
+
+| If | Then |
+|---|---|
+| A worker's terminal shows only a shell | Run `herdr-worker --resume` in that shell. |
+| WSL stops when the laptop disconnects | Make sure that the `WSL keepalive` task runs. See step 4 of the desktop setup. |
+| Nothing starts after a boot | Run `herdr/install desktop`. It enables the systemd units. |
+
+Run the tests with `python3 -m unittest discover -s herdr/tests`. They use a scratch `hc` session
+and stand-in agents, so they do not touch your live terminals.
+
 ## Claude Code or Codex
 
 The orchestrator and each worker run on Claude Code or Codex. `HERDR_AGENT` in `local.env` sets
@@ -87,6 +123,7 @@ Both agents use the same files:
 | Worker rules | `worker.md`, appended to the system prompt | `worker.md`, as developer instructions |
 | Orchestrator memory | Auto memory in `~/.claude-work/projects/<folder>/memory/` | The same folder, in `$HERDR_MEMORY_DIR` |
 | Resume the orchestrator | `--continue` | `codex resume <id>`, with the id in `~/.herdr/orchestrator/codex-session` |
+| Resume a worker | `--resume <id>`, with the id in `~/.herdr/workers/` | `codex resume <id>`, with the id in `~/.herdr/workers/` |
 
 The Codex orchestrator uses `gpt-6.2-sol` at medium effort. Codex workers use high effort and the
 model that `--model` names. If `--model` is empty or a Claude model or tier, Codex workers use
@@ -102,7 +139,7 @@ switches them to Claude Code. Each switch sets the default for new workers and o
 restarts. The timer records the agent and reset time in `takeover-state.json`.
 
 The timer also replaces a Claude Code session that shows a hard usage stop. It ignores
-fast-mode notices and notices on sessions that still work. The controller writes each switch
+fast-mode notices, notices on sessions that still work, and terminals that lost their agent. The controller writes each switch
 to `takeover.log` and the ledger in `~/.herdr/orchestrator/`.
 
 | To | Command |

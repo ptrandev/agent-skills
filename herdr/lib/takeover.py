@@ -12,12 +12,13 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from terminals import AGENTS, get as hc_get, lost_agent
+
 # Weekly Claude Code use at which sessions switch to Codex (Phillip, 15 Dec 2026).
 SWITCH_PERCENT = 98
 
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
-AGENTS = ("claude", "codex")
 # The Claude models and tiers that lib/common.sh codex_model() maps to the default Codex model.
 CLAUDE_MODEL = re.compile(r"(?:opus|sonnet|haiku|fable|claude-)")
 LIMIT_NOTICE = re.compile(
@@ -45,11 +46,6 @@ def run(*args, cwd=None, optional=False, timeout=75):
         if optional:
             return ""
         raise TakeoverError(f"{Path(args[0]).name} {args[1] if len(args) > 1 else ''} failed") from None
-
-
-def hc_get(target):
-    output = run("hc", "get", target, "--json", optional=True)
-    return json.loads(output) if output else {}
 
 
 def agent_of(terminal):
@@ -97,11 +93,19 @@ def write_atomic(path, content):
             temp_path.unlink(missing_ok=True)
 
 
+def saved(terminal, name):
+    # lib/worker-terminal.sh owns this folder. hc forgets a worker's first command after a restart.
+    return read_text(Path.home() / ".herdr/workers" / terminal["address"] / name)
+
+
+def first_message(terminal):
+    return saved(terminal, "message") or (terminal.get("argv") or [""])[-1]
+
+
 def original_task(terminal):
-    argv = terminal.get("argv") or []
-    task, separator, _ = (argv[-1] if argv else "").rpartition(TASK_SEPARATOR)
+    task, separator, _ = first_message(terminal).rpartition(TASK_SEPARATOR)
     if not separator or not task:
-        raise TakeoverError(f"{terminal['name']} has no herdr-worker task")
+        return "Continue the task in the prior conversation. Its first user message states the original task."
     # The old one-way launcher nested the original task inside its own prompt.
     if task.startswith("TAKEOVER: you replace a Claude Code worker"):
         task = task.partition("\n\nThe original task:\n\n")[2]
@@ -113,6 +117,9 @@ def original_task(terminal):
 def previous_transcript(terminal, source, home, orchestrator_dir):
     # Read paths and session IDs only. Conversation and tool output stay in the
     # source agent's own transcript store.
+    transcript = Path((saved(terminal, "session").splitlines() or [""])[-1])
+    if transcript.is_file():
+        return transcript
     pid = (terminal.get("foreground") or {}).get("pid") or terminal.get("pid")
     cwd = Path(terminal["cwd"])
     if source == "claude":
@@ -223,7 +230,7 @@ class Takeover:
                 continue
             term = row if "argv" in row else hc_get(row["address"])
             labels = term.get("labels") or {}
-            if term.get("state") != "live" or agent_of(term) != source:
+            if term.get("state") != "live" or agent_of(term) != source or lost_agent(term):
                 continue
             if term["name"] == self.name or (
                 labels.get("herdr.worker") == "1" and labels.get("herdr.profile", "work") == "work"
@@ -243,8 +250,6 @@ class Takeover:
             parent = term.get("parent")
             if parent in terminals:
                 add(terminals[parent])
-            if term["name"] != self.name:
-                original_task(term)
             pending.append({
                 "address": address, "name": term["name"], "source": agent_of(term),
                 "agent": target, "fallback": fallback,
@@ -291,7 +296,7 @@ Use git and the PR to check current work before you act.
             "--tab", labels.get("herdr.tab", f"w-{name}-main"),
         ]
         argv = term.get("argv") or []
-        mode_match = re.search(r"^Mode: (ship|unattended|attended)\.", argv[-1], re.MULTILINE)
+        mode_match = re.search(r"^Mode: (ship|unattended|attended)\.", first_message(term), re.MULTILINE)
         mode = labels.get("herdr.mode") or (mode_match[1] if mode_match else "attended")
         if mode in ("unattended", "ship"):
             args.append("--" + mode)

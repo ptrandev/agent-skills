@@ -38,7 +38,10 @@ Delete `takeover.md` after you read the handoff.
 1. Run `hc ls --json` and `hc machine ls`.
 2. Read the ledger. Create it from the template below if it is missing.
 3. Reconcile the ledger with `hc ls`: mark a worker `gone` when its terminal is missing.
-4. Tell Phillip in at most five lines: workers by state, and open escalations.
+4. After a machine restart, workers resume on their own in the same terminals. Do not start them again.
+   When a worker's terminal shows only a shell, run `hc send <name> "herdr-worker --resume"`.
+   Start again the preview servers and forwarders that the ledger lists.
+5. Tell Phillip in at most five lines: workers by state, and open escalations.
 
 Ledger template:
 
