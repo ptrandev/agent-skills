@@ -121,18 +121,15 @@ result.
    the problem and how to check the answer, and batch similar items, about 10
    to 15 per subagent. Do not use it for coding.
 
-4. **Sonnet: only two uses.** (a) An extra reviewer beside Opus, such as one of
-   several parallel code or design reviews, because a different model catches
-   different things. It never replaces the Opus review. (b) A fallback for
-   low-risk read-only work (searches, summaries, status checks) when Opus
-   usage is near its limit. Everything else goes to Haiku or Opus. Sonnet often
-   costs about as much as Opus and does worse, so it saves nothing on real work.
+4. **Well-specified work → `sonnet`.** One clear goal, a known pattern to
+   follow, a success test I can state in a sentence before spawning: a test
+   for a described function, a documented refactor across files, a build
+   script, a structured read of one subsystem.
 
-5. **Judgment, code, and well-specified work → `opus` when the session runs
-   Fable; otherwise inherit the main model (omit `model`).** Work with
-   judgment, code, or a result we act on, with or without a stated success
-   test: cross-file design choices, correctness or security calls, and
-   verification fan-outs whose verdicts I act on. Opus is near-Fable on
+5. **Open-ended or judgment-heavy work → `opus` when the session runs
+   Fable; otherwise inherit the main model (omit `model`).** No stated
+   success test, cross-file design choices, correctness or security calls,
+   and verification fan-outs whose verdicts I act on. Opus is near-Fable on
    self-contained coding and deep reads, so a Fable session spawns Fable
    subagents only when the subagent's verdict is final or verifying it
    would mean redoing it (see 6, 7, 8).
@@ -162,9 +159,9 @@ result.
 
 11. **Herdr workers run on Opus and lead their own subagents.** The
     orchestrator understands the request and writes the brief. Each worker
-    does the work on Opus and may, but need not, delegate parts to Haiku
-    or Opus subagents under these rules, and to Sonnet only for the two uses
-    in rule 4. Use Fable for design only when Phillip asks for it.
+    does the work on Opus and may, but need not, delegate parts to Haiku,
+    Sonnet, or Opus subagents under these rules. Use Fable for design only
+    when Phillip asks for it.
 
 ## Product recording
 
