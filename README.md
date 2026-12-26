@@ -22,6 +22,7 @@ agents, so a `git pull` updates every linked copy.
 | [`gemini`](skills/gemini/SKILL.md) | Uses Gemini for an independent review, challenge, or large-context consultation. | `/gemini review [focus]`<br>`/gemini challenge [focus]`<br>`/gemini <question> [--flash]` |
 | [`claude`](skills/claude/SKILL.md) | Uses Claude from Codex for an independent review, challenge, or consultation. Codex only. | `$claude review [focus]`<br>`$claude challenge [focus]`<br>`$claude <question>` |
 | [`debrief`](skills/debrief/SKILL.md) | Audits a completed session for unchecked assumptions and remaining risks. | `/debrief [deep] [topic]` |
+| [`decisions`](skills/decisions/SKILL.md) | Collects every decision that waits for you, shows one short summary, then goes through them one at a time and acts on each answer. | `/decisions` |
 | [`merge-master`](skills/merge-master/SKILL.md) | Merges `origin/master` into the current branch, resolves conflicts, and pushes. | `/merge-master` |
 | [`sync-prs`](skills/sync-prs/SKILL.md) | Merges the default branch into every open PR you authored, resolves conflicts, and pushes. Conflict contract in [`resolver.md`](skills/sync-prs/resolver.md), cloud schedule in [`routine.md`](skills/sync-prs/routine.md). | `/sync-prs [PR# ...]`<br>`--repo owner/name`, `--dry-run`, `--ready-only` |
 | [`launch-summary`](skills/launch-summary/SKILL.md) | Summarizes daily or weekly Atllas launches for non-developers, grouped by product and credited to who built and merged each change. | `/launch-summary [daily\|weekly]` |

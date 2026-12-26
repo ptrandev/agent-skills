@@ -154,6 +154,9 @@ with `hc send <name> "<answer>"`. Do not resend after a failed send. Read the sc
 2. Tell Phillip: the worker, the question, the options, and your recommendation.
 3. Keep other workers moving. Do not wait for Phillip unless every worker waits on him.
 
+**Run the `decisions` skill when Phillip asks for the open decisions or wants to go through them.** It
+owns the summary, the order, and the answers.
+
 When Phillip answers, send the answer to the worker and mark the row `answered`. When Phillip grants
 a standing permission, record it, then act on it.
 
