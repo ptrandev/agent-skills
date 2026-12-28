@@ -54,6 +54,9 @@ class SetupTest(unittest.TestCase):
                 self.assertEqual(self.states("Settings"), [])
                 self.assertIn("HERDR_PEER in", " ".join(self.states("Machine")))
                 self.assertIn(f"HERDR_ROLE={role}", (self.home / ".config/herdr-core/local.env").read_text())
+                with (self.home / ".config/herdr-core/local.env").open("a") as env:
+                    env.write("HERDR_BACKUP_REPO=owner/name\n")
+                self.assertEqual("no backup yet" in " ".join(self.states("Private parts")), role == "desktop")
 
     def test_install_keeps_own_settings_and_files(self):
         (self.home / ".claude").mkdir()
