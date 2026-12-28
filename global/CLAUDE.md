@@ -164,6 +164,16 @@ result.
     need not, delegate parts to subagents under these rules. Use Fable for design only
     when Phillip asks for it.
 
+## Fewer steps
+
+Each step (one response with its tool calls) reads the whole conversation again. Use few steps:
+
+- Put independent commands into one Bash call, or into parallel calls in one response. Read several
+  files in one call.
+- Filter output before you print it: only the matching lines, the needed fields, the failed tests.
+- Use what is already in your context. Read a file again only when someone else changed it.
+- Wait for a background job through its notification or one blocking wait. Never poll.
+
 ## Product recording
 
 Read [recording.md](recording.md) before you record, narrate, or delegate a product demo.
