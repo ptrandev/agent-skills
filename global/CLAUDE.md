@@ -121,14 +121,15 @@ result.
    the problem and how to check the answer, and batch similar items, about 10
    to 15 per subagent. Do not use it for coding.
 
-4. **Well-specified work → `sonnet`.** One clear goal, a known pattern to
-   follow, a success test I can state in a sentence before spawning: a test
-   for a described function, a documented refactor across files, a build
-   script, a structured read of one subsystem.
+4. **Routine work → `sonnet`.** One clear goal, a known pattern to follow, a
+   success test I can state in a sentence before spawning: a check with a
+   written script, a triage by a written procedure, a structured read of one
+   subsystem. Do not use it for coding. When something is unusual, unclear,
+   about money, or needs a cause, give the raw facts to the larger model.
 
 5. **Open-ended or judgment-heavy work → `opus` when the session runs
-   Fable; otherwise inherit the main model (omit `model`).** No stated
-   success test, cross-file design choices, correctness or security calls,
+   Fable; otherwise inherit the main model (omit `model`).** Code, no
+   stated success test, cross-file design choices, correctness or security calls,
    and verification fan-outs whose verdicts I act on. Opus is near-Fable on
    self-contained coding and deep reads, so a Fable session spawns Fable
    subagents only when the subagent's verdict is final or verifying it
@@ -157,11 +158,10 @@ result.
     (no fan-out = pure overhead), small precision edits, and stateful/risky
     ops (git, deploys, prod data: one visible actor, in order).
 
-11. **Herdr workers run on Opus and lead their own subagents.** The
-    orchestrator understands the request, writes the brief, and does no other
-    work. Rules 2, 7, and 8 do not apply to it. Each worker
-    does the work on Opus and may, but need not, delegate parts to Haiku,
-    Sonnet, or Opus subagents under these rules. Use Fable for design only
+11. **The `orchestrator` skill picks the model and effort of each Herdr worker.**
+    The orchestrator understands the request, writes the brief, and does no
+    other work. Rules 2, 7, and 8 do not apply to it. Each worker may, but
+    need not, delegate parts to subagents under these rules. Use Fable for design only
     when Phillip asks for it.
 
 ## Product recording

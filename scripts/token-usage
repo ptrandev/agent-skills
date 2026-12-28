@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Count the tokens of the Claude Code sessions on this machine. Prints numbers only.
+
+  scripts/token-usage                 the last 24 hours
+  scripts/token-usage --hours 168     the last 7 days
+  scripts/token-usage --json          the same rows as JSON
+
+It reads the transcripts of both profiles (~/.claude and ~/.claude-work) and changes nothing. A message
+that several lines or files repeat counts once, by its id.
+"""
+import argparse
+import json
+import os
+import time
+from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+
+
+def read(job):
+    """Return {message id: (profile, kind, model, session, counts)} for one transcript."""
+    profile, path, since = job
+    found = {}
+    with open(path, "rb") as lines:
+        for line in lines:
+            if b'"usage"' not in line or b'"assistant"' not in line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue  # A live session can end in half a line.
+            message = entry.get("message")
+            if entry.get("type") != "assistant" or not isinstance(message, dict):
+                continue
+            model, usage = message.get("model"), message.get("usage")
+            if not usage or not message.get("id") or model == "<synthetic>" or entry.get("timestamp", "") < since:
+                continue
+            kind = "subagent" if entry.get("isSidechain") else "main"
+            counts = tuple(usage.get(field) or 0 for field in FIELDS)
+            keep(found, message["id"], (profile, kind, model, entry.get("sessionId"), counts))
+    return found
+
+
+def keep(found, key, row):
+    """Keep the row with the most output, because early lines of a message hold a partial count."""
+    if key not in found or row[4][3] > found[key][4][3]:
+        found[key] = row
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--hours", type=float, default=24)
+    parser.add_argument("--json", action="store_true")
+    options = parser.parse_args()
+
+    start = time.time() - options.hours * 3600
+    since = datetime.fromtimestamp(start, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    jobs, seen = [], set()
+    for profile in (".claude", ".claude-work"):
+        for path in (Path.home() / profile / "projects").rglob("*.jsonl"):
+            real = os.path.realpath(path)  # One profile can link to the other.
+            if real not in seen and path.stat().st_mtime >= start:
+                seen.add(real)
+                jobs.append((profile, real, since))
+    jobs.sort(key=lambda job: -os.path.getsize(job[1]))
+
+    messages = {}
+    with ProcessPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
+        for found in pool.map(read, jobs):
+            for key, row in found.items():
+                keep(messages, key, row)
+
+    rows = defaultdict(lambda: [0, set(), [0] * len(FIELDS)])
+    for profile, kind, model, session, counts in messages.values():
+        for group in ((profile, kind, model), ("all", "all", "all")):
+            row = rows[group]
+            row[0] += 1
+            row[1].add(session)
+            row[2] = [a + b for a, b in zip(row[2], counts)]
+
+    table = []
+    for (profile, kind, model), (calls, sessions, (new, write, cached, output)) in rows.items():
+        total = new + write + cached + output
+        table.append({"profile": profile, "kind": kind, "model": model, "sessions": len(sessions), "calls": calls,
+                      "input": new, "cache_write": write, "cache_read": cached, "output": output, "total": total,
+                      "context_per_call": (new + write + cached) // calls})
+    table.sort(key=lambda row: (row["profile"] == "all", -row["total"]))
+
+    if options.json:
+        print(json.dumps({"since": since + "Z", "rows": table}, indent=1))
+        return
+    print(f"since {since}Z, token counts in millions, context per call in thousands")
+    print(f"{'profile':<13}{'kind':<10}{'model':<27}{'sessions':>8}{'calls':>8}{'input':>8}{'write':>8}"
+          f"{'read':>10}{'output':>8}{'total':>10}{'context':>9}")
+    for row in table:
+        print(f"{row['profile']:<13}{row['kind']:<10}{row['model']:<27}{row['sessions']:>8}{row['calls']:>8}"
+              + "".join(f"{row[key] / 1e6:>{width}.2f}" for key, width in
+                        (("input", 8), ("cache_write", 8), ("cache_read", 10), ("output", 8), ("total", 10)))
+              + f"{row['context_per_call'] / 1e3:>9.0f}")
+
+
+if __name__ == "__main__":
+    main()

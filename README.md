@@ -110,6 +110,12 @@ For a complete Mac setup for `/phillip`, use
   Both are gitignored. Start with
   [`skills/ui-walkthrough/dev-credentials.example.md`](skills/ui-walkthrough/dev-credentials.example.md).
 
+### Count tokens
+
+`scripts/token-usage` counts the tokens of the Claude Code sessions on one machine by profile, model,
+and main session or subagent. It reads the local transcripts, prints numbers only, and changes nothing.
+The default period is 24 hours. For the last 7 days, run `scripts/token-usage --hours 168`.
+
 ## Maintaining the repository
 
 The rules for writing skills live in [`AGENTS.md`](AGENTS.md). In short:

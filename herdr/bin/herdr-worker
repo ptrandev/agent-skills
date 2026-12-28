@@ -19,9 +19,10 @@ usage: herdr-worker --name NAME --cwd DIR [options] TASK
   --agent A          claude or codex (default: $HERDR_AGENT, or claude)
   --profile P        work (default) or personal. Codex has one profile: work.
   --model M          Claude model or tier (default: $HERDR_WORKER_MODEL), or a Codex model id.
-                     Codex uses gpt-6.2-sol when M is empty or a Claude model or tier.
+                     Codex uses gpt-6.2-sol when M is empty or a Claude model or tier. For a
+                     tier above sonnet, $HERDR_CODEX_WORKER_MODEL replaces it.
   --effort E         Claude effort (default: $HERDR_WORKER_EFFORT, or high)
-                     Codex always uses high effort.
+                     Codex uses $HERDR_CODEX_WORKER_EFFORT, or high.
   --unattended       may push its branch and open a draft PR without asking
   --ship             owns the task to production: PR, CI, merge, deploy, check, Linear
   --chrome           turn on Claude in Chrome, with the browser of the machine the worker runs on
@@ -143,11 +144,13 @@ Parent: $parent. Report with: hc send $parent \"<result or blocker>\"
 $rules"
 
 # HERDR_CODEX_WORKER_MODEL and HERDR_CODEX_WORKER_EFFORT (local.env) set the Codex model and effort for
-# workers started with a Claude model or tier. The orchestrator keeps its own Codex defaults.
+# workers started with a Claude model or tier. Sonnet and Haiku mean routine work, so they keep the
+# default Codex model. The orchestrator keeps its own Codex defaults.
 codex_worker_model=$(codex_model "$model")
-if [ -n "${HERDR_CODEX_WORKER_MODEL:-}" ] && [ "$codex_worker_model" != "$model" ]; then
-  codex_worker_model=$HERDR_CODEX_WORKER_MODEL
-fi
+case "$model" in
+  *sonnet*|*haiku*) ;;
+  *) [ "$codex_worker_model" = "$model" ] || codex_worker_model=${HERDR_CODEX_WORKER_MODEL:-$codex_worker_model} ;;
+esac
 
 label_args=(--label "herdr.agent=$agent" --label "herdr.claude-effort=$effort")
 # A Codex model id is no Claude model, so herdr-takeover must not pass it to Claude.

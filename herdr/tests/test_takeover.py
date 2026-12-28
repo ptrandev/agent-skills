@@ -183,6 +183,16 @@ exec '{shutil.which('hc')}' "$@"
             argv = self.get(name)["argv"]
             self.assertEqual(argv[argv.index("--model") + 1], model)
 
+    def test_codex_worker_model_from_config(self):
+        self.start_orchestrator()
+        self.config.write_text(self.config.read_text() + "HERDR_CODEX_WORKER_MODEL=gpt-hard\n")
+        for name, model, expected in (("hard", "opus", "gpt-hard"), ("routine", "sonnet", "gpt-6.2-sol"),
+                                      ("full-id", "claude-sonnet-5-6", "gpt-6.2-sol"), ("chosen", "gpt-test-1", "gpt-test-1")):
+            self.call(str(BIN / "herdr-worker"), "--name", name, "--cwd", str(self.worktree), "--parent",
+                      ORCHESTRATOR, "--on", "local", "--agent", "codex", "--model", model, "--hidden", TASK)
+            term = self.get(name)
+            self.assertEqual(term["argv"][term["argv"].index("-m") + 1], expected)
+
     def assert_move(self, before, after, target):
         for name, term in after.items():
             old = before[name]

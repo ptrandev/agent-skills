@@ -127,9 +127,10 @@ Both agents use the same files:
 | Resume the orchestrator | `--continue` | `codex resume <id>`, with the id in `~/.herdr/orchestrator/codex-session` |
 | Resume a worker | `--resume <id>`, with the id in `~/.herdr/workers/` | `codex resume <id>`, with the id in `~/.herdr/workers/` |
 
-The Codex orchestrator uses `gpt-6.2-sol` at medium effort. Codex workers use high effort and the
-model that `--model` names. If `--model` is empty or a Claude model or tier, Codex workers use
-`gpt-6.2-sol`. The `--effort` flag applies to Claude Code only. Codex has one
+The Codex orchestrator uses `gpt-6.2-sol` at medium effort. Codex workers use the
+effort in `HERDR_CODEX_WORKER_EFFORT`, or high, and the model that `--model` names. For `sonnet` and
+`haiku`, they use `gpt-6.2-sol`. If `--model` is empty or another Claude model or tier, they use
+`HERDR_CODEX_WORKER_MODEL`, or `gpt-6.2-sol`. The `--effort` flag applies to Claude Code only. Codex has one
 login, so `--profile personal` and `--chrome` need Claude Code. Codex runs with `--no-daemon` to
 keep its commands inside `hc`.
 
