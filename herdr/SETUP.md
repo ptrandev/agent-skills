@@ -155,8 +155,13 @@ Run one orchestrator only. If one runs on the other machine, stop here and ask P
 | Desktop | `systemctl --user start herdr-core.service herdr-orchestrator.timer && herdr-orchestrator` |
 | Laptop | Open the Herdr app. Choose the layout `phillip`. The app shows the desktop's orchestrator. |
 
+At the first start, Claude Code asks whether you trust `~/.herdr/orchestrator`, and the default is "No, exit". Run
+`hc keys orchestrator down enter`.
+
 The timers of the orchestrator come back from its timers file.
 [`skills/orchestrator/references/timers.md`](../skills/orchestrator/references/timers.md) owns the format.
+
+Measured in an empty Ubuntu container on 28 Dec 2026: 2 minutes for `install-tools`, and seconds for each other script.
 
 Check: `herdr-doctor --peer` ends with no `MISSING`, `DIFFERENT`, or `PHILLIP` line.
 Then ask the orchestrator for "status".
