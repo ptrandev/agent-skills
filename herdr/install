@@ -41,6 +41,8 @@ mkdir -p "$memory" "$(dirname -- "$personal")"
 # Codex reads the same global rules as Claude Code.
 mkdir -p "$HOME/.codex"
 link "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"
+# A machine can keep its work login of Codex in a second home.
+[ ! -d "$HOME/.codex-work" ] || link "$HOME/.claude/CLAUDE.md" "$HOME/.codex-work/AGENTS.md"
 
 if [ "$role" = laptop ]; then
   mkdir -p "$HOME/.config/herdr-app/mods"
