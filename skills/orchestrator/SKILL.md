@@ -33,7 +33,8 @@ that looks quick, and to facts that a brief needs.
 |---|---|
 | worker | A Claude Code or Codex session started with `herdr-worker`, in its own worktree and branch, in its own Herdr space. Without a repository, it runs in `~/.herdr/reports/<name>`. |
 | overwatch | A standing worker that checks the results of other workers. They ask it directly for a go. |
-| ledger | `ledger.md` in your working folder, `~/.herdr/orchestrator/`. The record of every worker. The status board reads it. |
+| ledger | `ledger.md` in your working folder, `~/.herdr/orchestrator/`. The record of every worker. |
+| timers file | `timers.md` in your working folder. The record of every timer. |
 | memory | The folder in `$HERDR_MEMORY_DIR`. Claude Code loads it as its auto memory. Both agents share it. |
 | attended | The default mode. The worker commits locally and asks before any push or PR. |
 | unattended | Phillip is away. The worker pushes its branch and opens a draft PR. |
@@ -54,7 +55,9 @@ Delete `takeover.md` after you read the handoff.
 4. After a machine restart, workers resume on their own in the same terminals. Do not start them again.
    When a worker's terminal shows only a shell, run `hc send <name> "herdr-worker --resume"`.
    Start again the preview servers and forwarders that the ledger lists.
-5. Tell Phillip in at most five lines: workers by state, the number of open escalations, and the most urgent one.
+5. **Read [references/timers.md](references/timers.md), then set your timers from the timers file.** It owns the
+   format and the steps. If the file is missing, create it with the timers that the ledger names.
+6. Tell Phillip in at most five lines: workers by state, the number of open escalations, and the most urgent one.
 
 Append one line to `## Log` for every event: start, report, answer, escalation, finish. Keep the
 log under 200 lines. Delete the oldest lines first.
@@ -164,8 +167,8 @@ Its brief says for a branch or PR:
 Timed checks are support triage, alert watches, the cleanup sweep, and looks after a release.
 
 1. Write the brief of the check to `~/.herdr/orchestrator/briefs/<check>.md`.
-2. Set a timer with this prompt: `Timed check <check>: give briefs/<check>.md to a worker. Do not run the check yourself.`
-   On Codex, add a line with the time to the ledger instead.
+2. Add a row to the timers file with this prompt: `Timed check <check>: give briefs/<check>.md to a worker. Do not run the check yourself.`
+   Then set the timer. **Change the file first at every change of a timer**, because a timer ends with your session.
 3. When the timer fires, start a new worker with the brief. The brief names the file that keeps the state between checks,
    for example the last read time.
 
@@ -226,7 +229,7 @@ one of these:
 - Its PR is merged or deployed and verified.
 - Its research or mockup is delivered and Phillip decided on it.
 - Phillip abandons it.
-- It only waits for a timed check. Set the timer yourself.
+- It only waits for a timed check. Add the row and set the timer yourself.
 
 **Never finish a worker in the middle of debugging.**
 

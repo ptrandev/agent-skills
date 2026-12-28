@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Set the top-level keys of a shared TOML file in a Codex config.toml, and keep every other line.
+
+    merge-codex-config [--dry-run] SHARED CONFIG
+
+The shared file holds only `key = value` lines and comments.
+"""
+
+import re
+import sys
+from pathlib import Path
+
+KEY = re.compile(r"^([A-Za-z0-9_-]+)\s*=\s*(.+?)\s*$")
+
+
+def merge(shared, current):
+    wanted = dict(match.groups() for match in map(KEY.match, shared.splitlines()) if match)
+    lines = current.splitlines()
+    # The top-level keys end at the first table. A value that spans lines keeps its inner lines.
+    end = next((i for i, line in enumerate(lines) if re.match(r"^\[[^\[\]]+\]\s*(#.*)?$|^\[\[", line)), len(lines))
+    head = []
+    for line in lines[:end]:
+        match = KEY.match(line)
+        if match and match[1] in wanted:
+            head.append(f"{match[1]} = {wanted.pop(match[1])}")
+        else:
+            head.append(line)
+    while head and not head[-1].strip():
+        head.pop()
+    head += [f"{key} = {value}" for key, value in wanted.items()]
+    tail = lines[end:]
+    return "\n".join(head + ([""] if tail else []) + tail) + "\n"
+
+
+def main():
+    args = sys.argv[1:]
+    dry_run = "--dry-run" in args
+    shared, config = (Path(arg) for arg in args if arg != "--dry-run")
+    current = config.read_text() if config.exists() else ""
+    new = merge(shared.read_text(), current)
+    if new.split() == current.split():
+        print(f"ok      codex-settings {config}")
+    elif dry_run:
+        print(f"write   codex-settings {config}")
+    else:
+        config.parent.mkdir(parents=True, exist_ok=True)
+        if not config.exists():
+            config.touch(0o600)
+        config.write_text(new)
+        print(f"wrote   codex-settings {config}")
+
+
+if __name__ == "__main__":
+    main()

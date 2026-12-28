@@ -1,0 +1,21 @@
+# Claude skills that are off on every Herdr machine, because each description costs tokens in every session.
+# One shell glob per line. ~/.config/agent-skills/disabled holds more lines for one machine.
+gstack
+_gstack-command
+gstack-*
+migrate-to-shoehorn
+scaffold-exercises
+setup-pre-commit
+git-guardrails-claude-code
+gemini
+lavish
+find-skills
+prototype
+copy-edit
+plain-english
+dataviz
+domain-modeling
+codebase-design
+merge-master
+sync-prs
+resolving-merge-conflicts

@@ -29,6 +29,8 @@ brief and `hc ls` disagree about a worker, ask the orchestrator.
    live worker needs. Shut down each idle booted simulator. Then run `xcrun simctl delete unavailable`.
 4. Stop each dev server and Docker container that no live worker uses.
 5. Run `herdr-app ls`, then close each Herdr space with no terminals.
+6. Run `herdr-sweep-temp`, read its list, then run `herdr-sweep-temp --yes`. It deletes old scratch folders of
+   closed sessions.
 
 ## Report
 

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Show what is missing or different in the Herdr setup of this machine. It changes nothing.
+#   herdr-doctor           this machine
+#   herdr-doctor --peer    this machine, the other machine, and the differences between them
+set -euo pipefail
+here=$(dirname -- "$(readlink -f -- "$0")")
+. "$here/../lib/common.sh"
+export HERDR_LOCAL_ENV HERDR_ROLE HERDR_PEER HERDR_SELF_ON_PEER HERDR_GIT_ROOT HERDR_WORKTREES HERDR_BROWSER HERDR_PEER_BROWSER
+exec python3 "$here/../lib/doctor.py" "$@"

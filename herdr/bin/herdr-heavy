@@ -1,0 +1,20 @@
+#!/bin/bash
+# Limits heavy jobs on the desktop. Use: herdr-heavy test|replay|watch <command...>
+# herdr/install also links it as ~/.herdr/heavy.sh, the name that briefs use.
+# watch = one slot only for the overwatch worker.
+# test = tsc, deno test, vitest, builds (2 at once). replay = jobs that mostly wait for a model (4 at once).
+k=${1:-}; [ "$#" -eq 0 ] || shift
+case $k in test) n=2;; replay) n=4;; watch) n=1;; *) echo "use: herdr-heavy test|replay|watch <command>" >&2; exit 2;; esac
+[ "$#" -gt 0 ] || { echo "use: herdr-heavy test|replay|watch <command>" >&2; exit 2; }
+command -v flock >/dev/null && [ -r /proc/meminfo ] || { echo "herdr-heavy works on Linux only" >&2; exit 2; }
+while :; do
+  # One slot stays free while memory is low.
+  [ "$k" = test ] && [ "$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)" -lt 5 ] && m=1 || m=$n
+  # No heavy job starts while less than 3 GB is free, because the machine then stops agents.
+  [ "$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)" -lt 3 ] && m=0
+  for i in $(seq 1 $m); do
+    exec 9>"/tmp/herdr-$k-$i.lock"
+    if flock -n 9; then "$@" 9>&-; exit $?; fi
+  done
+  sleep 2
+done

@@ -30,13 +30,16 @@ agents, so a `git pull` updates every linked copy.
 | [`plain-english`](skills/plain-english/SKILL.md) | Extracts claims, caveats, omissions, and implications from dense text. | `/plain-english <text>` |
 | [`copy-edit`](skills/copy-edit/SKILL.md) | Turns a transcript or rough draft into a polished post without adding claims. | `/copy-edit <text\|path>` |
 | [`skill-edit`](skills/skill-edit/SKILL.md) | Rewrites one skill to match this repository's house style. | `/skill-edit [skill\|path]` |
-| [`orchestrator`](skills/orchestrator/SKILL.md) | Hands every request to Claude Code or Codex workers in their own worktrees, triages their questions, and reports status. It does no other work. The cleanup worker follows [`cleanup.md`](skills/orchestrator/references/cleanup.md). A new ledger starts from [`ledger-template.md`](skills/orchestrator/references/ledger-template.md). See [Herdr setup and automatic takeover](herdr/README.md). | `/orchestrator` |
+| [`orchestrator`](skills/orchestrator/SKILL.md) | Hands every request to Claude Code or Codex workers in their own worktrees, triages their questions, and reports status. It does no other work. The cleanup worker follows [`cleanup.md`](skills/orchestrator/references/cleanup.md). A new ledger starts from [`ledger-template.md`](skills/orchestrator/references/ledger-template.md). Timers live in the file that [`timers.md`](skills/orchestrator/references/timers.md) defines. See [Herdr setup and automatic takeover](herdr/README.md). | `/orchestrator` |
 | [`delegate`](skills/delegate/SKILL.md) | Tells the agent to use subagents while it stays the orchestrator and verifier. Recording agents read the machine-scoped [personal preferences](global/recording.md). | `/delegate` |
 
 Brackets mark optional input, and pipes mark alternatives. The linked `SKILL.md` files contain
 specialized flags and exact behavior.
 
 ## Setup
+
+To set up a whole machine with the Herdr orchestrator, give [`herdr/SETUP.md`](herdr/SETUP.md) to an
+agent. The steps below install only the skills.
 
 Bootstrap a fresh clone with generated repository-local and user-level symlinks:
 
@@ -61,6 +64,10 @@ example `dataviz`. The linker matches each glob against the folder names and `na
 `~/.claude/skills`. It sets each match to `"off"` under `skillOverrides` in
 `~/.claude/settings.json` and `~/.claude-work/settings.json`. The file owns every `"off"` entry,
 so the linker removes an `"off"` entry that the file does not name. Codex skills stay on.
+
+On a Herdr machine, the linker also applies [`global/claude-skills-disabled`](global/claude-skills-disabled),
+[`global/claude-settings.json`](global/claude-settings.json), and [`global/codex-config.toml`](global/codex-config.toml).
+It keeps each setting that these files do not name. A Herdr machine is one with `~/.config/herdr-core/local.env`.
 
 1. To turn a skill back on, delete its line from the file.
 2. Run `./scripts/link-skills --scope user --host claude`.

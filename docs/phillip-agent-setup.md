@@ -4,6 +4,8 @@ You are Claude Code running on the user's Mac. Your job is to set up a self-revi
 
 The shared skills live in the public **agent-skills** repo (`https://github.com/ptrandev/agent-skills`). You install them by cloning that repo once and running its linker (Step 3). The same canonical directories feed Claude Code and Codex, so there is nothing to hand-maintain.
 
+This file sets up `/phillip` only. [`herdr/SETUP.md`](../herdr/SETUP.md) sets up a whole machine with the Herdr orchestrator.
+
 ## Ground rules (read first, follow throughout)
 
 - **Probe before you assume.** This is NOT necessarily a fresh Mac -> the user may already have Homebrew, Node, bun, git, etc. ALWAYS check what's present first (Step 0a) and skip anything already installed: no reinstall, and no "ASK USER" handoff for a tool that's already there. Only install or hand off what is genuinely missing.

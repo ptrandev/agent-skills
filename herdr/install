@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Link the herdr setup into this machine. Safe to run again.
+# Link the herdr setup into this machine, and write its settings. Safe to run again.
 #   herdr/install laptop|desktop
+# herdr/SETUP.md owns the full order. herdr-doctor checks the result.
 set -euo pipefail
 role=${1:-}
 case "$role" in laptop|desktop) ;; *) echo "usage: herdr/install laptop|desktop" >&2; exit 2 ;; esac
 
 src=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd)
 config="$HOME/.config/herdr-core"
-mkdir -p "$HOME/.local/bin" "$config" "$HOME/.herdr/worktrees" "$HOME/.herdr/reports" "$HOME/.herdr/orchestrator"
+mkdir -p "$HOME/.local/bin" "$config" "$HOME/.claude/skills" "$HOME/.claude-work" \
+  "$HOME/.herdr/worktrees" "$HOME/.herdr/reports" "$HOME/.herdr/orchestrator/briefs"
 
 link() {
-  if [ -e "$2" ] && [ ! -L "$2" ] && [ -s "$2" ]; then
+  if [ -e "$2" ] && [ ! -L "$2" ] && [ -s "$2" ] && ! cmp -s "$1" "$2"; then
     echo "skip $2: a real file is in the way" >&2
     return
   fi
@@ -22,6 +24,13 @@ for f in "$src"/bin/*; do
   link "$f" "$HOME/.local/bin/$(basename -- "$f")"
 done
 link "$src/worker.md" "$config/worker.md"
+# Both Claude Code profiles read the same global rules and skills.
+for profile in "$HOME/.claude" "$HOME/.claude-work"; do
+  for f in "$src"/../global/*.md; do
+    link "$(CDPATH= cd -- "$src/../global" && pwd)/$(basename -- "$f")" "$profile/$(basename -- "$f")"
+  done
+done
+[ -d "$HOME/.claude-work/skills" ] || link "$HOME/.claude/skills" "$HOME/.claude-work/skills"
 # Codex reads the same global rules as Claude Code.
 mkdir -p "$HOME/.codex"
 link "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"
@@ -42,17 +51,25 @@ fi
 
 if [ ! -f "$config/local.env" ]; then
   sed "s/^HERDR_ROLE=.*/HERDR_ROLE=$role/" "$src/local.env.example" >"$config/local.env"
+  chmod 600 "$config/local.env"
   echo "wrote $config/local.env: fill in HERDR_PEER and HERDR_SELF_ON_PEER"
 fi
 
-if [ "$role" = desktop ] && command -v systemctl >/dev/null; then
+# local.env marks a Herdr machine, so this also writes the shared settings of both agents.
+"$src/../scripts/link-skills" --scope user | grep -v '^ok ' || true
+
+if [ "$role" = desktop ]; then
+  link "$src/bin/herdr-heavy" "$HOME/.herdr/heavy.sh"
   units="$HOME/.config/systemd/user"
   mkdir -p "$units"
   for u in "$src"/systemd/*; do
     link "$u" "$units/$(basename -- "$u")"
   done
-  systemctl --user daemon-reload
-  systemctl --user enable herdr-core.service herdr-orchestrator.service herdr-orchestrator.timer
-  systemctl --user enable --now herdr-takeover.timer
-  echo "enabled herdr-core, herdr-orchestrator, its restart timer, and the takeover timer"
+  if systemctl --user daemon-reload 2>/dev/null; then
+    systemctl --user enable herdr-core.service herdr-orchestrator.service herdr-orchestrator.timer
+    systemctl --user enable --now herdr-takeover.timer
+    echo "enabled herdr-core, herdr-orchestrator, its restart timer, and the takeover timer"
+  else
+    echo "NOT enabled: this shell has no systemd user session. Turn on systemd, then run herdr/install desktop again." >&2
+  fi
 fi

@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Install the programs that the Herdr setup needs. Safe to run again: it installs only what is missing.
+#   herdr/install-tools laptop|desktop
+# It logs in to nothing. Run herdr/install after it.
+set -euo pipefail
+role=${1:-}
+case "$role" in laptop|desktop) ;; *) echo "usage: herdr/install-tools laptop|desktop" >&2; exit 2 ;; esac
+src=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+NODE_MAJOR=24
+NVM_VERSION=v0.40.3
+
+die() { echo "install-tools: $*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+step() { printf '\n== %s\n' "$*"; }
+# Download first, so that a broken download runs nothing.
+run_installer() {
+  local file
+  file=$(mktemp)
+  curl -fsSL "$1" -o "$file" || die "cannot download $1"
+  "${@:2}" "$file" </dev/null
+  rm -f "$file"
+}
+add_line() {
+  grep -qxF -- "$2" "$1" 2>/dev/null || printf '%s\n' "$2" >>"$1"
+}
+
+export PATH="$HOME/.local/bin:$PATH"
+mkdir -p "$HOME/.local/bin"
+
+if [ "$role" = desktop ]; then
+  # In WSL, Windows can run a command as root without a password.
+  as_root() {
+    if [ "$(id -u)" = 0 ]; then "$@"
+    elif sudo -n true 2>/dev/null; then sudo "$@"
+    elif have wsl.exe && [ -n "${WSL_DISTRO_NAME:-}" ]; then (cd / && wsl.exe -d "$WSL_DISTRO_NAME" -u root -- "$@")
+    else die "needs root for: $*"
+    fi
+  }
+
+  step "system packages"
+  packages="bubblewrap build-essential ca-certificates curl ffmpeg git gnupg jq procps python3 python3-venv ripgrep rsync socat tmux tzdata unzip zip"
+  missing=""
+  for package in $packages; do
+    dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'ok installed' || missing="$missing $package"
+  done
+  if [ -n "$missing" ]; then
+    as_root apt-get update -q
+    # shellcheck disable=SC2086
+    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends $missing
+  fi
+
+  # The Ubuntu packages of gh and Docker are old, so use the sources of their makers.
+  apt_source() {
+    local name=$1 key_url=$2 line=$3 key
+    [ ! -f "/etc/apt/sources.list.d/$name.list" ] || return 0
+    key=$(mktemp)
+    curl -fsSL "$key_url" -o "$key" || die "cannot download $key_url"
+    as_root install -D -m 0644 "$key" "/etc/apt/keyrings/$name.asc"
+    printf '%s\n' "$line" >"$key"
+    as_root install -m 0644 "$key" "/etc/apt/sources.list.d/$name.list"
+    rm -f "$key"
+    as_root apt-get update -q
+  }
+  arch=$(dpkg --print-architecture)
+  if ! have gh; then
+    apt_source github-cli https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+      "deb [arch=$arch signed-by=/etc/apt/keyrings/github-cli.asc] https://cli.github.com/packages stable main"
+    as_root apt-get install -yq gh
+  fi
+  if ! have docker; then
+    # shellcheck disable=SC1091
+    apt_source docker https://download.docker.com/linux/ubuntu/gpg \
+      "deb [arch=$arch signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable"
+    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -yq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  fi
+  id -nG | grep -qw docker || as_root usermod -aG docker "$(id -un)"
+
+  step "systemd"
+  if [ -n "${WSL_DISTRO_NAME:-}" ] && ! grep -Eqs '^systemd *= *true' /etc/wsl.conf; then
+    grep -qs '^\[boot\]' /etc/wsl.conf && die "add systemd=true below [boot] in /etc/wsl.conf"
+    as_root sh -c 'printf "\n[boot]\nsystemd=true\n" >>/etc/wsl.conf'
+    echo "NOTE: systemd starts after the next stop of WSL (wsl --shutdown in Windows)"
+  fi
+  if [ -d /run/systemd/system ]; then
+    as_root loginctl enable-linger "$(id -un)"
+  fi
+  profile="$HOME/.bashrc"
+else
+  have brew || die "Homebrew is missing. Phillip installs it, because it asks for the Mac password: https://brew.sh"
+  step "Homebrew packages"
+  for formula in ffmpeg gh git jq ripgrep; do
+    brew list --formula "$formula" >/dev/null 2>&1 || have "$formula" || brew install "$formula"
+  done
+  have rg || brew install ripgrep
+  profile="$HOME/.zshrc"
+fi
+
+step "Node.js $NODE_MAJOR"
+touch "$profile"
+export NVM_DIR="$HOME/.nvm"
+[ -s "$NVM_DIR/nvm.sh" ] || run_installer "https://raw.githubusercontent.com/nvm-sh/nvm/$NVM_VERSION/install.sh" env PROFILE="$profile" bash
+# nvm.sh stops under "set -eu".
+set +eu
+. "$NVM_DIR/nvm.sh"
+nvm ls "$NODE_MAJOR" >/dev/null 2>&1 || nvm install "$NODE_MAJOR"
+nvm alias default >/dev/null 2>&1 && nvm alias default | grep -q "$NODE_MAJOR" || nvm alias default "$NODE_MAJOR"
+nvm use --silent "$NODE_MAJOR"
+set -eu
+have node || die "Node.js did not install"
+# After nvm, so that the programs in ~/.local/bin come first.
+# shellcheck disable=SC2016
+add_line "$profile" 'export PATH="$HOME/.local/bin:$PATH"'
+
+step "Claude Code, Codex, Herdr"
+have claude || run_installer https://claude.ai/install.sh bash
+have codex || npm install -g @openai/codex
+have hc || run_installer https://releases.herdr.dev/core/install.sh sh
+if [ "$role" = laptop ]; then
+  app=""
+  for candidate in /Applications/Herdr.app "$HOME/Applications/Herdr.app"; do
+    [ ! -d "$candidate" ] || { app=$candidate; break; }
+  done
+  if [ -z "$app" ]; then
+    run_installer https://releases.herdr.dev/app/install.sh sh
+    app="$HOME/Applications/Herdr.app"
+  fi
+  have herdr-app || ln -s "$app/Contents/MacOS/Herdr" "$HOME/.local/bin/herdr-app"
+fi
+
+step "skills from other repositories"
+while read -r repo skills; do
+  case "$repo" in ''|'#'*) continue ;; esac
+  # A repository counts as installed when the skills lock file names it.
+  if grep -qs "\"$repo\"" "$HOME/.agents/.skill-lock.json"; then
+    echo "ok      $repo"
+    continue
+  fi
+  # shellcheck disable=SC2086
+  set -f; npx -y skills add "$repo" --skill $skills --global --agent claude-code --agent codex --yes </dev/null; set +f
+done <"$src/../global/external-skills"
+
+step "done"
+echo "Next: herdr/install $role"

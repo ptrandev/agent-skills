@@ -12,6 +12,8 @@ fi
 : "${HERDR_ROLE:=laptop}"                      # laptop or desktop
 : "${HERDR_PEER:=}"                            # the other machine, as `hc machine ls` names it
 : "${HERDR_SELF_ON_PEER:=}"                    # this machine, as the peer's `hc machine ls` names it
+: "${HERDR_BROWSER:=}"                         # this machine's browser, as Claude in Chrome names it
+: "${HERDR_PEER_BROWSER:=}"                    # the other machine's browser
 : "${HERDR_GIT_ROOT:=$HOME/Git}"
 : "${HERDR_WORKTREES:=$HOME/.herdr/worktrees}"
 : "${HERDR_BUSY_FILE:=$HOME/.config/herdr-core/busy}"

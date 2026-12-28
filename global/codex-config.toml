@@ -1,0 +1,8 @@
+# Shared top-level Codex settings. scripts/link-skills writes them into ~/.codex/config.toml.
+model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+personality = "pragmatic"
+service_tier = "default"
+project_doc_max_bytes = 65536

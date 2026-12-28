@@ -3,7 +3,8 @@ set -eu
 
 usage() {
   echo "usage: link-skills [--dry-run] [--scope all|repo|user] [--host all|claude|codex] [--claude-dir DIR] [--codex-dir DIR]" >&2
-  echo "Turns off every Claude skill that matches a glob in \${XDG_CONFIG_HOME:-~/.config}/agent-skills/disabled." >&2
+  echo "Turns off every Claude skill that matches a glob in \${XDG_CONFIG_HOME:-~/.config}/agent-skills/disabled.
+On a Herdr machine, also applies global/claude-settings.json, global/codex-config.toml, and global/claude-skills-disabled." >&2
   exit 2
 }
 
@@ -18,6 +19,11 @@ codex_dir=${HOME}/.agents/skills
 repo_claude_dir=$repo_root/.claude/skills
 repo_codex_dir=$repo_root/.agents/skills
 disabled_file=${XDG_CONFIG_HOME:-$HOME/.config}/agent-skills/disabled
+# herdr/install writes this file. Only a Herdr machine gets the shared settings in global/, because
+# they turn off permission prompts.
+herdr_machine=${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core/local.env
+shared_disabled=$repo_root/global/claude-skills-disabled
+shared_settings=$repo_root/global/claude-settings.json
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -155,39 +161,44 @@ for skill_file in "$skills_root"/*/SKILL.md; do
   link_source "$skill_dir"
 done
 
-# Each line of the disabled file is a shell glob. A glob matches a Claude skill folder name or the
+# Each line of a disabled file is a shell glob. A glob matches a Claude skill folder name or the
 # skill's frontmatter name. A line without glob characters also names a bundled skill that has no
-# folder. The file owns every "off" entry in skillOverrides: an "off" entry it does not name is removed.
+# folder. The files own every "off" entry in skillOverrides: an "off" entry they do not name is removed.
 disabled_names() {
+  installed=$(for skill_file in "$claude_dir"/*/SKILL.md; do
+    [ -f "$skill_file" ] || continue
+    folder_name=${skill_file%/SKILL.md}
+    echo "${folder_name##*/}"
+    sed -n '/^name:/{s/^name:[[:space:]]*//;s/[[:space:]]*$//;p;q;}' "$skill_file"
+  done | sort -u)
   while IFS= read -r pattern || [ -n "$pattern" ]; do
     case "$pattern" in
       ''|'#'*) continue ;;
       *'*'*|*'?'*|*'['*) ;;
       *) echo "$pattern" ;;
     esac
-    for skill_file in "$claude_dir"/*/SKILL.md; do
-      [ -f "$skill_file" ] || continue
-      folder_name=$(basename -- "$(dirname -- "$skill_file")")
-      front_name=$(sed -n '/^name:/{s/^name:[[:space:]]*//;s/[[:space:]]*$//;p;q;}' "$skill_file")
-      for name in "$folder_name" "$front_name"; do
-        # shellcheck disable=SC2254
-        case "$name" in
-          '') ;;
-          $pattern) echo "$name" ;;
-        esac
-      done
-    done
-  done <"$disabled_file" | sort -u
+    while IFS= read -r name; do
+      # shellcheck disable=SC2254
+      case "$name" in
+        '') ;;
+        $pattern) echo "$name" ;;
+      esac
+    done <<EOF
+$installed
+EOF
+  done | sort -u
 }
 
-apply_disabled() {
+apply_settings() {
   settings_file=$1
   names_json=$2
+  shared_json=$3
 
   current_settings='{}'
   [ -f "$settings_file" ] && current_settings=$(cat "$settings_file")
-  new_settings=$(printf '%s\n' "$current_settings" | jq --argjson off "$names_json" '
-    .skillOverrides = ((.skillOverrides // {}) | with_entries(select(.value != "off")))
+  new_settings=$(printf '%s\n' "$current_settings" | jq --argjson off "$names_json" --argjson shared "$shared_json" '
+    . * $shared
+    | .skillOverrides = ((.skillOverrides // {}) | with_entries(select(.value != "off")))
       + ($off | map({key: ., value: "off"}) | from_entries)
     | if .skillOverrides == {} then del(.skillOverrides) else . end
   ') || {
@@ -199,7 +210,7 @@ apply_disabled() {
     return 0
   fi
   if [ "$dry_run" = true ]; then
-    echo "write   claude-settings $settings_file skillOverrides off: $(printf '%s' "$names_json" | jq -r 'join(" ")')"
+    echo "write   claude-settings $settings_file. Skills off: $(printf '%s' "$names_json" | jq -r 'join(" ")')"
     return 0
   fi
   # Write through the path, so a symlinked settings file stays a symlink.
@@ -207,13 +218,21 @@ apply_disabled() {
   echo "wrote   claude-settings $settings_file"
 }
 
-if [ -f "$disabled_file" ] && { [ "$selected_scope" = all ] || [ "$selected_scope" = user ]; } \
-  && { [ "$selected_host" = all ] || [ "$selected_host" = claude ]; }; then
+is_herdr=false
+[ -f "$herdr_machine" ] && is_herdr=true
+
+if { [ "$is_herdr" = true ] || [ -f "$disabled_file" ]; } && [ "$selected_scope" != repo ] && [ "$selected_host" != codex ]; then
   if ! command -v jq >/dev/null 2>&1; then
-    echo "ERROR jq is required to apply $disabled_file" >&2
+    echo "ERROR jq is required to write the Claude settings" >&2
     exit 1
   fi
-  names_json=$(disabled_names | jq -R . | jq -cs .)
+  shared_json='{}'
+  set -- "$disabled_file"
+  if [ "$is_herdr" = true ]; then
+    shared_json=$(cat "$shared_settings")
+    set -- "$disabled_file" "$shared_disabled"
+  fi
+  names_json=$(for file in "$@"; do [ ! -f "$file" ] || { cat "$file"; echo; }; done | disabled_names | jq -R . | jq -cs .)
   applied=
   for settings_file in "$HOME/.claude/settings.json" "$HOME/.claude-work/settings.json"; do
     [ -d "$(dirname -- "$settings_file")" ] || continue
@@ -221,9 +240,15 @@ if [ -f "$disabled_file" ] && { [ "$selected_scope" = all ] || [ "$selected_scop
     if [ -n "$applied" ] && [ -e "$settings_file" ] && [ "$settings_file" -ef "$applied" ]; then
       continue
     fi
-    apply_disabled "$settings_file" "$names_json" || status=1
+    apply_settings "$settings_file" "$names_json" "$shared_json" || status=1
     applied=$settings_file
   done
+fi
+
+if [ "$is_herdr" = true ] && [ "$selected_scope" != repo ] && [ "$selected_host" != claude ]; then
+  set -- "$repo_root/global/codex-config.toml" "$HOME/.codex/config.toml"
+  [ "$dry_run" = false ] || set -- --dry-run "$@"
+  "$script_dir/merge-codex-config" "$@" || status=1
 fi
 
 exit "$status"

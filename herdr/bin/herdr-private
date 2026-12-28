@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Move the private parts of the Herdr setup between machines. The public repository never holds them.
+
+    herdr-private list                                  show each part, its files, and its size
+    herdr-private pack [--no-secrets] [--only PART,...] FILE|-   write a tar archive
+    herdr-private unpack [--dry-run] FILE|-             put the files in place on this machine
+
+Copy everything from another machine:
+    hc exec --on MACHINE '~/.local/bin/herdr-private pack -' | herdr-private unpack -
+
+unpack writes a missing file, and replaces a file that is older than the one in the archive. It keeps
+a file that is newer here, and reports it. Replaced files go to ~/.herdr/replaced/<time>/.
+Logins, SSH keys, and browser profiles are never packed. Sign in again on the new machine.
+"""
+
+import argparse
+import fnmatch
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+from pathlib import Path, PurePosixPath
+
+HOME = Path.home()
+REPO = Path(__file__).resolve().parents[2]
+ORCHESTRATOR = HOME / ".herdr/orchestrator"
+SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "dist", "build", ".next", ".turbo", ".yarn", "worktrees", "Pods"}
+MAX_REPORT = 512 * 1024
+# Archive folders of the parts that hold secrets.
+SECRET_PARTS = ("credentials", "env", "extra")
+
+
+def git_root():
+    """HERDR_GIT_ROOT, as the other herdr scripts see it."""
+    command = '. "$1/lib/common.sh" && printf %s "$HERDR_GIT_ROOT"'
+    return Path(subprocess.check_output(["bash", "-c", command, "-", str(REPO / "herdr")], text=True))
+
+
+def roots():
+    """The place on this machine of each archive folder."""
+    slug = re.sub(r"[/.]", "-", str(ORCHESTRATOR))
+    return {
+        "memory": Path(os.environ.get("HERDR_MEMORY_DIR") or HOME / f".claude-work/projects/{slug}/memory"),
+        "orchestrator": ORCHESTRATOR,
+        "reports": HOME / ".herdr/reports",
+        "rubric": REPO / "skills/phillip",
+        "config": HOME / ".config",
+        "credentials": REPO / "skills",
+        "env": git_root(),
+        "extra": HOME,
+    }
+
+
+def walk(root, patterns, depth, max_size=None):
+    root = str(root)
+    for folder, dirs, files in os.walk(root):
+        level = 0 if folder == root else os.path.relpath(folder, root).count(os.sep) + 1
+        dirs[:] = [] if level >= depth else [d for d in dirs if d not in SKIP_DIRS and not d.startswith("._")]
+        for name in files:
+            path = Path(folder, name)
+            if name.startswith("._") or not any(fnmatch.fnmatch(name, pattern) for pattern in patterns):
+                continue
+            if path.is_file() and not path.is_symlink() and (max_size is None or path.stat().st_size <= max_size):
+                yield path
+
+
+def env_files(root):
+    """The ignored .env files of each clone."""
+    for clone in sorted(root.iterdir()) if root.is_dir() else []:
+        if not (clone / ".git").is_dir():
+            continue
+        found = [str(path) for path in walk(clone, [".env*", ".dev.vars*"], 5)]
+        if found:
+            ignored = subprocess.run(["git", "-C", str(clone), "check-ignore", "--stdin"], input="\n".join(found),
+                                     stdout=subprocess.PIPE, text=True).stdout
+            yield from map(Path, ignored.splitlines())
+
+
+def extra_files():
+    """The paths below the home folder that ~/.config/herdr-core/private-paths names, one per line."""
+    listed = HOME / ".config/herdr-core/private-paths"
+    for line in listed.read_text().splitlines() if listed.exists() else []:
+        path = HOME / line.strip()
+        if line.strip() and not line.startswith("#") and path.is_file():
+            yield path
+
+
+def parts():
+    """Each part as (name, its place, its files)."""
+    place = roots()
+    named = lambda root, *names: [root / name for name in names if (root / name).is_file()]
+    files = {
+        "memory": walk(place["memory"], ["*.md"], 1),
+        "orchestrator": [*named(ORCHESTRATOR, "ledger.md", "ledger-history.md", "timers.md", "support-tracker.md"),
+                         *walk(ORCHESTRATOR / "briefs", ["*.md", "*.sh"], 2)],
+        "reports": walk(place["reports"], ["*.md"], 3, MAX_REPORT),
+        "rubric": named(place["rubric"], "RUBRIC.private.md"),
+        "config": named(place["config"], "agent-skills/disabled", "herdr-core/private-paths"),
+        "credentials": named(place["credentials"], "full-send/dev-credentials.md", "ui-walkthrough/dev-credentials.md"),
+        "env": env_files(place["env"]),
+        "extra": extra_files(),
+    }
+    return [(name, place[name], sorted(set(paths))) for name, paths in files.items()]
+
+
+def show():
+    for name, place, files in parts():
+        size = sum(path.stat().st_size for path in files) / 1e6
+        secret = "secret" if name in SECRET_PARTS else ""
+        print(f"{name:13} {len(files):5} files {size:7.1f} MB  {place}  {secret}")
+
+
+def pack(target, only, secrets):
+    out = sys.stdout.buffer if target == "-" else os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb")
+    count = 0
+    with out, tarfile.open(fileobj=out, mode="w|gz") as archive:
+        for name, place, files in parts():
+            if (only and name not in only) or (name in SECRET_PARTS and not secrets):
+                continue
+            for path in files:
+                # Read first. A log can grow while the archive is written.
+                data, stat = path.read_bytes(), path.stat()
+                info = tarfile.TarInfo(f"{name}/{path.relative_to(place)}")
+                info.size, info.mtime, info.mode = len(data), int(stat.st_mtime), stat.st_mode & 0o700
+                archive.addfile(info, io.BytesIO(data))
+                count += 1
+    print(f"packed {count} files", file=sys.stderr)
+
+
+def unpack(source, dry_run):
+    place = roots()
+    replaced = HOME / ".herdr/replaced" / time.strftime("%Y%m%d-%H%M%S")
+    counts = dict.fromkeys(("new", "same", "replaced", "kept", "skipped"), 0)
+    stream = sys.stdin.buffer if source == "-" else open(source, "rb")
+    with stream, tarfile.open(fileobj=stream, mode="r|gz") as archive:
+        for member in archive:
+            name = PurePosixPath(member.name)
+            if not member.isfile() or name.is_absolute() or ".." in name.parts or name.parts[0] not in place:
+                raise SystemExit(f"herdr-private: unexpected entry {member.name!r}")
+            target = place[name.parts[0]].joinpath(*name.parts[1:])
+            data = archive.extractfile(member).read()
+            if name.parts[0] == "env" and not (place["env"] / name.parts[1] / ".git").exists():
+                counts["skipped"] += 1
+                print(f"skipped {name}: clone the repository first, then run this again")
+                continue
+            state = "new"
+            if target.exists():
+                if target.read_bytes() == data:
+                    counts["same"] += 1
+                    continue
+                state = "replaced" if member.mtime > int(target.stat().st_mtime) else "kept"
+            counts[state] += 1
+            if state != "new":
+                print(f"{state:9}{target}" + (" (newer here)" if state == "kept" else ""))
+            if state == "kept" or dry_run:
+                continue
+            if state == "replaced":
+                backup = replaced / name
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(target, backup)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            fresh = target.with_name(target.name + ".new")
+            with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as file:
+                file.write(data)
+            os.chmod(fresh, member.mode & 0o700 | 0o600)
+            os.utime(fresh, (member.mtime, member.mtime))
+            os.replace(fresh, target)
+    print(("would write: " if dry_run else "") + ", ".join(f"{count} {state}" for state, count in counts.items()))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("list")
+    packer = commands.add_parser("pack")
+    packer.add_argument("--no-secrets", action="store_true")
+    packer.add_argument("--only", default="")
+    packer.add_argument("file")
+    unpacker = commands.add_parser("unpack")
+    unpacker.add_argument("--dry-run", action="store_true")
+    unpacker.add_argument("file")
+    args = parser.parse_args()
+    if args.command == "list":
+        show()
+    elif args.command == "pack":
+        only = set(filter(None, args.only.split(",")))
+        if only - set(roots()):
+            parser.error(f"the parts are: {', '.join(roots())}")
+        pack(args.file, only, not args.no_secrets)
+    else:
+        unpack(args.file, args.dry_run)
+
+
+if __name__ == "__main__":
+    main()

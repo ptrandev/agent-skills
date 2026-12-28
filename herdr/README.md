@@ -24,8 +24,13 @@ The setup has two machines:
 | `bin/herdr-wt-archive` | Runs the repo's archive hook and removes the worktree. The branch stays. |
 | `bin/herdr-place` | Prints where new work runs. |
 | `bin/herdr-game-check` | Prints `busy` while a game runs on the desktop. |
+| `bin/herdr-doctor` | Shows what is missing or different on this machine and on the other one. It changes nothing. |
+| `bin/herdr-private` | Moves the private parts between machines: memory, ledger, briefs, reports, `.env` files. |
+| `bin/herdr-heavy` | Runs a heavy test or build when the desktop has memory for it. |
+| `bin/herdr-sweep-temp` | Deletes old scratch folders of closed agent sessions. |
 | `bin/herdr-show` | Shows an image or a video in a Herdr pane. |
 | `bin/herdr-ssh-wsl`, `bin/herdr-wsl-exec` | Let `hc` on the laptop reach WSL through Windows OpenSSH. |
+| `install-tools`, `install`, `windows-setup.ps1` | The setup scripts. [SETUP.md](SETUP.md) says when to run each one. |
 | `repos/<repo>.sh` | Per-repo hooks: `setup`, `run`, `run_<name>`, and `archive`. |
 | `orchestrator-settings.json` | Claude Code settings for the orchestrator only. They hide tool steps, recaps, spinner tips, and turn times. |
 | `orchestrator.md` | The delegation rule in the orchestrator's system prompt. It stays there when a long conversation is compacted. Codex gets it as developer instructions. |
@@ -40,45 +45,8 @@ they copy `.env*` files. This matches Conductor.
 
 ## Install
 
-Do these steps once on each machine. The scripts need `hc` (herdr-core) on both machines and the
-Herdr app on the laptop.
-
-1. Clone this repository.
-2. Run `herdr/install laptop` or `herdr/install desktop`.
-3. Run `scripts/link-skills` to link the `orchestrator` skill.
-4. Edit `~/.config/herdr-core/local.env`. Set `HERDR_PEER` and `HERDR_SELF_ON_PEER`. On the desktop, set `HERDR_GIT_ROOT` when its clones are not in `~/Git`.
-5. Restart the core with the full shell environment, from a terminal outside Herdr: `hc server restart --fresh`.
-
-### Desktop (Windows and WSL)
-
-1. Turn on systemd in WSL: `/etc/wsl.conf` needs `[boot]` and `systemd=true`.
-2. Set `networkingMode=mirrored` under `[wsl2]` in `%USERPROFILE%\.wslconfig`. Without it, SSH from WSL to the laptop stops after the TCP connection.
-3. Install the Windows OpenSSH server, and authorize the laptop's key.
-4. Keep WSL running, with a Windows scheduled task named `WSL keepalive`:
-   - Trigger: at startup.
-   - Action: `wsl.exe -d Ubuntu --exec /bin/sleep infinity`, as your Windows user, whether you are logged on or not.
-   - Settings: no time limit, and no stop on battery power.
-
-   Make sure that the task runs. In PowerShell, `Get-ScheduledTask 'WSL keep*'` must show `Running`, not `Disabled`.
-   When no Windows process uses WSL, WSL stops, and every agent stops with it.
-5. Run `wsl -d Ubuntu -u root loginctl enable-linger <wsl-user>` from Windows. The services then start without a login.
-6. In WSL, log in with `gh auth login` and `CLAUDE_CONFIG_DIR=~/.claude-work claude`, then `/login`.
-7. In WSL, log in to Codex with `codex login`.
-
-### Connect the machines
-
-On the laptop, after you turn on Remote Login:
-
-```sh
-hc machine add --name desktop \
-  --via "$HOME/.local/bin/herdr-ssh-wsl '<windows-user>@<desktop>' Ubuntu /home/<wsl-user>/.local/bin/herdr-wsl-exec"
-```
-
-In WSL on the desktop, after you add its SSH key to the laptop's `~/.ssh/authorized_keys`:
-
-```sh
-hc machine add <mac-user>@<laptop> --name laptop
-```
+[SETUP.md](SETUP.md) owns the setup of a machine, from an empty computer to a running orchestrator.
+Give it to an agent. Run `herdr-doctor --peer` at any time to see what is missing or different.
 
 ## Restarts
 
@@ -103,8 +71,8 @@ or another program.
 | If | Then |
 |---|---|
 | A worker's terminal shows only a shell | Run `herdr-worker --resume` in that shell. |
-| WSL stops when the laptop disconnects | Make sure that the `WSL keepalive` task runs. See step 4 of the desktop setup. |
-| Nothing starts after a boot | Run `herdr/install desktop`. It enables the systemd units. |
+| WSL stops when the laptop disconnects | Run `herdr-doctor`. It reports the two Windows tasks that keep WSL running. |
+| Nothing starts after a boot | Run `herdr-doctor`, then `herdr/install desktop` when a unit is not enabled. |
 
 Run the tests with `python3 -m unittest discover -s herdr/tests`. They use a scratch `hc` session
 and stand-in agents, so they do not touch your live terminals.
