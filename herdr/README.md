@@ -1,8 +1,8 @@
 # Herdr setup
 
 This folder sets up the [Herdr](https://herdr.dev) desktop app as an agent workspace. One
-orchestrator agent takes requests and runs Claude Code or Codex workers. Each worker has its own git
-worktree, branch, and Herdr space. The orchestrator's rules are in
+orchestrator agent takes requests and gives them to Claude Code or Codex workers. It does no other work.
+Each worker has its own git worktree, branch, and Herdr space. The orchestrator's rules are in
 [`skills/orchestrator/SKILL.md`](../skills/orchestrator/SKILL.md).
 
 The setup has two machines:
@@ -28,6 +28,7 @@ The setup has two machines:
 | `bin/herdr-ssh-wsl`, `bin/herdr-wsl-exec` | Let `hc` on the laptop reach WSL through Windows OpenSSH. |
 | `repos/<repo>.sh` | Per-repo hooks: `setup`, `run`, `run_<name>`, and `archive`. |
 | `orchestrator-settings.json` | Claude Code settings for the orchestrator only. They hide tool steps, recaps, spinner tips, and turn times. |
+| `orchestrator.md` | The delegation rule in the orchestrator's system prompt. It stays there when a long conversation is compacted. Codex gets it as developer instructions. |
 | `worker.md` | Rules added to every worker's system prompt. Codex gets them as developer instructions. |
 | `systemd/` | Desktop services that start `hc` and the orchestrator at boot, and the takeover timer. |
 | `app-mods/pr-status/` | A Herdr app panel with the PR and CI state of each space. |
@@ -120,6 +121,7 @@ Both agents use the same files:
 | Global rules | `~/.claude/CLAUDE.md` | `~/.codex/AGENTS.md`, a link to `~/.claude/CLAUDE.md` that `herdr/install` makes |
 | Repository rules | `CLAUDE.md`, which imports `AGENTS.md` | `AGENTS.md` |
 | Skills | `~/.claude/skills/`, from `scripts/link-skills` | `~/.agents/skills/`, from `scripts/link-skills` |
+| Orchestrator rule | `orchestrator.md`, appended to the system prompt | `orchestrator.md`, as developer instructions |
 | Worker rules | `worker.md`, appended to the system prompt | `worker.md`, as developer instructions |
 | Orchestrator memory | Auto memory in `~/.claude-work/projects/<folder>/memory/` | The same folder, in `$HERDR_MEMORY_DIR` |
 | Resume the orchestrator | `--continue` | `codex resume <id>`, with the id in `~/.herdr/orchestrator/codex-session` |

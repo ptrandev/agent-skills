@@ -274,7 +274,9 @@ Follow earlier handoff links if they hold open decisions.
 
 """
         if name == self.name:
-            text += "Read the ledger for the workers, open escalations, and standing permissions.\n"
+            text += """Read the ledger for the workers, open escalations, and standing permissions.
+Give unfinished work to a worker. Do not do it yourself.
+"""
         else:
             text += f"""Read `{cwd / '.context/handoff.md'}` if it exists.
 Read the row for {name} in `{self.directory / 'ledger.md'}`.

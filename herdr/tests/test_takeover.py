@@ -202,6 +202,16 @@ exec '{shutil.which('hc')}' "$@"
                 self.assertTrue(prompt.startswith(TASK + "\n\n---"))
                 self.assertIn(str(file), prompt)
 
+        # The orchestrator delegates on both agents, also right after a takeover.
+        file = self.dir / "takeover-handoffs" / f"{ORCHESTRATOR}-{before[ORCHESTRATOR]['address']}.md"
+        self.assertIn("Give unfinished work to a worker.", file.read_text())
+        args = self.starts(after[ORCHESTRATOR])[-1]["args"]
+        if target == "codex":
+            [rule] = [arg for arg in args if arg.startswith("developer_instructions=")]
+            self.assertIn("You delegate, and you do no other work.", rule)
+        else:
+            self.assertIn("--append-system-prompt-file", args)
+
         self.assertEqual(after["worker"]["parent"], after[ORCHESTRATOR]["address"])
         self.assertEqual(after["child"]["parent"], after["worker"]["address"])
         self.assertIn("Mode: ship.", after["worker"]["argv"][-1])

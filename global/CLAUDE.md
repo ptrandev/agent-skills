@@ -158,7 +158,8 @@ result.
     ops (git, deploys, prod data: one visible actor, in order).
 
 11. **Herdr workers run on Opus and lead their own subagents.** The
-    orchestrator understands the request and writes the brief. Each worker
+    orchestrator understands the request, writes the brief, and does no other
+    work. Rules 2, 7, and 8 do not apply to it. Each worker
     does the work on Opus and may, but need not, delegate parts to Haiku,
     Sonnet, or Opus subagents under these rules. Use Fable for design only
     when Phillip asks for it.

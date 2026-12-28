@@ -30,6 +30,7 @@ class OrchestratorTest(ScratchSession):
         self.assertEqual(start["memory"], str(self.home / "memory"))
         self.assertEqual(option(start["args"], "--model"), "claude-opus-5-5[1m]")
         self.assertTrue(option(start["args"], "--settings").endswith("orchestrator-settings.json"))
+        self.assertTrue(option(start["args"], "--append-system-prompt-file").endswith("herdr/orchestrator.md"))
         self.assertTrue(start["args"][-1].startswith("/orchestrator"))
         self.assertFalse(start["token"])
 
