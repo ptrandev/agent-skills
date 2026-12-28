@@ -38,7 +38,7 @@ if [ "$role" = desktop ]; then
   }
 
   step "system packages"
-  packages="bubblewrap build-essential ca-certificates curl ffmpeg git gnupg jq procps python3 python3-venv ripgrep rsync socat tmux tzdata unzip zip"
+  packages="bubblewrap build-essential ca-certificates curl git gnupg jq procps python3 python3-venv ripgrep rsync socat tmux tzdata unzip zip"
   missing=""
   for package in $packages; do
     dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'ok installed' || missing="$missing $package"
@@ -49,28 +49,29 @@ if [ "$role" = desktop ]; then
     as_root env DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends $missing
   fi
 
+  arch=$(dpkg --print-architecture)
   # The Ubuntu packages of gh and Docker are old, so use the sources of their makers.
   apt_source() {
-    local name=$1 key_url=$2 line=$3 key
-    [ ! -f "/etc/apt/sources.list.d/$name.list" ] || return 0
+    # Write both files each time, so that a second run repairs a half-done first one.
+    local name=$1 key_url=$2 key_file=$3 line key
+    line="deb [arch=$arch signed-by=$key_file] $4"
     key=$(mktemp)
     curl -fsSL "$key_url" -o "$key" || die "cannot download $key_url"
-    as_root install -D -m 0644 "$key" "/etc/apt/keyrings/$name.asc"
+    as_root install -D -m 0644 "$key" "$key_file"
     printf '%s\n' "$line" >"$key"
     as_root install -m 0644 "$key" "/etc/apt/sources.list.d/$name.list"
     rm -f "$key"
     as_root apt-get update -q
   }
-  arch=$(dpkg --print-architecture)
   if ! have gh; then
     apt_source github-cli https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-      "deb [arch=$arch signed-by=/etc/apt/keyrings/github-cli.asc] https://cli.github.com/packages stable main"
+      /etc/apt/keyrings/github-cli.gpg "https://cli.github.com/packages stable main"
     as_root apt-get install -yq gh
   fi
   if ! have docker; then
     # shellcheck disable=SC1091
     apt_source docker https://download.docker.com/linux/ubuntu/gpg \
-      "deb [arch=$arch signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable"
+      /etc/apt/keyrings/docker.asc "https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable"
     as_root env DEBIAN_FRONTEND=noninteractive apt-get install -yq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   fi
   id -nG | grep -qw docker || as_root usermod -aG docker "$(id -un)"
