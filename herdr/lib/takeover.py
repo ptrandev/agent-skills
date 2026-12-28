@@ -12,7 +12,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from terminals import AGENTS, get as hc_get, lost_agent
+from terminals import AGENTS, claude_transcript, get as hc_get, lost_agent
 
 # Weekly Claude Code use at which sessions switch to Codex (Phillip, 15 Dec 2026).
 SWITCH_PERCENT = 98
@@ -123,16 +123,8 @@ def previous_transcript(terminal, source, home, orchestrator_dir):
     pid = (terminal.get("foreground") or {}).get("pid") or terminal.get("pid")
     cwd = Path(terminal["cwd"])
     if source == "claude":
-        profile = home / ".claude-work"
-        project = profile / "projects" / re.sub(r"[^a-zA-Z0-9-]", "-", str(cwd))
-        marker = read_text(profile / "sessions" / f"{pid}.json")
-        if marker:
-            session = json.loads(marker)
-            session_id = session.get("sessionId", "")
-            if session.get("cwd") == str(cwd) and re.fullmatch(r"[a-f0-9-]{36}", session_id):
-                path = project / f"{session_id}.jsonl"
-                if path.is_file():
-                    return path
+        if path := claude_transcript(terminal):
+            return path
     else:
         if cwd == orchestrator_dir:
             session_id = read_text(cwd / "codex-session").strip()
@@ -149,7 +141,7 @@ def previous_transcript(terminal, source, home, orchestrator_dir):
             except OSError:
                 continue
             if path.suffix == ".jsonl" and path.is_file():
-                if "/.claude-work/projects/" in str(path) and source == "claude":
+                if re.search(r"/\.claude(-work)?/projects/", str(path)) and source == "claude":
                     return path
                 if "/sessions/" in str(path) and path.name.startswith("rollout-") and source == "codex":
                     return path
@@ -157,7 +149,7 @@ def previous_transcript(terminal, source, home, orchestrator_dir):
     # A session without a first response has no transcript. The original task,
     # ledger and handoff still exist. Keep the lookup path in the handoff.
     if source == "claude":
-        return project
+        return home / ".claude-work/projects" / re.sub(r"[^a-zA-Z0-9-]", "-", str(cwd))
     return home / ".codex" / "sessions"
 
 

@@ -1,5 +1,8 @@
 {
   "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "\"$HERDR_SETUP_DIR/bin/herdr-orchestrator\" --save-session" }] }
+    ],
     "SessionEnd": [
       { "hooks": [{ "type": "command", "command": "systemctl --user start --no-block herdr-backup.service 2>/dev/null || true" }] }
     ]

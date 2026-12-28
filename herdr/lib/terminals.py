@@ -4,11 +4,14 @@ hc brings a lost terminal back as a shell when it has no command to resume. Such
 live, but its agent is gone.
 
 Run as `terminals.py NAME` to print three lines: missing, shell, or busy; the space label; the tab label.
+`terminals.py NAME --transcript` prints the transcript path of the Claude Code conversation in the terminal.
 """
 
 import json
+import re
 import subprocess
 import sys
+from pathlib import Path
 
 AGENTS = ("claude", "codex")
 SHELLS = ("bash", "dash", "fish", "sh", "zsh")
@@ -49,9 +52,31 @@ def at_prompt(terminal):
     return suspended.returncode != 0
 
 
+def claude_transcript(terminal):
+    """The transcript of the Claude Code conversation that runs in a terminal, or None.
+
+    Each profile keeps sessions/<pid>.json. The file of an ended process can have the same pid, so the newest wins.
+    """
+    pid = (terminal.get("foreground") or {}).get("pid") or terminal.get("pid")
+    found = []
+    for profile in (Path.home() / ".claude", Path.home() / ".claude-work"):
+        try:
+            session = json.loads((profile / "sessions" / f"{pid}.json").read_text())
+        except (OSError, ValueError):
+            continue
+        project = re.sub(r"[^a-zA-Z0-9-]", "-", terminal["cwd"])
+        path = profile / "projects" / project / f"{session.get('sessionId')}.jsonl"
+        if session.get("cwd") == terminal["cwd"] and path.is_file():
+            found.append((session.get("startedAt", 0), path))
+    return max(found)[1] if found else None
+
+
 def main():
     name = sys.argv[1]
     terminal = get(name)
+    if "--transcript" in sys.argv[2:]:
+        print((terminal.get("state") == "live" and claude_transcript(terminal)) or "")
+        return
     labels = terminal.get("labels") or {}
     if terminal.get("state") != "live":
         print("missing")

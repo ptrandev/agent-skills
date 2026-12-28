@@ -16,14 +16,18 @@ TASK = "Preserve the release review gate. Ask Phillip before public release."
 # Stands in for claude and codex. It records its start, runs its session-start hook, keeps a transcript,
 # and reports its status. It exits at the end of its input.
 AGENT = '''#!/usr/bin/env python3
-import json, os, re, subprocess, sys, uuid
+import json, os, re, subprocess, sys, time, uuid
 from pathlib import Path
 name, args, home = Path(sys.argv[0]).name, sys.argv[1:], Path.home()
 if "--print" in args:
     sys.exit(subprocess.call(["cat", str(home / "usage.jsonl")]))
-settings = [arg for arg in args if "SessionStart" in arg]
+if "--settings" in args and Path(args[args.index("--settings") + 1]).is_file():
+    settings = [Path(args[args.index("--settings") + 1]).read_text()]
+else:
+    settings = [arg for arg in args if "SessionStart" in arg]
 if name == "claude":
-    folder = home / ".claude-work/projects" / re.sub("[/.]", "-", os.getcwd())
+    profile = Path(os.environ.get("CLAUDE_CONFIG_DIR", home / ".claude"))
+    folder = profile / "projects" / re.sub("[/.]", "-", os.getcwd())
     pattern = "{}.jsonl"
     resumed = args[args.index("--resume") + 1] if "--resume" in args else None
     if "--continue" in args:
@@ -42,6 +46,10 @@ folder.mkdir(parents=True, exist_ok=True)
 if hook:
     event = {"session_id": session, "transcript_path": str(transcript)}
     subprocess.run(hook, shell=True, input=json.dumps(event), text=True, check=True)
+if name == "claude":
+    (profile / "sessions").mkdir(exist_ok=True)
+    (profile / "sessions" / f"{os.getpid()}.json").write_text(json.dumps(
+        {"sessionId": session, "cwd": os.getcwd(), "startedAt": time.time()}))
 if not (home / "no-transcript").exists():
     held = transcript.open("a")
     held.write("Wait for a review before release.\\n")

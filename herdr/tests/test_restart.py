@@ -3,6 +3,7 @@
 import json
 import shutil
 import unittest
+from pathlib import Path
 
 from scratch import BIN, ORCHESTRATOR, TASK, ScratchSession
 
@@ -23,23 +24,26 @@ class OrchestratorTest(ScratchSession):
         self.wait_until("the shell prompt", lambda: self.get(ORCHESTRATOR).get("foreground"))
         return self.get(ORCHESTRATOR)
 
-    def assert_orchestrator(self, start):
+    def assert_orchestrator(self, start, profile=".claude-work"):
         self.assertEqual(start["agent"], "claude")
         self.assertEqual(start["cwd"], str(self.dir))
-        self.assertEqual(start["profile"], str(self.home / ".claude-work"))
+        self.assertEqual(start["profile"], profile and str(self.home / profile))
         self.assertEqual(start["memory"], str(self.home / "memory"))
         self.assertEqual(option(start["args"], "--model"), "claude-opus-5-5[1m]")
         self.assertEqual(option(start["args"], "--effort"), "medium")
         self.assertTrue(option(start["args"], "--settings").endswith("orchestrator-settings.json"))
         self.assertTrue(option(start["args"], "--append-system-prompt-file").endswith("herdr/orchestrator.md"))
+        self.assertIn("--dangerously-skip-permissions", start["args"])
         self.assertTrue(start["args"][-1].startswith("/orchestrator"))
+        for order in ("Read ledger.md", "Set the timers from timers.md", "Run hc ls"):
+            self.assertIn(order, start["args"][-1])
         self.assertFalse(start["token"])
 
     def test_missing_terminal_starts_and_live_agent_stays(self):
         before = self.start_orchestrator()
         [start] = self.starts(before)
         self.assert_orchestrator(start)
-        self.assertNotIn("--continue", start["args"])
+        self.assertNotIn("--resume", start["args"])
         for options in ((), ("--ensure",), ("--agent", "codex", "--ensure")):
             self.assertIn("already runs", self.ensure(*options))
         after = self.get(ORCHESTRATOR)
@@ -50,7 +54,7 @@ class OrchestratorTest(ScratchSession):
         self.call("hc", "kill", ORCHESTRATOR)
         after = self.start_orchestrator()
         self.assertNotEqual(after["address"], before["address"])
-        self.assertIn("--continue", self.starts(after)[0]["args"])
+        self.assertEqual(option(self.starts(after)[0]["args"], "--resume"), start["session"])
         self.assertEqual(self.starts(after)[0]["session"], start["session"])
 
     def test_bare_shell_gets_the_agent_in_place(self):
@@ -71,6 +75,56 @@ class OrchestratorTest(ScratchSession):
                 self.assertEqual(len(self.starts(after)), 1)
                 self.call("hc", "kill", ORCHESTRATOR)
                 self.call("hc", "rm", ORCHESTRATOR)
+
+    def test_each_start_continues_the_last_live_conversation(self):
+        first = self.starts(self.start_orchestrator())[0]
+        self.call("hc", "kill", ORCHESTRATOR)
+        self.call("hc", "rm", ORCHESTRATOR)
+
+        # A person starts another conversation in the terminal, in the other profile and without the hook.
+        shell = self.bare_shell()
+        self.call("hc", "send", ORCHESTRATOR, "claude --model opus hello")
+        [by_hand] = self.starts(self.wait_for_agent(ORCHESTRATOR))
+        self.assertIsNone(by_hand["profile"])
+        self.wait_until("hc sees the program in front",
+                        lambda: (self.get(ORCHESTRATOR).get("foreground") or {}).get("pid") not in (None, shell["pid"]))
+        self.assertIn("already runs", self.ensure())
+
+        # Newer conversations exist in both profiles, for example from a one-time claude --print.
+        for start in (first, by_hand):
+            Path(start["transcript"]).with_name("newer.jsonl").write_text("{}\n")
+
+        self.lose_machine()
+        self.wait_until("the shell prompt", lambda: self.get(ORCHESTRATOR).get("foreground"))
+        self.ensure()
+        after = self.wait_for_agent(ORCHESTRATOR, starts=2)
+        self.assertEqual(after["address"], shell["address"])
+        self.assert_continues(self.starts(after)[1], by_hand)
+
+        # A second loss uses the resume command that hc holds, without --ensure.
+        self.lose_machine()
+        self.assert_continues(self.starts(self.wait_for_agent(ORCHESTRATOR, starts=3))[2], by_hand)
+
+        self.call(str(BIN / "herdr-takeover"), "--to", "codex", ORCHESTRATOR)
+        self.wait_for_agent(ORCHESTRATOR)
+        handoff = (self.dir / "takeover-handoffs" / f"{ORCHESTRATOR}-{shell['address']}.md").read_text()
+        self.assertIn(by_hand["transcript"], handoff)
+        self.call(str(BIN / "herdr-takeover"), "--to", "claude", ORCHESTRATOR)
+        [back] = self.starts(self.wait_for_agent(ORCHESTRATOR))
+        self.assert_continues(back, by_hand)
+        self.assertIn("Read takeover.md", back["args"][-1])
+
+        # After /clear, the new conversation has no transcript yet. The profile stays the same.
+        self.call("hc", "kill", ORCHESTRATOR)
+        (self.dir / "claude-session").write_text(str(Path(by_hand["transcript"]).with_name("empty.jsonl")) + "\n")
+        [cleared] = self.starts(self.start_orchestrator())
+        self.assertIn("--continue", cleared["args"])
+        self.assertIsNone(cleared["profile"])
+
+    def assert_continues(self, start, live):
+        self.assert_orchestrator(start, profile=None)
+        self.assertEqual(option(start["args"], "--resume"), live["session"])
+        self.assertEqual(start["transcript"], live["transcript"])
 
     def test_another_program_in_the_shell_stays(self):
         self.bare_shell()
@@ -107,7 +161,7 @@ class LostMachineTest(ScratchSession):
                     self.assertEqual(second[field], first[field])
                 self.assertFalse(second["token"])
                 if name == ORCHESTRATOR:
-                    self.assert_same_flags(first, second, ["--continue"])
+                    self.assert_same_flags(first, second, ["--resume", first["session"]])
                     continue
                 self.assertTrue(first["args"][-1].startswith(TASK))
                 self.assertTrue(second["args"][-1].startswith("Herdr restarted this session"))

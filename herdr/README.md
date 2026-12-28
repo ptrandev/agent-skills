@@ -14,7 +14,7 @@ The setup has two machines:
 
 | Path | What it does |
 |---|---|
-| `bin/herdr-orchestrator` | Starts the orchestrator, or shows it when it already runs. It resumes the last conversation. A terminal that holds only a shell gets the orchestrator back in place. |
+| `bin/herdr-orchestrator` | Starts the orchestrator, or shows it when it already runs. It resumes the last live conversation. A terminal that holds only a shell gets the orchestrator back in place. |
 | `bin/herdr-worker` | Starts a Claude Code or Codex worker in its own space, on this machine or the other one. |
 | `bin/herdr-takeover` | Switches the desktop orchestrator and workers between Claude Code and Codex. |
 | `bin/herdr-claude-usage` | Prints weekly Claude Code usage and its reset time for the work profile. |
@@ -65,6 +65,11 @@ The orchestrator and the workers come back on their own after a reboot, a WSL st
 `~/.herdr/workers/<terminal id>/` holds the command, first message, and current session of each worker.
 A session-start hook updates the session, so the worker also resumes the right one after `/clear`.
 
+`~/.herdr/orchestrator/claude-session` holds the transcript path of the last live conversation of the
+orchestrator. Each start continues that conversation in its profile, with the permission mode, model, and effort of
+`herdr-orchestrator`. A session-start hook writes the file. `herdr-orchestrator --ensure` also writes it, so that it
+is right after a person starts `claude` in that terminal by hand.
+
 The timer also runs `herdr-orchestrator --ensure` every ten minutes. It starts the orchestrator when
 its terminal is missing or holds only an idle shell. It never touches a terminal that runs an agent
 or another program.
@@ -93,7 +98,7 @@ Both agents use the same files:
 | Orchestrator rule | `orchestrator.md`, appended to the system prompt | `orchestrator.md`, as developer instructions |
 | Worker rules | `worker.md`, appended to the system prompt | `worker.md`, as developer instructions |
 | Orchestrator memory | Auto memory in `~/.claude-work/projects/<folder>/memory/` | The same folder, in `$HERDR_MEMORY_DIR`. `herdr/install` links the memory folder of the personal profile to it |
-| Resume the orchestrator | `--continue` | `codex resume <id>`, with the id in `~/.herdr/orchestrator/codex-session` |
+| Resume the orchestrator | `--resume <id>`, with the transcript path in `~/.herdr/orchestrator/claude-session` | `codex resume <id>`, with the id in `~/.herdr/orchestrator/codex-session` |
 | Resume a worker | `--resume <id>`, with the id in `~/.herdr/workers/` | `codex resume <id>`, with the id in `~/.herdr/workers/` |
 
 The orchestrator uses the effort in `HERDR_ORCHESTRATOR_EFFORT`, or medium, with both agents. Workers use
