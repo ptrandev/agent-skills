@@ -29,6 +29,7 @@ class OrchestratorTest(ScratchSession):
         self.assertEqual(start["profile"], str(self.home / ".claude-work"))
         self.assertEqual(start["memory"], str(self.home / "memory"))
         self.assertEqual(option(start["args"], "--model"), "claude-opus-5-5[1m]")
+        self.assertEqual(option(start["args"], "--effort"), "medium")
         self.assertTrue(option(start["args"], "--settings").endswith("orchestrator-settings.json"))
         self.assertTrue(option(start["args"], "--append-system-prompt-file").endswith("herdr/orchestrator.md"))
         self.assertTrue(start["args"][-1].startswith("/orchestrator"))
@@ -144,7 +145,9 @@ class LostMachineTest(ScratchSession):
         self.wait_until("the shell prompt", lambda: self.get("bare").get("foreground"))
         before = self.get("bare")
         self.call(str(BIN / "herdr-takeover"), "--to", "codex", "--all")
-        self.assertEqual(self.wait_for_agent(ORCHESTRATOR)["labels"]["herdr.agent"], "codex")
+        codex = self.wait_for_agent(ORCHESTRATOR)
+        self.assertEqual(codex["labels"]["herdr.agent"], "codex")
+        self.assertIn('model_reasoning_effort="medium"', self.starts(codex)[0]["args"])
         after = self.get("bare")
         self.assertEqual((after["address"], after["pid"]), (before["address"], before["pid"]))
 

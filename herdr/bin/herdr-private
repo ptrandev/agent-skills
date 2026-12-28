@@ -51,8 +51,6 @@ def roots():
     slug = re.sub(r"[/.]", "-", str(ORCHESTRATOR))
     return {
         "memory": Path(os.environ.get("HERDR_MEMORY_DIR") or HOME / f".claude-work/projects/{slug}/memory"),
-        # Claude Code keeps a second memory when the orchestrator runs in the personal profile.
-        "memory-personal": HOME / f".claude/projects/{slug}/memory",
         "orchestrator": ORCHESTRATOR,
         "reports": HOME / ".herdr/reports",
         "rubric": REPO / "skills/phillip",
@@ -103,7 +101,6 @@ def parts():
     named = lambda root, *names: [root / name for name in names if (root / name).is_file()]
     files = {
         "memory": walk(place["memory"], ["*.md"], 1),
-        "memory-personal": walk(place["memory-personal"], ["*.md"], 1),
         "orchestrator": [*named(ORCHESTRATOR, "ledger.md", "ledger-history.md", "timers.md", "support-tracker.md"),
                          *walk(ORCHESTRATOR / "briefs", ["*.md", "*.sh"], 2)],
         "reports": walk(place["reports"], ["*.md"], 3, MAX_REPORT),

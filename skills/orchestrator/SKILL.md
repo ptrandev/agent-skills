@@ -97,7 +97,8 @@ Decide each field. Ask Phillip only when the request does not settle a field and
 | agent | Omit `--agent`, so `herdr-worker` uses `$HERDR_AGENT`. Pass `--agent claude` or `--agent codex` only when Phillip names an agent. |
 | profile | Always `work`. The personal profile has no login on the desktop yet. If Phillip asks for personal, tell him it is not set up. |
 | model | For Claude Code, use `opus` for code, causes, chat instructions, design, overwatch, and open-ended work. Use `sonnet` for routine work: alert watch, support triage, queue samples, timed checks with a written script, and cleanup. **If both fit equally, use `opus`.** Never start a worker on `haiku`. For Codex, pass the same tier, or the Codex model id that Phillip names. `herdr-worker` picks the Codex model for a tier. Record the Codex model in the ledger. |
-| effort | Pass `--effort medium` for a simple task with a clear success test. Else omit it, which gives `high`. Code, causes, chat instructions, design, and overwatch always get `high`. |
+| effort | Choose the model first. Pass `--effort` each time. "Model delegation" in the global `CLAUDE.md` defines the levels. `sonnet`: `low` for a finished script that reports a number, `medium` for a scheduled check or cleanup, `high` rarely, for a long list against fixed rules. `opus`: `medium` for a small code change with a clear goal, `high` for hard code, unknown causes, chat instructions, design, overwatch, money, and member data. If a worker is stuck on `medium`, start a new one on `high` with the handoff. |
+| `xhigh` | Very rare, for one question that beats `high`. Start one new `opus` worker with `--effort xhigh --why "<reason>"` only when the handoff of a worker on `high` says what it tried and why it failed. Name it in the ledger. After that question, go back to `high`. Never use `max`. |
 | machine | `auto`. Use `local` when Phillip says "here" or "on this machine". Use a machine name when he names one. |
 
 Split a request into several workers only when the parts touch separate files and can merge
@@ -113,7 +114,7 @@ separately.
    ```sh
    hc run --bg --name start-<name> -- bash -c 'set -o pipefail
      path=$(herdr-wt-new <repo> <branch> | tee /dev/stderr | tail -n 1) &&
-     herdr-worker --parent orchestrator --name <name> --cwd "$path" --on local [--agent <a>] --profile <p> --model <m> [--effort medium] [--unattended|--ship] [--chrome] \
+     herdr-worker --parent orchestrator --name <name> --cwd "$path" --on local [--agent <a>] --profile <p> --model <m> --effort <e> [--unattended|--ship] [--chrome] \
        "$(cat ~/.herdr/orchestrator/briefs/<name>.md)"'
    ```
 

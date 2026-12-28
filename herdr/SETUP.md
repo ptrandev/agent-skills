@@ -123,8 +123,7 @@ place here. It keeps a file that is newer here, and it saves each file that it r
 
 | Part | What it is | Where it lives |
 |---|---|---|
-| `memory` | What the orchestrator remembers | `~/.claude-work/projects/<folder>/memory/` |
-| `memory-personal` | The same, when it ran in the personal profile | `~/.claude/projects/<folder>/memory/` |
+| `memory` | What the orchestrator remembers | `~/.claude-work/projects/<folder>/memory/`. The personal profile links to it. |
 | `orchestrator` | Ledger, briefs, timers file, support list | `~/.herdr/orchestrator/` |
 | `reports` | Reports and handoffs of the workers, text only | `~/.herdr/reports/` |
 | `rubric` | Private review rows of `/phillip` | `skills/phillip/RUBRIC.private.md`, ignored by Git |
@@ -188,9 +187,10 @@ setting or a new script. `herdr-doctor --peer` shows when the two machines have 
 
 | Rule or setting | Owner |
 |---|---|
-| Rules for every agent: model for each task, fewer steps, writing style | `global/CLAUDE.md` |
+| Rules for every agent: effort levels, model and effort of a subagent, fewer steps, writing style | `global/CLAUDE.md` |
 | Worker rules: one task per session, fewer reports | `herdr/worker.md` |
 | Orchestrator rules: model and effort of a worker, a new session for each task, timers | `skills/orchestrator/SKILL.md` |
+| Effort of the orchestrator, on both agents | `HERDR_ORCHESTRATOR_EFFORT` in `herdr/lib/common.sh` |
 | Claude Code settings: model, effort, updates | `global/claude-settings.json` |
 | Codex settings | `global/codex-config.toml` |
 | Claude skills that are off, because each description costs tokens in every session | `global/claude-skills-disabled`, and `~/.config/agent-skills/disabled` for one machine |

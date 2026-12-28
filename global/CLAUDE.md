@@ -107,6 +107,16 @@ Delegation is a tool, not a duty: use a smaller model only when it does that
 part as well as the larger one would, and never let a model choice weaken the
 result.
 
+**Set the effort of each subagent.** This is my standing request: pass `effort` with
+each subagent and each workflow agent. Choose the model first, then the effort:
+
+- `low`: nothing to decide, and a mistake shows right away.
+- `medium`: the way is clear, and it takes some thought.
+- `high`: the cause is unknown, or a mistake is expensive.
+
+In doubt, take one level higher. `high` is the cap for a subagent. If a model does not
+accept a level, use the next higher one that it accepts.
+
 1. **Parallelize first.** Independent multi-item work (searches, reads,
    verifications, per-file mechanical edits) → concurrent subagents in one
    message. Parallelism is the main latency win, not model choice.
@@ -119,13 +129,17 @@ result.
    Haiku fits wide, easy-to-check work best: many parallel searches, batch
    reads, log or data triage, and testing several hypotheses at once. Give it
    the problem and how to check the answer, and batch similar items, about 10
-   to 15 per subagent. Do not use it for coding.
+   to 15 per subagent. Do not use it for coding. Use `low` to search 200 log files for
+   one error, and `medium` to sort 15 long answers by topic. Never use `high`: take a
+   larger model.
 
 4. **Routine work → `sonnet`.** One clear goal, a known pattern to follow, a
    success test I can state in a sentence before spawning: a check with a
    written script, a triage by a written procedure, a structured read of one
    subsystem. Do not use it for coding. When something is unusual, unclear,
-   about money, or needs a cause, give the raw facts to the larger model.
+   about money, or needs a cause, give the raw facts to the larger model. Use `low` to
+   run a finished script and report the number, and `medium` for a check or a triage.
+   Use `high` rarely, for a long list against fixed rules.
 
 5. **Open-ended or judgment-heavy work → `opus` when the session runs
    Fable; otherwise inherit the main model (omit `model`).** Code, no
@@ -133,7 +147,9 @@ result.
    and verification fan-outs whose verdicts I act on. Opus is near-Fable on
    self-contained coding and deep reads, so a Fable session spawns Fable
    subagents only when the subagent's verdict is final or verifying it
-   would mean redoing it (see 6, 7, 8).
+   would mean redoing it (see 6, 7, 8). Use `medium` for a small code change with a
+   clear goal. Use `high` for unknown causes, hard code, chat instructions, design,
+   money, and member data.
 
 6. **Two tiers equally plausible → take the larger one.** Quality comes first.
    Use the smaller tier only when it clearly does the task as well.

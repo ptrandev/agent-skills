@@ -24,7 +24,7 @@ STATE = HOME / ".herdr/backup-state.json"
 LEAVE_OUT = HOME / ".config/herdr-core/backup-leave-out"
 LEDGER = HOME / ".herdr/orchestrator/ledger.md"
 # The only parts that leave this machine. Reports, logins, and .env files never do.
-PARTS = ("memory", "memory-personal", "orchestrator", "rubric", "config")
+PARTS = ("memory", "orchestrator", "rubric", "config")
 NOT_IN_BACKUP = {"orchestrator/ledger-history.md", "config/herdr-core/private-paths"}
 BRANCH = "main"
 
@@ -166,8 +166,9 @@ def clone(repo):
 def write_copy(parts):
     """Write the masked copy again. Return the number of files."""
     files_out, texts_out = leave_out()
-    for name in PARTS:
-        shutil.rmtree(CLONE / name, ignore_errors=True)
+    for old in CLONE.iterdir():
+        if old.is_dir() and old.name != ".git":
+            shutil.rmtree(old)
     count = 0
     for name, place, files in parts:
         for path in files if name in PARTS else []:

@@ -31,6 +31,13 @@ for profile in "$HOME/.claude" "$HOME/.claude-work"; do
   done
 done
 [ -d "$HOME/.claude-work/skills" ] || link "$HOME/.claude/skills" "$HOME/.claude-work/skills"
+# The orchestrator has one memory, also when it runs in the personal profile.
+slug=$(printf '%s' "$HOME/.herdr/orchestrator" | sed 's#[/.]#-#g')
+memory="$HOME/.claude-work/projects/$slug/memory"
+personal="$HOME/.claude/projects/$slug/memory"
+mkdir -p "$memory" "$(dirname -- "$personal")"
+# The profiles can share one projects folder. Then a link would point to itself.
+[ "$memory" -ef "$personal" ] || link "$memory" "$personal"
 # Codex reads the same global rules as Claude Code.
 mkdir -p "$HOME/.codex"
 link "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"

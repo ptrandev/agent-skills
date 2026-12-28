@@ -21,8 +21,9 @@ usage: herdr-worker --name NAME --cwd DIR [options] TASK
   --model M          Claude model or tier (default: $HERDR_WORKER_MODEL), or a Codex model id.
                      Codex uses gpt-6.2-sol when M is empty or a Claude model or tier. For a
                      tier above sonnet, $HERDR_CODEX_WORKER_MODEL replaces it.
-  --effort E         Claude effort (default: $HERDR_WORKER_EFFORT, or high)
-                     Codex uses $HERDR_CODEX_WORKER_EFFORT, or high.
+  --effort E         low, medium, or high, for both agents (default: $HERDR_WORKER_EFFORT, or high)
+                     xhigh needs --model opus and --why. max is refused.
+  --why TEXT         why high was not enough
   --unattended       may push its branch and open a draft PR without asking
   --ship             owns the task to production: PR, CI, merge, deploy, check, Linear
   --chrome           turn on Claude in Chrome, with the browser of the machine the worker runs on
@@ -35,7 +36,7 @@ EOF
 }
 
 name="" cwd="" on="auto" agent="$HERDR_AGENT" profile="work" model="$HERDR_WORKER_MODEL" effort="${HERDR_WORKER_EFFORT:-high}" mode="attended" show=1 chrome=0 self=${HC_TERMINAL_ID:-}
-handoff="" space="" tab=""
+handoff="" space="" tab="" why=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --name) name=${2:?}; shift 2 ;;
@@ -45,6 +46,7 @@ while [ "$#" -gt 0 ]; do
     --profile) profile=${2:?}; shift 2 ;;
     --model) model=${2:?}; shift 2 ;;
     --effort) effort=${2:?}; shift 2 ;;
+    --why) why=${2:?}; shift 2 ;;
     --unattended) mode="unattended"; shift ;;
     --ship) mode="ship"; shift ;;
     --chrome) chrome=1; shift ;;
@@ -63,6 +65,14 @@ task=${1:-}
 [ -n "$name" ] && [ -n "$cwd" ] && [ -n "$task" ] || usage
 [[ "$name" =~ ^[a-z0-9_-]{1,32}$ ]] || die "invalid --name '$name'"
 case "$agent" in claude|codex) ;; *) die "--agent must be claude or codex" ;; esac
+case "$effort" in
+  low|medium|high) why="" ;;
+  xhigh)
+    case "$model" in opus*|claude-opus-*) ;; *) die "--effort xhigh needs --model opus" ;; esac
+    [ -n "$why" ] || die "--effort xhigh needs --why: what a worker on high tried, and why it failed"
+    ;;
+  *) die "--effort must be low, medium, or high" ;;
+esac
 if [ "$agent" = codex ]; then
   [ "$profile" = work ] || die "Codex has one profile: work"
   [ "$chrome" = 0 ] || [ -n "$handoff" ] || die "--chrome needs --agent claude"
@@ -129,14 +139,19 @@ if [ -n "$handoff" ]; then
 Takeover: read $handoff before you act. Keep Phillip's latest task and every review gate."
 fi
 
+if [ -n "$why" ]; then
+  rules="$rules
+Effort: xhigh, for the one question of this task, because: $why"
+fi
+
 message="$task
 
 ---
 Parent: $parent. Report with: hc send $parent \"<result or blocker>\"
 $rules"
 
-# HERDR_CODEX_WORKER_MODEL and HERDR_CODEX_WORKER_EFFORT (local.env) set the Codex model and effort for
-# workers started with a Claude model or tier. Sonnet and Haiku mean routine work, so they keep the
+# HERDR_CODEX_WORKER_MODEL (local.env) sets the Codex model for workers started with a Claude model or
+# tier. Codex accepts the same effort names as Claude. Sonnet and Haiku mean routine work, so they keep the
 # default Codex model. The orchestrator keeps its own Codex defaults.
 codex_worker_model=$(codex_model "$model")
 case "$model" in
@@ -152,6 +167,9 @@ fi
 if [ "$agent" = claude ] || [ "$(codex_model "$model")" != "$model" ]; then
   label_args+=(--label "herdr.claude-model=$model")
 fi
+if [ -n "$why" ]; then
+  label_args+=(--label "herdr.claude-why=$why")
+fi
 if [ "$chrome" = 1 ]; then
   label_args+=(--label herdr.claude-chrome=1)
 fi
@@ -161,7 +179,7 @@ fi
 
 if [ "$agent" = codex ]; then
   # Codex reads no system prompt file, so the worker rules go in as developer instructions.
-  codex_args "$cwd" "${HERDR_CODEX_WORKER_EFFORT:-high}" "$codex_worker_model"
+  codex_args "$cwd" "$effort" "$codex_worker_model"
   command=(codex "${CODEX_ARGS[@]}"
     -c "developer_instructions=$(toml_str "$(cat "$HERDR_SETUP_DIR/worker.md")")")
 else

@@ -92,15 +92,15 @@ Both agents use the same files:
 | Skills | `~/.claude/skills/`, from `scripts/link-skills` | `~/.agents/skills/`, from `scripts/link-skills` |
 | Orchestrator rule | `orchestrator.md`, appended to the system prompt | `orchestrator.md`, as developer instructions |
 | Worker rules | `worker.md`, appended to the system prompt | `worker.md`, as developer instructions |
-| Orchestrator memory | Auto memory in `~/.claude-work/projects/<folder>/memory/` | The same folder, in `$HERDR_MEMORY_DIR` |
+| Orchestrator memory | Auto memory in `~/.claude-work/projects/<folder>/memory/` | The same folder, in `$HERDR_MEMORY_DIR`. `herdr/install` links the memory folder of the personal profile to it |
 | Resume the orchestrator | `--continue` | `codex resume <id>`, with the id in `~/.herdr/orchestrator/codex-session` |
 | Resume a worker | `--resume <id>`, with the id in `~/.herdr/workers/` | `codex resume <id>`, with the id in `~/.herdr/workers/` |
 
-The Codex orchestrator uses `gpt-6.2-sol` at medium effort. Codex workers use the
-effort in `HERDR_CODEX_WORKER_EFFORT`, or high, and the model that `--model` names. For `sonnet` and
-`haiku`, they use `gpt-6.2-sol`. If `--model` is empty or another Claude model or tier, they use
-`HERDR_CODEX_WORKER_MODEL`, or `gpt-6.2-sol`. The `--effort` flag applies to Claude Code only. Codex has one
-login, so `--profile personal` and `--chrome` need Claude Code. Codex runs with `--no-daemon` to
+The orchestrator uses the effort in `HERDR_ORCHESTRATOR_EFFORT`, or medium, with both agents. Workers use
+`--effort`, or `HERDR_WORKER_EFFORT`, or high, with both agents. On Codex, the orchestrator uses `gpt-6.2-sol`.
+Codex workers use the model that `--model` names. For `sonnet` and `haiku`, they use `gpt-6.2-sol`. If
+`--model` is empty or another Claude model or tier, they use `HERDR_CODEX_WORKER_MODEL`, or `gpt-6.2-sol`.
+Codex has one login, so `--profile personal` and `--chrome` need Claude Code. Codex runs with `--no-daemon` to
 keep its commands inside `hc`.
 
 ### Takeover

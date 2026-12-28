@@ -193,6 +193,32 @@ exec '{shutil.which('hc')}' "$@"
             term = self.get(name)
             self.assertEqual(term["argv"][term["argv"].index("-m") + 1], expected)
 
+    def test_effort_of_a_worker(self):
+        self.start_orchestrator()
+
+        def start(name, *options, exit_code=0):
+            self.call(str(BIN / "herdr-worker"), "--name", name, "--cwd", str(self.worktree), "--parent",
+                      ORCHESTRATOR, "--on", "local", "--hidden", *options, TASK, exit_code=exit_code)
+            return self.get(name)["argv"] if not exit_code else None
+
+        for effort in ("low", "medium", "high"):
+            argv = start(f"claude-{effort}", "--effort", effort)
+            self.assertEqual(argv[argv.index("--effort") + 1], effort)
+            argv = start(f"codex-{effort}", "--agent", "codex", "--effort", effort)
+            self.assertIn(f'model_reasoning_effort="{effort}"', argv)
+        self.assertIn('model_reasoning_effort="high"', start("default", "--agent", "codex"))
+
+        start("refused", "--effort", "max", "--why", "hard", exit_code=1)
+        start("refused", "--effort", "xhigh", exit_code=1)
+        start("refused", "--model", "sonnet", "--effort", "xhigh", "--why", "hard", exit_code=1)
+        argv = start("rare", "--model", "opus", "--effort", "xhigh", "--why", "two tries failed")
+        self.assertEqual(argv[argv.index("--effort") + 1], "xhigh")
+        self.assertIn("because: two tries failed", argv[-1])
+        self.call(str(BIN / "herdr-takeover"), "--to", "codex", "rare")
+        argv = self.get("rare")["argv"]
+        self.assertIn('model_reasoning_effort="xhigh"', argv)
+        self.assertIn("because: two tries failed", argv[-1])
+
     def assert_move(self, before, after, target):
         for name, term in after.items():
             old = before[name]

@@ -302,7 +302,7 @@ Use git and the PR to check current work before you act.
         mode = labels.get("herdr.mode") or (mode_match[1] if mode_match else "attended")
         if mode in ("unattended", "ship"):
             args.append("--" + mode)
-        for flag in ("model", "effort"):
+        for flag in ("model", "effort", "why"):
             value = labels.get(f"herdr.claude-{flag}")
             if not value and target == "codex" and f"--{flag}" in argv[:-1]:
                 value = argv[argv.index(f"--{flag}") + 1]

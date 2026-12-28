@@ -22,6 +22,7 @@ fi
 : "${HERDR_AGENT:=claude}"                     # claude or codex: the default for the orchestrator and workers
 : "${HERDR_WORKER_MODEL:=opus}"
 : "${HERDR_ORCHESTRATOR_MODEL:=claude-opus-5-5[1m]}"
+: "${HERDR_ORCHESTRATOR_EFFORT:=medium}"       # Claude Code and Codex. It wins over the effort in the settings files
 
 die() {
   echo "$(basename -- "$0"): $*" >&2

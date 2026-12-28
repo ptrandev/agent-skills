@@ -105,8 +105,11 @@ class BackupTest(unittest.TestCase):
         self.assertIn("404-822-7763", (self.home / ".herdr/orchestrator/ledger.md").read_text())
         self.assertIn("no change", self.call("backup"))
         (self.home / ".herdr/orchestrator/briefs/a.md").unlink()
+        # A part that no longer exists leaves the copy.
+        self.write(".herdr/backup/old-part/a.md", "old\n")
         self.call("backup")
         self.assertEqual(self.pushed(), 2)
+        self.assertFalse((self.home / ".herdr/backup/old-part").exists())
 
         new = self.new_home("new")
         self.write(".herdr/orchestrator/timers.md", "my own\n", home=new)

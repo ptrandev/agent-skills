@@ -97,8 +97,9 @@ class SetupTest(unittest.TestCase):
             (home / "Git/shop/.gitignore").write_text(".env\n")
         slug = str(old).replace("/", "-").replace(".", "-") + "--herdr-orchestrator"
         memory = old / f".claude-work/projects/{slug}/memory"
-        memory.mkdir(parents=True)
-        (memory / "MEMORY.md").write_text("remember\n")
+        # The personal profile reads the same memory.
+        (old / f".claude/projects/{slug}/memory/MEMORY.md").write_text("remember\n")
+        self.assertEqual((memory / "MEMORY.md").read_text(), "remember\n")
         (old / ".herdr/orchestrator/ledger.md").write_text("ledger\n")
         (old / ".herdr/orchestrator/briefs/a.md").write_text("brief\n")
         (old / "Git/shop/.env").write_text("KEY=secret-value\n")

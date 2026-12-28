@@ -56,7 +56,7 @@ become_orchestrator() {
   if [ "$agent" = codex ]; then
     # The orchestrator saves its Codex session id on start, so a restart resumes it by id.
     # When that session is gone, codex resume exits with an error, so start a new session.
-    codex_args "$dir" medium
+    codex_args "$dir" "$HERDR_ORCHESTRATOR_EFFORT"
     CODEX_ARGS+=(-c "developer_instructions=$(toml_str "$(cat "$HERDR_SETUP_DIR/orchestrator.md")")"
       "\$orchestrator
 Before anything else, run: printf %s \"\$CODEX_THREAD_ID\" > codex-session
@@ -74,7 +74,7 @@ $handoff")
     if [ -n "$handoff" ]; then
       prompt="$prompt $handoff"
     fi
-    command=(claude --model "$HERDR_ORCHESTRATOR_MODEL" --effort medium
+    command=(claude --model "$HERDR_ORCHESTRATOR_MODEL" --effort "$HERDR_ORCHESTRATOR_EFFORT"
       --settings "$HERDR_SETUP_DIR/orchestrator-settings.json"
       --append-system-prompt-file "$HERDR_SETUP_DIR/orchestrator.md"
       --dangerously-skip-permissions --name "$name" ${resume[@]+"${resume[@]}"} "$prompt")
