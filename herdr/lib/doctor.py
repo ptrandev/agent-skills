@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -26,7 +27,8 @@ CONFIG = HOME / ".config/herdr-core"
 ORCHESTRATOR = HOME / ".herdr/orchestrator"
 ROLE = os.environ.get("HERDR_ROLE", "laptop")
 PEER = os.environ.get("HERDR_PEER", "")
-UNITS = ("herdr-core.service", "herdr-orchestrator.service", "herdr-orchestrator.timer", "herdr-takeover.timer")
+UNITS = ("herdr-core.service", "herdr-orchestrator.service", "herdr-orchestrator.timer", "herdr-takeover.timer",
+         "herdr-backup.timer")
 BAD = ("MISSING", "DIFFERENT", "PHILLIP")
 CRON = re.compile(r"^[\d*/,-]+( [\d*/,-]+){4}$")
 
@@ -47,7 +49,7 @@ def version(command):
 
 
 def programs():
-    names = ["git", "gh", "jq", "rg", "node", "npm", "python3", "claude", "codex", "hc"]
+    names = ["git", "gh", "gitleaks", "jq", "rg", "node", "npm", "python3", "claude", "codex", "hc"]
     names += ["herdr-app", "ffmpeg"] if ROLE == "laptop" else ["flock", "rsync", "docker"]
     for name in names:
         if shutil.which(name):
@@ -250,8 +252,24 @@ def private():
             yield "ok", "timers.md"
     else:
         yield "MISSING", f"{timers}: skills/orchestrator/references/timers.md owns the format"
-    for path in ("phillip/RUBRIC.private.md", "ui-walkthrough/dev-credentials.md"):
-        yield ("ok", path) if (REPO / "skills" / path).exists() else ("MISSING", f"skills/{path}: see SETUP.md, step 5")
+    rubric, logins = "phillip/RUBRIC.private.md", "ui-walkthrough/dev-credentials.md"
+    yield ("ok", rubric) if (REPO / "skills" / rubric).exists() else ("MISSING", f"skills/{rubric}: see SETUP.md, step 5")
+    if not (REPO / "skills" / logins).exists():
+        yield "note", f"no skills/{logins}. Only UI checks with a real dev login need it"
+    if ROLE == "desktop":
+        yield backup_state(os.environ.get("HERDR_BACKUP_REPO"), time.time())
+
+
+def backup_state(repo, now):
+    if not repo:
+        return "MISSING", "HERDR_BACKUP_REPO in local.env: see SETUP.md, step 5"
+    path = HOME / ".herdr/backup-state.json"
+    state = json.loads(path.read_text()) if path.exists() else {}
+    if not state.get("last_success"):
+        return "MISSING", "no backup yet: run systemctl --user start herdr-backup.service"
+    hours = int((now - state["last_success"]) / 3600)
+    good = hours < 50 and not state["failures"]
+    return ("ok" if good else "DIFFERENT"), f"last backup {hours} hours ago, {state['failures']} failures since then"
 
 
 GROUPS = {"Programs": programs, "Links": links, "Settings": settings, "Machine": machine, "Services": services,

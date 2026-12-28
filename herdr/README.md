@@ -25,7 +25,8 @@ The setup has two machines:
 | `bin/herdr-place` | Prints where new work runs. |
 | `bin/herdr-game-check` | Prints `busy` while a game runs on the desktop. |
 | `bin/herdr-doctor` | Shows what is missing or different on this machine and on the other one. It changes nothing. |
-| `bin/herdr-private` | Moves the private parts between machines: memory, ledger, briefs, reports, `.env` files. |
+| `bin/herdr-private` | Moves the private parts between machines, backs them up, and restores them. |
+| `lib/backup.py` | The backup: what leaves the machine, the masks, and the check before each push. |
 | `bin/herdr-heavy` | Runs a heavy test or build when the desktop has memory for it. |
 | `bin/herdr-sweep-temp` | Deletes old scratch folders of closed agent sessions. |
 | `bin/herdr-show` | Shows an image or a video in a Herdr pane. |
@@ -35,7 +36,7 @@ The setup has two machines:
 | `orchestrator-settings.json` | Claude Code settings for the orchestrator only. They hide tool steps, recaps, spinner tips, and turn times. |
 | `orchestrator.md` | The delegation rule in the orchestrator's system prompt. It stays there when a long conversation is compacted. Codex gets it as developer instructions. |
 | `worker.md` | Rules added to every worker's system prompt. Codex gets them as developer instructions. |
-| `systemd/` | Desktop services that start `hc` and the orchestrator at boot, and the takeover timer. |
+| `systemd/` | Desktop services that start `hc` and the orchestrator at boot, the takeover timer, and the backup timer. |
 | `app-mods/pr-status/` | A Herdr app panel with the PR and CI state of each space. |
 | `app-mods/media/` | A viewer pane for images and videos. It opens the paths that you Cmd-click in a terminal. |
 | `app-layouts/phillip.json` | A copy of Herdr's `main` layout with Agents above Spaces in the sidebar. Herdr does not update copies, so compare it with `main` after app updates. |
@@ -125,6 +126,30 @@ Use `orchestrator` as the name for the orchestrator. A worker keeps its original
 worktree, mode, parent, and Herdr labels. It reads its prior conversation through a file in
 `~/.herdr/orchestrator/takeover-handoffs/`. The handoff also points to the ledger and the worker's
 `.context/handoff.md`. The restart preserves open decisions and review gates.
+
+## Backup
+
+`herdr-backup.timer` runs `herdr-private backup --service` once a day. The end of a Claude Code orchestrator session
+also starts it. Codex has no such hook, so there the daily run covers it.
+
+1. It writes a copy of the memory, ledger, briefs, timers file, support list, review rows, and skill list to `~/.herdr/backup`.
+   Reports, conversations, `.env` files, and logins stay out.
+2. In the copy, a mark replaces each phone number, email address, server address, and test code. The originals do not change.
+3. The check stops the push when it finds a secret (`gitleaks`), a private key, or a login in a URL.
+   It also stops when it finds a value of a `.env` file or a missing mark.
+   Without a `gitleaks` run or a private repository, nothing leaves the machine.
+4. It pushes one commit. It never uses force.
+
+The first failure waits for the next run. From the second one in a row, the ledger gets a line and the orchestrator gets a message.
+The check cannot recognize the meaning of a text. Never write an answer from the mail or bank data of a person into a brief or the ledger.
+When one is there, name the file or the words in `~/.config/herdr-core/backup-leave-out`. `lib/backup.py` owns the format.
+
+| To | Command |
+|---|---|
+| See what a backup holds, without a push | `herdr-private backup --no-push`, then look in `~/.herdr/backup` |
+| Back up now | `systemctl --user start herdr-backup.service` |
+| Read why it failed | `journalctl --user -u herdr-backup.service -n 20` |
+| Restore | `herdr-private restore`. [SETUP.md](SETUP.md), step 5, owns the steps. |
 
 ## Daily use
 

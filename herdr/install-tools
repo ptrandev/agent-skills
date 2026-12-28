@@ -8,6 +8,7 @@ case "$role" in laptop|desktop) ;; *) echo "usage: herdr/install-tools laptop|de
 src=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 NODE_MAJOR=24
 NVM_VERSION=v0.40.3
+GITLEAKS_VERSION=8.30.1
 
 die() { echo "install-tools: $*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -74,6 +75,18 @@ if [ "$role" = desktop ]; then
       /etc/apt/keyrings/docker.asc "https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable"
     as_root env DEBIAN_FRONTEND=noninteractive apt-get install -yq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   fi
+  if ! have gitleaks; then
+    # The backup needs it. The Ubuntu package is old.
+    case "$arch" in amd64) leaks_arch=x64 ;; *) leaks_arch=$arch ;; esac
+    leaks=$(mktemp -d)
+    base="https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION"
+    name="gitleaks_${GITLEAKS_VERSION}_linux_$leaks_arch.tar.gz"
+    curl -fsSL "$base/$name" -o "$leaks/$name" && curl -fsSL "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt" -o "$leaks/sums" \
+      || die "cannot download gitleaks"
+    (cd "$leaks" && grep " $name\$" sums | sha256sum -c --quiet) || die "gitleaks has a wrong checksum"
+    tar xzf "$leaks/$name" -C "$HOME/.local/bin" gitleaks
+    rm -rf "$leaks"
+  fi
   id -nG | grep -qw docker || as_root usermod -aG docker "$(id -un)"
 
   step "systemd"
@@ -89,7 +102,7 @@ if [ "$role" = desktop ]; then
 else
   have brew || die "Homebrew is missing. Phillip installs it, because it asks for the Mac password: https://brew.sh"
   step "Homebrew packages"
-  for formula in ffmpeg gh git jq ripgrep; do
+  for formula in ffmpeg gh git gitleaks jq ripgrep; do
     brew list --formula "$formula" >/dev/null 2>&1 || have "$formula" || brew install "$formula"
   done
   have rg || brew install ripgrep

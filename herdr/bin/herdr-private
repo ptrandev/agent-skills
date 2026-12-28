@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Move the private parts of the Herdr setup between machines. The public repository never holds them.
+"""Move the private parts of the Herdr setup between machines, and back them up. The public repository never holds them.
 
     herdr-private list                                  show each part, its files, and its size
     herdr-private pack [--no-secrets] [--only PART,...] FILE|-   write a tar archive
     herdr-private unpack [--dry-run] FILE|-             put the files in place on this machine
+    herdr-private backup [--no-push|--service]          copy the parts without secrets to HERDR_BACKUP_REPO
+    herdr-private restore                               write the files of the backup that are missing here
 
 Copy everything from another machine:
     hc exec --on MACHINE '~/.local/bin/herdr-private pack -' | herdr-private unpack -
 
 unpack writes a missing file, and replaces a file that is older than the one in the archive. It keeps
 a file that is newer here, and reports it. Replaced files go to ~/.herdr/replaced/<time>/.
+lib/backup.py owns the backup. --service counts failures, and warns the orchestrator from the second one.
 Logins, SSH keys, and browser profiles are never packed. Sign in again on the new machine.
 """
 
@@ -25,6 +28,9 @@ import tarfile
 import time
 from pathlib import Path, PurePosixPath
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import backup  # noqa: E402
+
 HOME = Path.home()
 REPO = Path(__file__).resolve().parents[2]
 ORCHESTRATOR = HOME / ".herdr/orchestrator"
@@ -34,10 +40,10 @@ MAX_REPORT = 512 * 1024
 SECRET_PARTS = ("credentials", "env", "extra")
 
 
-def git_root():
-    """HERDR_GIT_ROOT, as the other herdr scripts see it."""
-    command = '. "$1/lib/common.sh" && printf %s "$HERDR_GIT_ROOT"'
-    return Path(subprocess.check_output(["bash", "-c", command, "-", str(REPO / "herdr")], text=True))
+def setting(name):
+    """A setting of local.env, as the other herdr scripts see it."""
+    command = '. "$1/lib/common.sh" && printf %s "${!2:-}"'
+    return subprocess.check_output(["bash", "-c", command, "-", str(REPO / "herdr"), name], text=True)
 
 
 def roots():
@@ -45,12 +51,14 @@ def roots():
     slug = re.sub(r"[/.]", "-", str(ORCHESTRATOR))
     return {
         "memory": Path(os.environ.get("HERDR_MEMORY_DIR") or HOME / f".claude-work/projects/{slug}/memory"),
+        # Claude Code keeps a second memory when the orchestrator runs in the personal profile.
+        "memory-personal": HOME / f".claude/projects/{slug}/memory",
         "orchestrator": ORCHESTRATOR,
         "reports": HOME / ".herdr/reports",
         "rubric": REPO / "skills/phillip",
         "config": HOME / ".config",
         "credentials": REPO / "skills",
-        "env": git_root(),
+        "env": Path(setting("HERDR_GIT_ROOT")),
         "extra": HOME,
     }
 
@@ -95,6 +103,7 @@ def parts():
     named = lambda root, *names: [root / name for name in names if (root / name).is_file()]
     files = {
         "memory": walk(place["memory"], ["*.md"], 1),
+        "memory-personal": walk(place["memory-personal"], ["*.md"], 1),
         "orchestrator": [*named(ORCHESTRATOR, "ledger.md", "ledger-history.md", "timers.md", "support-tracker.md"),
                          *walk(ORCHESTRATOR / "briefs", ["*.md", "*.sh"], 2)],
         "reports": walk(place["reports"], ["*.md"], 3, MAX_REPORT),
@@ -183,9 +192,25 @@ def main():
     unpacker = commands.add_parser("unpack")
     unpacker.add_argument("--dry-run", action="store_true")
     unpacker.add_argument("file")
+    backer = commands.add_parser("backup")
+    how = backer.add_mutually_exclusive_group()
+    how.add_argument("--no-push", action="store_true")
+    how.add_argument("--service", action="store_true")
+    commands.add_parser("restore")
     args = parser.parse_args()
     if args.command == "list":
         show()
+    elif args.command in ("backup", "restore"):
+        os.environ.setdefault("HERDR_BACKUP_REPO", setting("HERDR_BACKUP_REPO"))
+        try:
+            if args.command == "restore":
+                backup.restore(roots())
+            elif args.service:
+                sys.exit(backup.scheduled(parts))
+            else:
+                print(backup.backup(parts(), push=not args.no_push))
+        except backup.BackupError as error:
+            sys.exit(f"herdr-private: {error}")
     elif args.command == "pack":
         only = set(filter(None, args.only.split(",")))
         if only - set(roots()):

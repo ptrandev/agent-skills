@@ -1,0 +1,7 @@
+[Unit]
+Description=Back up the private parts of the Herdr setup to a private GitHub repository
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -lic 'exec herdr-private backup --service'

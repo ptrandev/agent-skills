@@ -1,4 +1,9 @@
 {
+  "hooks": {
+    "SessionEnd": [
+      { "hooks": [{ "type": "command", "command": "systemctl --user start --no-block herdr-backup.service 2>/dev/null || true" }] }
+    ]
+  },
   "viewMode": "focus",
   "awaySummaryEnabled": false,
   "spinnerTipsEnabled": false,

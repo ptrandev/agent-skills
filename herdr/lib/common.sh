@@ -14,6 +14,7 @@ fi
 : "${HERDR_SELF_ON_PEER:=}"                    # this machine, as the peer's `hc machine ls` names it
 : "${HERDR_BROWSER:=}"                         # this machine's browser, as Claude in Chrome names it
 : "${HERDR_PEER_BROWSER:=}"                    # the other machine's browser
+: "${HERDR_BACKUP_REPO:=}"                     # owner/name of the private repository for the daily backup
 : "${HERDR_GIT_ROOT:=$HOME/Git}"
 : "${HERDR_WORKTREES:=$HOME/.herdr/worktrees}"
 : "${HERDR_BUSY_FILE:=$HOME/.config/herdr-core/busy}"

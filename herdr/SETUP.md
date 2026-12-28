@@ -124,6 +124,7 @@ place here. It keeps a file that is newer here, and it saves each file that it r
 | Part | What it is | Where it lives |
 |---|---|---|
 | `memory` | What the orchestrator remembers | `~/.claude-work/projects/<folder>/memory/` |
+| `memory-personal` | The same, when it ran in the personal profile | `~/.claude/projects/<folder>/memory/` |
 | `orchestrator` | Ledger, briefs, timers file, support list | `~/.herdr/orchestrator/` |
 | `reports` | Reports and handoffs of the workers, text only | `~/.herdr/reports/` |
 | `rubric` | Private review rows of `/phillip` | `skills/phillip/RUBRIC.private.md`, ignored by Git |
@@ -138,13 +139,27 @@ place here. It keeps a file that is newer here, and it saves each file that it r
    hc exec --on <machine> '~/.local/bin/herdr-private pack -' | herdr-private unpack -
    ```
 
-   If that machine is gone, use the last archive: `herdr-private unpack <file>`.
+   If that machine is gone, set `HERDR_BACKUP_REPO` in `local.env` to the private backup repository. Phillip knows its name.
+   Then run this command. It writes only files that are missing here:
+
+   ```sh
+   herdr-private restore
+   ```
+
+   The backup holds `memory`, `orchestrator`, `rubric`, and the skill list. In it, marks such as `[phone]` replace personal data.
 2. If no ledger, memory, or timers file exists anywhere, start with none. The orchestrator creates them.
 
 Never packed: logins, SSH keys, browser profiles, conversations, and worktrees. Sign in again. Push each branch before
 you retire a machine, because an unpushed commit stays on it.
 
-Check: `herdr-doctor` shows no line under Private parts.
+**On the desktop**, turn on the daily backup. [README.md](README.md#backup) explains what it copies and what stops it.
+
+1. If no backup repository exists, ask Phillip for a yes. Then run `gh repo create <owner/name> --private --disable-issues --disable-wiki`.
+2. Set `HERDR_BACKUP_REPO` in `local.env`.
+3. Run `herdr-private backup --no-push`, and read the files in `~/.herdr/backup` before the first push.
+4. Run `systemctl --user start herdr-backup.service`.
+
+Check: `herdr-doctor` shows no `MISSING` or `DIFFERENT` line under Private parts.
 
 ## 6. Start
 
