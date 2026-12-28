@@ -39,12 +39,13 @@ user <uuid>
 ## Setup
 
 Run from a pointsgpt checkout whose `.env` has `SUPABASE_ACCESS_TOKEN`, `SUPABASE_URL`,
-`SUPABASE_SERVICE_KEY`, and `LINEAR_API_KEY`. The scripts fall back to `~/Git/pointsgpt/.env`.
+`SUPABASE_SERVICE_KEY`, and `LINEAR_API_KEY`. The scripts fall back to `~/Git/pointsgpt/.env`,
+then to `~/dev/pointsgpt/.env`.
 Set `S=<this skill dir>/scripts`.
 
 | Script | Does |
 |---|---|
-| `node $S/user.mjs <uuid> [--since YYYY-MM-DD]` | One member: account, billing in the database, every Stripe subscription and charge, a timeline of turns, refusals, slow flags, searches and app events, and the full chat: every question, every answer, and every board row with stops, taxes, and seats |
+| `node $S/user.mjs <uuid> [--since YYYY-MM-DD]` | One member: account, billing in the database, every Stripe subscription and charge (also from a guest account that joined later), a timeline of turns, refusals, slow flags, searches and app events, and the full chat: every question, every answer, and every board row with stops, taxes, and seats |
 | `node $S/q.mjs "<sql>"` | One read-only statement. Only the last statement's rows come back |
 | `node $S/stripe.mjs "<path>"` | One Stripe GET, for example `subscriptions/sub_123` |
 

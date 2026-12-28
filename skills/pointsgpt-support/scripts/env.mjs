@@ -1,8 +1,8 @@
-// Reads the PointsGPT .env from the current directory, then from ~/Git/pointsgpt.
+// Reads the PointsGPT .env from the current directory, then from ~/Git/pointsgpt or ~/dev/pointsgpt.
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 
-const file = [".env", `${homedir()}/Git/pointsgpt/.env`].find(existsSync);
+const file = [".env", `${homedir()}/Git/pointsgpt/.env`, `${homedir()}/dev/pointsgpt/.env`].find(existsSync);
 if (!file) throw new Error("No .env: run from a pointsgpt checkout");
 
 export const env = Object.fromEntries(
@@ -26,18 +26,25 @@ export async function sql(query) {
   return body;
 }
 
-let stripeKey;
-/** GET only. The key comes from production Vault and stays in memory. */
-export async function stripe(path) {
-  stripeKey ??= await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/api_vault_get`, {
+/** One read-only database function of the app. Throws when the call fails. */
+export async function rpc(name, args) {
+  const r = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${name}`, {
     method: "POST",
     headers: {
       apikey: env.SUPABASE_SERVICE_KEY,
       Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ p_name: "Stripe" }),
-  }).then((r) => r.json());
+    body: JSON.stringify(args),
+  });
+  if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`);
+  return r.json();
+}
+
+let stripeKey;
+/** GET only. The key comes from production Vault and stays in memory. */
+export async function stripe(path) {
+  stripeKey ??= await rpc("api_vault_get", { p_name: "Stripe" });
   const r = await fetch(`https://api.stripe.com/v1/${path}`, { headers: { Authorization: `Bearer ${stripeKey}` } });
   return r.json();
 }

@@ -1,7 +1,7 @@
 // Usage: node user.mjs <user uuid> [--since 2026-10-01]
 // Prints one PointsGPT member's account, billing (database and Stripe), activity, and chat.
 // Read-only: SQL runs with read_only, and Stripe calls are GET.
-import { et, sql, stripe } from "./env.mjs";
+import { et, rpc, sql, stripe } from "./env.mjs";
 
 const id = process.argv[2];
 if (!/^[0-9a-f-]{36}$/.test(id ?? "")) throw new Error("usage: node user.mjs <user uuid>");
@@ -24,26 +24,32 @@ line(`== Account ${id}`);
 line(auth ? `exists, created ${et(auth.created_at)}, last sign-in ${et(auth.last_sign_in_at)}` : "DELETED: no auth.users row (waitlist, entitlement, chat_thread cascade away)");
 if (wl) line(`waitlist: ${wl.name} · ${wl.phone} · ${wl.email ?? "no email"} · ${wl.source} · home ${wl.home_origin} · joined ${et(wl.joined_at)} · sms opt-out ${et(wl.sms_opted_out_at) ?? "no"}`);
 
-// Billing in the database
+// Billing in the database. A member can pay as a guest first: the purchase stays on the guest account.
 line("\n== Billing (database)");
+const guests = await rows(`select source_user_id, linked_at from first_flow_billing_identity where target_user_id='${id}' order by linked_at`);
+for (const g of guests) line(`guest account ${g.source_user_id} joined ${et(g.linked_at)}`);
+const ids = [id, ...guests.map((g) => g.source_user_id)];
+const payers = `user_id in (${ids.map((u) => `'${u}'`).join(",")})`;
 const ent = await one(`select tier, is_active, expires_at, store, product_id, last_event, granted_by, updated_at from entitlement where user_id='${id}'`);
 line(`entitlement: ${ent ? JSON.stringify(ent) : "none"}`);
-const trials = await rows(`select subscription_id, sold_on, plan, started_at, canceled_at, converted_at, converted_usd from stripe_trial where user_id='${id}' order by started_at`);
+const trials = await rows(`select subscription_id, sold_on, plan, started_at, canceled_at, converted_at, converted_usd from stripe_trial where ${payers} order by started_at`);
 for (const t of trials) line(`stripe_trial: ${JSON.stringify(t)}`);
-for (const t of await rows(`select * from appstore_trial where user_id='${id}'`)) line(`appstore_trial: ${JSON.stringify(t)}`);
-for (const p of await rows(`select provider, payment_id, amount_usd, paid_at, kind from payment_ledger where user_id='${id}' order by paid_at`)) line(`payment_ledger: ${JSON.stringify(p)}`);
+for (const t of await rows(`select * from appstore_trial where ${payers}`)) line(`appstore_trial: ${JSON.stringify(t)}`);
+for (const p of await rows(`select provider, payment_id, amount_usd, paid_at, kind from payment_ledger where ${payers} order by paid_at`)) line(`payment_ledger: ${JSON.stringify(p)}`);
 
 // Stripe is the authority: the database misses cancels made in the dashboard.
 line("\n== Stripe (authority)");
 const subIds = new Set(trials.map((t) => t.subscription_id));
-const bySub = await stripe(`subscriptions/search?query=${encodeURIComponent(`metadata['supabase_user_id']:'${id}'`)}`);
-for (const s of bySub.data ?? []) subIds.add(s.id);
-const customers = await stripe(`customers/search?query=${encodeURIComponent(`metadata['supabase_user_id']:'${id}'`)}`);
-for (const c of customers.data ?? []) {
-  const list = await stripe(`subscriptions?customer=${c.id}&status=all&limit=20`);
+const customerIds = new Set((await rpc("api_billing_customers", { p_user: id })).map((c) => c.customer_id));
+for (const u of ids) {
+  const query = encodeURIComponent(`metadata['supabase_user_id']:'${u}'`);
+  for (const s of (await stripe(`subscriptions/search?query=${query}`)).data ?? []) subIds.add(s.id);
+  for (const c of (await stripe(`customers/search?query=${query}`)).data ?? []) customerIds.add(c.id);
+}
+for (const c of customerIds) {
+  const list = await stripe(`subscriptions?customer=${c}&status=all&limit=20`);
   for (const s of list.data ?? []) subIds.add(s.id);
 }
-const customerIds = new Set();
 for (const sid of subIds) {
   const s = await stripe(`subscriptions/${sid}`);
   if (s.error) { line(`${sid}: ${s.error.message}`); continue; }
