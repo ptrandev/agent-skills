@@ -3,7 +3,10 @@
 #   herdr-orchestrator [--agent claude|codex]           start or focus
 #   herdr-orchestrator [--agent claude|codex] --ensure  start only if missing (for systemd and scripts)
 #   herdr-orchestrator [--agent claude|codex] --here    become the orchestrator in this terminal
+#   herdr-orchestrator --save-session                   the session-start hook, with JSON on stdin
 # The first two start --here in a terminal. hc runs --here again when it brings back a lost terminal.
+# <folder>/claude-session holds the transcript path of the last live Claude Code conversation. Its profile
+# is part of that path. The hook writes it at each start, and --ensure writes it for a start without the hook.
 # The agent defaults to $HERDR_AGENT. HERDR_ORCHESTRATOR_NAME and HERDR_ORCHESTRATOR_DIR start a
 # second orchestrator for a test, with its own terminal name and folder.
 set -euo pipefail
@@ -16,6 +19,7 @@ while [ "$#" -gt 0 ]; do
     --agent) agent=${2:?}; shift 2 ;;
     --ensure) mode=ensure; shift ;;
     --here) mode=here; shift ;;
+    --save-session) mode=save; shift ;;
     *) die "usage: herdr-orchestrator [--agent claude|codex] [--ensure|--here]" ;;
   esac
 done
@@ -23,8 +27,17 @@ case "$agent" in ""|claude|codex) ;; *) die "--agent must be claude or codex" ;;
 
 name=${HERDR_ORCHESTRATOR_NAME:-orchestrator}
 dir=${HERDR_ORCHESTRATOR_DIR:-$HOME/.herdr/orchestrator}
-profile="$HOME/.claude-work"
 mkdir -p "$dir"
+
+save_session() {
+  printf '%s\n' "$1" >"$dir/claude-session.new"
+  mv "$dir/claude-session.new" "$dir/claude-session"
+}
+
+if [ "$mode" = save ]; then
+  save_session "$(python3 -c 'import json, sys; print(json.load(sys.stdin)["transcript_path"])')"
+  exit 0
+fi
 
 if [ -z "$agent" ] && [ -s "$dir/agent" ]; then
   agent=$(cat "$dir/agent")
@@ -42,7 +55,9 @@ done
 self+=("$(cd -- "$here" && pwd)/herdr-orchestrator" --here)
 
 become_orchestrator() {
-  local handoff="" slug memory resume=() prompt command
+  local handoff="" slug memory profile="$HOME/.claude-work" transcript="" resume=() prompt command
+  prompt="Your session started, so it has no timers. Read ledger.md, or only its end when it is long. \
+Set the timers from timers.md. Run hc ls."
   if [ -f "$dir/takeover.md" ]; then
     handoff="Read takeover.md before you act. Keep Phillip's latest task and every review gate."
   fi
@@ -50,7 +65,7 @@ become_orchestrator() {
   # Claude stores a folder's sessions and auto memory under projects/<the path with / and . replaced
   # by ->. Both agents use that memory folder, so the orchestrator keeps one memory.
   slug=$(printf '%s' "$dir" | sed 's#[/.]#-#g')
-  memory=${HERDR_MEMORY_DIR:-$profile/projects/$slug/memory}
+  memory=${HERDR_MEMORY_DIR:-$HOME/.claude-work/projects/$slug/memory}
   mkdir -p "$memory"
 
   if [ "$agent" = codex ]; then
@@ -60,28 +75,38 @@ become_orchestrator() {
     CODEX_ARGS+=(-c "developer_instructions=$(toml_str "$(cat "$HERDR_SETUP_DIR/orchestrator.md")")"
       "\$orchestrator
 Before anything else, run: printf %s \"\$CODEX_THREAD_ID\" > codex-session
-$handoff")
+$prompt${handoff:+ $handoff}")
     if [ -s "$dir/codex-session" ]; then
       command=(sh -c 'codex resume "$0" "$@" || exec codex "$@"' "$(cat "$dir/codex-session")" "${CODEX_ARGS[@]}")
     else
       command=(codex "${CODEX_ARGS[@]}")
     fi
   else
-    if ls "$profile/projects/$slug"/*.jsonl >/dev/null 2>&1; then
-      resume=(--continue)
+    if [ -s "$dir/claude-session" ]; then
+      transcript=$(cat "$dir/claude-session")
+      profile=${transcript%/projects/*}
     fi
-    prompt="/orchestrator"
-    if [ -n "$handoff" ]; then
-      prompt="$prompt $handoff"
+    # A conversation without a first message has no transcript. Then continue the newest one of its profile.
+    if [ -s "$transcript" ]; then
+      resume=(--resume "$(basename -- "$transcript" .jsonl)")
+    elif ls "$profile/projects/$slug"/*.jsonl >/dev/null 2>&1; then
+      resume=(--continue)
     fi
     command=(claude --model "$HERDR_ORCHESTRATOR_MODEL" --effort "$HERDR_ORCHESTRATOR_EFFORT"
       --settings "$HERDR_SETUP_DIR/orchestrator-settings.json"
       --append-system-prompt-file "$HERDR_SETUP_DIR/orchestrator.md"
-      --dangerously-skip-permissions --name "$name" ${resume[@]+"${resume[@]}"} "$prompt")
+      --dangerously-skip-permissions --name "$name" ${resume[@]+"${resume[@]}"} "/orchestrator $prompt${handoff:+ $handoff}")
   fi
 
   cd -- "$dir"
-  export CLAUDE_CONFIG_DIR="$profile" HERDR_MEMORY_DIR="$memory" CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1
+  # Claude Code finds the login and the trusted folders of ~/.claude only without CLAUDE_CONFIG_DIR.
+  if [ "$profile" = "$HOME/.claude" ]; then
+    unset CLAUDE_CONFIG_DIR
+  else
+    export CLAUDE_CONFIG_DIR="$profile"
+  fi
+  # The hook in orchestrator-settings.json uses HERDR_SETUP_DIR.
+  export HERDR_SETUP_DIR HERDR_MEMORY_DIR="$memory" CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1
   # Without --agent, a later resume uses the agent of the last start.
   RESUME_ARGV=("${self[@]}")
   exec_resumable "${command[@]}"
@@ -125,7 +150,12 @@ case "$state" in
     printf '%s\n' "$agent" >"$dir/agent"
     echo "started $name in its terminal"
     ;;
-  busy) echo "$name already runs" ;;
+  busy)
+    # A person can start Claude Code in this terminal without the hook.
+    transcript=$(python3 "$HERDR_SETUP_DIR/lib/terminals.py" "$name" --transcript)
+    [ -z "$transcript" ] || save_session "$transcript"
+    echo "$name already runs"
+    ;;
   *) die "cannot read the state of $name" ;;
 esac
 if [ "$mode" = focus ] && command -v herdr-app >/dev/null; then

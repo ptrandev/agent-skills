@@ -172,6 +172,9 @@ Run one orchestrator only. If one runs on the other machine, stop here and ask P
 At the first start, Claude Code asks whether you trust `~/.herdr/orchestrator`, and the default is "No, exit". Run
 `hc keys orchestrator down enter`.
 
+Each later start continues the last live conversation, also after a restart or a takeover. `herdr-orchestrator`
+records it in `~/.herdr/orchestrator/claude-session`. Do not start the orchestrator with a fixed conversation id.
+
 The timers of the orchestrator come back from its timers file.
 [`skills/orchestrator/references/timers.md`](../skills/orchestrator/references/timers.md) owns the format.
 
