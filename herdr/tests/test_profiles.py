@@ -1,6 +1,7 @@
 """The Claude logins: their folders, and the login that a worker gets."""
 
 import json
+import re
 import shutil
 import subprocess
 
@@ -62,7 +63,7 @@ class Profiles(ScratchSession):
                 worker = self.start_worker(name, ORCHESTRATOR, *options)
                 self.assertEqual(self.starts(worker)[-1]["profile"], str(self.home / folder))
                 self.assertEqual(worker["labels"]["herdr.profile"], label)
-        project = str(self.worktree).replace("/", "-")
+        project = re.sub(r"[^a-zA-Z0-9-]", "-", str(self.worktree))
         shared = self.home / f".claude-work/projects/{project}/memory"
         self.assertTrue((self.home / f".claude-team/projects/{project}/memory").samefile(shared))
         self.assertFalse((self.home / f".claude-personal/projects/{project}/memory").exists())

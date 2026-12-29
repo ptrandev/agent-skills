@@ -105,6 +105,7 @@ class OrchestratorTest(ScratchSession):
         self.lose_machine()
         self.assert_continues(self.starts(self.wait_for_agent(ORCHESTRATOR, starts=3))[2], by_hand)
 
+        self.wait_until("hc sees the agent in front", lambda: self.get(ORCHESTRATOR).get("foreground"))
         self.call(str(BIN / "herdr-takeover"), "--to", "codex", ORCHESTRATOR)
         self.wait_for_agent(ORCHESTRATOR)
         handoff = (self.dir / "takeover-handoffs" / f"{ORCHESTRATOR}-{shell['address']}.md").read_text()

@@ -187,6 +187,9 @@ Measured in an empty Ubuntu container on 28 Dec 2026: 2 minutes for `install-too
 Check: `herdr-doctor --peer` ends with no `MISSING`, `DIFFERENT`, or `PHILLIP` line.
 Then ask the orchestrator for "status".
 
+The orchestrator moves to `team` when `ultra` is full, and back after the reset. `herdr/install desktop` turns on that timer.
+Both logins must be signed in. Check: `herdr-orchestrator-login --dry-run` prints both limits and the current login.
+
 ## Who owns each rule and setting
 
 Change a rule in its owner file, push it, then pull on both machines. Run `herdr/install <role>` after a change to a
@@ -205,4 +208,5 @@ setting or a new script. `herdr-doctor --peer` shows when the two machines have 
 | Roles, peers, browsers, and models of one machine | `~/.config/herdr-core/local.env`, from `herdr/local.env.example` |
 | Limits for heavy test runs | `herdr/bin/herdr-heavy` |
 | Use the plans in the order `team`, `ultra`, ChatGPT, and the limits for a switch | `herdr/lib/usage.py`, `herdr/lib/takeover.py` |
+| Move the orchestrator between `ultra` and `team` | `herdr/lib/login.py` |
 | Token counts | `scripts/token-usage` |

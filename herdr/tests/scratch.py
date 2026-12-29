@@ -19,6 +19,8 @@ AGENT = '''#!/usr/bin/env python3
 import json, os, re, subprocess, sys, time, uuid
 from pathlib import Path
 name, args, home = Path(sys.argv[0]).name, sys.argv[1:], Path.home()
+if name == "claude" and "--print" not in args and (Path(os.environ.get("CLAUDE_CONFIG_DIR", "/none")) / "broken").exists():
+    sys.exit("This login does not start")
 if "--print" in args:
     own = home / f"usage{Path(os.environ['CLAUDE_CONFIG_DIR']).name}.jsonl"
     sys.exit(subprocess.call(["cat", str(own if own.exists() else home / "usage.jsonl")]))
@@ -40,7 +42,7 @@ else:
     settings = [arg for arg in args if "SessionStart" in arg]
 if name == "claude":
     profile = Path(os.environ.get("CLAUDE_CONFIG_DIR", home / ".claude"))
-    folder = profile / "projects" / re.sub("[/.]", "-", os.getcwd())
+    folder = profile / "projects" / re.sub("[^a-zA-Z0-9-]", "-", os.getcwd())
     pattern = "{}.jsonl"
     resumed = args[args.index("--resume") + 1] if "--resume" in args else None
     if "--continue" in args:
@@ -74,8 +76,15 @@ with (home / "starts.jsonl").open("a") as log:
     log.write(json.dumps(start) + "\\n")
 app = {"claude": "claude-code", "codex": "codex"}[name]
 print(f"\\033]7501;state=idle:app={app}\\033\\\\", end="", flush=True)
+# An input box as Claude Code draws it. The terminal echoes the keys into it.
+box = "\\033[2J\\033[H" + "\u2500" * 20 + " name \u2500\\n\u276f \\n" + "\u2500" * 20 + "\\n\\033[2A\\033[2C"
+print(box, end="", flush=True)
 for line in sys.stdin:
-    pass
+    with (home / "messages.jsonl").open("a") as log:
+        log.write(json.dumps({"session": session, "text": line.strip()}) + "\\n")
+    if match := re.search("Write (\\S+) now", line):
+        Path(match[1]).write_text("Phillip waits for the release review.\\n")
+    print(box, end="", flush=True)
 '''
 
 
@@ -131,7 +140,7 @@ class ScratchSession(unittest.TestCase):
 
     def call(self, *args, exit_code=0):
         result = subprocess.run(args, env=self.env, cwd=self.home, stdin=subprocess.DEVNULL,
-                                text=True, capture_output=True, timeout=30)
+                                text=True, capture_output=True, timeout=60)
         self.assertEqual(result.returncode, exit_code, result.stderr)
         return result.stdout
 

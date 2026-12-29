@@ -1,0 +1,8 @@
+[Unit]
+Description=Move the Herdr orchestrator between the Claude logins ultra and team at a limit and a reset
+After=herdr-core.service
+Requires=herdr-core.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -lic 'exec herdr-orchestrator-login --auto'

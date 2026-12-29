@@ -2,7 +2,8 @@
 # Start the orchestrator, or show it if it already runs. It resumes its last conversation.
 #   herdr-orchestrator [--agent claude|codex]           start or focus
 #   herdr-orchestrator [--agent claude|codex] --ensure  start only if missing (for systemd and scripts)
-#   herdr-orchestrator [--agent claude|codex] --here    become the orchestrator in this terminal
+#   herdr-orchestrator [--agent claude|codex] --here [--fresh]   become the orchestrator in this terminal.
+#                                                      --fresh starts a new conversation in the login of claude-session
 #   herdr-orchestrator --save-session                   the session-start hook, with JSON on stdin
 # The first two start --here in a terminal. hc runs --here again when it brings back a lost terminal.
 # <folder>/claude-session holds the transcript path of the last live Claude Code conversation. Its profile
@@ -13,14 +14,15 @@ set -euo pipefail
 here=$(dirname -- "$(readlink -f -- "$0")")
 . "$here/../lib/common.sh"
 
-agent="" mode=focus
+agent="" mode=focus fresh=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --agent) agent=${2:?}; shift 2 ;;
     --ensure) mode=ensure; shift ;;
     --here) mode=here; shift ;;
+    --fresh) fresh=1; shift ;;
     --save-session) mode=save; shift ;;
-    *) die "usage: herdr-orchestrator [--agent claude|codex] [--ensure|--here]" ;;
+    *) die "usage: herdr-orchestrator [--agent claude|codex] [--ensure|--here [--fresh]]" ;;
   esac
 done
 case "$agent" in ""|claude|codex) ;; *) die "--agent must be claude or codex" ;; esac
@@ -56,15 +58,16 @@ self+=("$(cd -- "$here" && pwd)/herdr-orchestrator" --here)
 
 become_orchestrator() {
   local handoff="" slug memory profile="$HOME/.claude-work" transcript="" resume=() prompt command
-  prompt="Your session started, so it has no timers. Read ledger.md, or only its end when it is long. \
+  prompt="Your session started, so it has no timers. Your working folder is $dir, also where a rule names another one. \
+Read ledger.md, or only its end when it is long. \
 Set the timers from timers.md. Run hc ls."
   if [ -f "$dir/takeover.md" ]; then
     handoff="Read takeover.md before you act. Keep Phillip's latest task and every review gate."
   fi
 
-  # Claude stores a folder's sessions and auto memory under projects/<the path with / and . replaced
-  # by ->. Both agents use that memory folder, so the orchestrator keeps one memory.
-  slug=$(printf '%s' "$dir" | sed 's#[/.]#-#g')
+  # Claude stores a folder's sessions and auto memory under projects/<the path with each other
+  # character than a letter or digit replaced by ->. Both agents use that memory folder, so the orchestrator keeps one memory.
+  slug=$(printf '%s' "$dir" | sed 's#[^a-zA-Z0-9-]#-#g')
   memory=${HERDR_MEMORY_DIR:-$HOME/.claude-work/projects/$slug/memory}
   mkdir -p "$memory"
 
@@ -87,7 +90,9 @@ $prompt${handoff:+ $handoff}")
       profile=${transcript%/projects/*}
     fi
     # A conversation without a first message has no transcript. Then continue the newest one of its profile.
-    if [ -s "$transcript" ]; then
+    if [ -n "$fresh" ]; then
+      :
+    elif [ -s "$transcript" ]; then
       resume=(--resume "$(basename -- "$transcript" .jsonl)")
     elif ls "$profile/projects/$slug"/*.jsonl >/dev/null 2>&1; then
       resume=(--continue)
@@ -109,6 +114,8 @@ $prompt${handoff:+ $handoff}")
   export HERDR_SETUP_DIR HERDR_MEMORY_DIR="$memory" CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1
   # Without --agent, a later resume uses the agent of the last start.
   RESUME_ARGV=("${self[@]}")
+  # A long conversation must not stop a start with the question "Resume from summary?".
+  export CLAUDE_CODE_RESUME_THRESHOLD_MINUTES=99999999 CLAUDE_CODE_RESUME_TOKEN_THRESHOLD=99999999
   exec_resumable "${command[@]}"
 }
 
@@ -129,9 +136,11 @@ fi
 { read -r state; read -r space; read -r tab; } <<<"$(terminal_state)"
 case "$state" in
   missing)
+    # A shell stays when the agent ends, so that the next start uses the same terminal and the workers keep
+    # their parent. hc does the same when it runs a resume command.
     hc run --bg --json --keep --name "$name" --cwd "$dir" --no-parent --outlive-parent \
       --label "herdr.space=$space" --label "herdr.tab=$tab" \
-      --label "herdr.agent=$agent" --label herdr.pinned=1 -- "${self[@]}" --agent "$agent"
+      --label "herdr.agent=$agent" --label herdr.pinned=1 -- bash -ic "$(printf '%q ' "${self[@]}" --agent "$agent"); exec bash -l"
     printf '%s\n' "$agent" >"$dir/agent"
     exit 0
     ;;

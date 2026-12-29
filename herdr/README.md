@@ -16,6 +16,7 @@ The setup has two machines:
 |---|---|
 | `bin/herdr-orchestrator` | Starts the orchestrator, or shows it when it already runs. It resumes the last live conversation. A terminal that holds only a shell gets the orchestrator back in place. |
 | `bin/herdr-worker` | Starts a Claude Code or Codex worker in its own space, on this machine or the other one. |
+| `bin/herdr-orchestrator-login` | Moves the live orchestrator from the login `ultra` to `team` at a limit, and back after the reset. |
 | `bin/herdr-takeover` | Switches the desktop orchestrator and workers between Claude Code and Codex. |
 | `bin/herdr-claude-usage` | Prints the use and the reset time of one Claude login. `--text all` prints one line for each login. `--pick` picks the login of a new worker. |
 | `lib/usage.py` | Reads the limits of the Claude logins and the ChatGPT plan, and picks the login of a new worker. |
@@ -38,7 +39,7 @@ The setup has two machines:
 | `orchestrator-settings.json` | Claude Code settings for the orchestrator only. They hide tool steps, recaps, spinner tips, and turn times. |
 | `orchestrator.md` | The delegation rule in the orchestrator's system prompt. It stays there when a long conversation is compacted. Codex gets it as developer instructions. |
 | `worker.md` | Rules added to every worker's system prompt. Codex gets them as developer instructions. |
-| `systemd/` | Desktop services that start `hc` and the orchestrator at boot, the takeover timer, and the backup timer. |
+| `systemd/` | Desktop services that start `hc` and the orchestrator at boot, the timer for the login of the orchestrator, the takeover timer, and the backup timer. |
 | `app-mods/pr-status/` | A Herdr app panel with the PR and CI state of each space. |
 | `app-mods/media/` | A viewer pane for images and videos. It opens the paths that you Cmd-click in a terminal. |
 | `app-layouts/phillip.json` | A copy of Herdr's `main` layout with Agents above Spaces in the sidebar. Herdr does not update copies, so compare it with `main` after app updates. |
@@ -131,8 +132,40 @@ reading is at most 10 minutes old.
 - `ultra` and `team` share the work memory. Each one keeps its own conversations.
 - `personal` gets the global rules and skills. It gets no work memory, hooks, plugins, or MCP servers.
 - Connectors (Slack, Linear, Google) belong to the Claude account. You connect them once for each login.
-- A running worker keeps its login. No script moves it between `ultra` and `team`.
+- A running worker keeps its login. No script moves it between `ultra` and `team`. The orchestrator can change its login.
 - On macOS, the login is in the keychain. An `hc` terminal can read it. An `ssh` session cannot.
+
+### The login of the orchestrator
+
+The orchestrator runs on `ultra`. `herdr-orchestrator-login.timer` runs `herdr-orchestrator-login --auto` every five minutes:
+
+| When | What happens |
+|---|---|
+| The week of `ultra` is at 98%, and `team` has room | The orchestrator moves to `team` at the end of its turn. |
+| The 5-hour window of `ultra` is at 98%, its reset is more than 30 minutes away, and `team` has room | The same. |
+| The session shows a usage stop, and `team` has room | It moves at once, without a handoff. |
+| `ultra` has room again (under 95% and 90%), and the orchestrator was idle for 5 minutes without a background task | It moves back to `ultra`. |
+| Both are full | Nothing moves here. The rules for a takeover apply. |
+
+A move does these steps:
+
+1. It asks the orchestrator to write `login-handoff.md`, and waits for the end of the turn. After 15 minutes, it no longer
+   waits for the handoff, a background task, or an unsent draft. It passes the draft on.
+2. It types one key and does not send it. `hc` then holds each message for the terminal.
+3. It ends the old session, and then starts the new one in the same terminal. The name, address, and workers stay.
+4. It deletes the key, and `hc` delivers the messages to the new session.
+
+If the new session does not start, the old one starts again, and the next try is 30 minutes later.
+
+**The conversation does not go to `team`.** The two logins belong to different organizations, and Claude Code warns that the
+admins of the other one may be able to read the history. So `team` starts a fresh session from the handoff, the ledger, the
+memory, and the timers file. A return to `ultra` continues the conversation of `ultra`.
+
+| To | Command |
+|---|---|
+| See what the timer does now, and change nothing | `herdr-orchestrator-login --dry-run` |
+| Move by hand, at the end of the current turn | `herdr-orchestrator-login --to team`, or `--to ultra` |
+| Stop the automatic moves | `systemctl --user disable --now herdr-orchestrator-login.timer` |
 
 ### Takeover
 
@@ -142,7 +175,7 @@ five minutes:
 | When | What happens |
 |---|---|
 | The week of `team` and of `ultra` is at 95% or more, and the ChatGPT plan is under 95% | The orchestrator and the work workers switch to Codex. Codex is the default for new workers. |
-| `team` or `ultra` has room again | The workers switch back to the first login with room. The orchestrator runs on `ultra` only, so it waits for `ultra`. |
+| `team` or `ultra` has room again | The workers switch back to the first login with room. The orchestrator waits for `ultra`. |
 | A session shows a hard usage stop, both logins are full, and the ChatGPT plan has room | Only that session switches to Codex. |
 | All three plans are full | Nothing moves. The orchestrator gets one message. |
 | The limit of `team` or `ultra` cannot be read, and the other one is full | Nothing moves. |

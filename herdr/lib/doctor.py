@@ -30,7 +30,7 @@ ORCHESTRATOR = HOME / ".herdr/orchestrator"
 ROLE = os.environ.get("HERDR_ROLE", "laptop")
 PEER = os.environ.get("HERDR_PEER", "")
 UNITS = ("herdr-core.service", "herdr-orchestrator.service", "herdr-orchestrator.timer", "herdr-takeover.timer",
-         "herdr-backup.timer")
+         "herdr-orchestrator-login.timer", "herdr-backup.timer")
 BAD = ("MISSING", "DIFFERENT", "PHILLIP")
 CRON = re.compile(r"^[\d*/,-]+( [\d*/,-]+){4}$")
 
@@ -189,6 +189,13 @@ def logins():
         yield "ok", f"new workers use the Claude login: {default}"
     else:
         yield "DIFFERENT", f"HERDR_WORKER_PROFILE={default} in local.env: use auto, team, or ultra"
+    transcript = ORCHESTRATOR / "claude-session"
+    if ROLE == "desktop" and transcript.exists():
+        folder = Path(transcript.read_text().strip()).parents[2]
+        if folder.parent == HOME and folder.name in FOLDERS:
+            yield "ok", f"the last orchestrator conversation is in ~/{folder.name}"
+        else:
+            yield "DIFFERENT", f"{transcript} names no Claude login folder"
     for name, profile in PROFILES.items():
         code, output = run("claude", "auth", "status", env={"CLAUDE_CONFIG_DIR": str(HOME / profile)})
         try:

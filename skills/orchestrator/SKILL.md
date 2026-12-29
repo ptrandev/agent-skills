@@ -258,11 +258,16 @@ work workers to Codex when both Claude logins are full and the ChatGPT plan has 
 when a Claude login has room. It updates the default for new workers and records each switch in the ledger.
 **Never use paid Codex credits.**
 
+You run on `ultra`. A timer moves you to `team` when `ultra` is full and `team` has room, and back after the reset.
+**On `team`, never open old transcripts below `~/.claude` or `~/.claude-work`.** Admins of that organization can possibly read them.
+
 | When | Action |
 |---|---|
 | A worker shows a usage stop, and the other Claude login has room | Start a new worker with the handoff of the stopped one. `herdr-worker` picks the login. |
 | A Claude Code session shows a usage stop, and both logins are full | Run `herdr-takeover <name>` for an immediate switch. |
 | A message says that all plans are full | Tell Phillip. Start no worker. Stop the Codex sessions that the message names. |
+| A message from `herdr-orchestrator-login` asks for a handoff | Write the file that it names, then end the turn. You go on in a new session on the other login. |
+| Phillip wants you on the other Claude login | Run `herdr-orchestrator-login --to team` or `--to ultra`, then end the turn. |
 | Phillip requests a manual switch to Claude Code | Run `herdr-takeover --to claude <name>`. |
 | Phillip requests a switch for all desktop sessions | Run `herdr-takeover --to <agent> --all`. |
 

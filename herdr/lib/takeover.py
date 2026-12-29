@@ -57,7 +57,7 @@ def agent_of(terminal):
 
 
 def profile_of(terminal):
-    """The Claude login of a worker. The orchestrator has no label and runs on ultra."""
+    """The Claude login of a worker. The orchestrator has no label. login.py owns its login."""
     return name_of((terminal.get("labels") or {}).get("herdr.profile", "ultra")) or "ultra"
 
 
@@ -388,7 +388,7 @@ Use git and the PR to check current work before you act.
             self.state.pop("told_full", None)
             waiting = self.state.pop("fallback_workers", [])
             moving = [term for term in self.candidates("codex") if previous == "codex" or term["name"] in waiting]
-            # The orchestrator runs on ultra only.
+            # The orchestrator waits for ultra, its own login. login.py moves only a live Claude Code session.
             stay = [term["name"] for term in moving if term["name"] == self.name and "ultra" not in self.rooms]
             self.queue((term for term in moving if term["name"] not in stay), "claude")
             if stay:

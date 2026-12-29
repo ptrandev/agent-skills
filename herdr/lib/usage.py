@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Read the limits of the Claude logins and of the ChatGPT plan. The use order is team, ultra, ChatGPT.
 
-  herdr-claude-usage [PROFILE]          JSON: used_percentage, resets_at, session_percentage. The default is ultra.
+  herdr-claude-usage [PROFILE]          JSON: used_percentage, resets_at, session_percentage, session_resets_at.
+                                        The default is ultra.
   herdr-claude-usage --text [PROFILE]   one line with the plan, or "unknown"
   herdr-claude-usage --text all         one line for each login, and one for the ChatGPT plan
   herdr-claude-usage --pick             the work login for a new worker. The reason goes to stderr. Exit 3: both are full.
@@ -26,7 +27,7 @@ from profiles import PROFILES, name_of
 # Claude Code changes the middle fields between releases, for example "· day 4 of 7".
 # Match the percent and the reset field, and ignore any other field.
 WEEKLY = re.compile(r"^Current week \(all models\): ([0-9]+(?:\.[0-9]+)?)% used((?: · [^\n]*)?)$", re.MULTILINE)
-SESSION = re.compile(r"^Current session: ([0-9]+(?:\.[0-9]+)?)% used", re.MULTILINE)
+SESSION = re.compile(r"^Current session: ([0-9]+(?:\.[0-9]+)?)% used([^\n]*)$", re.MULTILINE)
 # A new worker starts on team first, then on ultra (Phillip, 28 Dec 2026). At these values a login is full.
 PICK_ORDER = ("team", "ultra")
 WEEK_FULL = 95
@@ -111,7 +112,7 @@ def read_usage(profile):
             result = claude("--print", "--restricted", "--tools", "", "--no-session-persistence",
                             "--output-format", "stream-json", "--verbose", "/usage")
             usage = parse_usage(result, datetime.now(timezone.utc))
-            usage["session_percentage"] = session_percent(result)
+            usage["session_percentage"], usage["session_resets_at"] = session_window(result, datetime.now(timezone.utc))
             try:
                 plan = json.loads(claude("auth", "status")).get("subscriptionType")
             except (OSError, subprocess.SubprocessError, ValueError):
@@ -121,20 +122,24 @@ def read_usage(profile):
         return plan, None
 
 
-def session_percent(output):
-    """The use of the 5-hour window. Claude Code omits the line when no window is open."""
+def session_window(output, now):
+    """The use of the 5-hour window and its reset, or None. Claude Code omits the line when no window is open."""
     texts = [part.get("text", "") for event in map(json.loads, output.splitlines()) if event.get("type") == "assistant"
              for part in event.get("message", {}).get("content", [])]
     match = SESSION.search("\n".join(texts))
-    return float(match[1]) if match else 0
+    if not match:
+        return 0, None
+    reset = next((field for field in match[2].split(" · ") if field.startswith("resets ")), "")
+    reset = parse_reset(reset.strip(), now)
+    return float(match[1]), int(reset.timestamp()) if reset else None
 
 
-def recent_usage(profile):
-    """The usage, at most 10 minutes old. A cached reading ends at the weekly reset."""
+def recent_usage(profile, seconds=CACHE_SECONDS):
+    """The usage, at most 10 minutes old, or `seconds`. A cached reading ends at the weekly reset."""
     path, now = CACHE / f"claude-usage-{profile}.json", time.time()
     try:
         saved = json.loads(path.read_text())
-        if 0 <= now - saved["at"] < CACHE_SECONDS and now < (saved["usage"]["resets_at"] or now + 1):
+        if 0 <= now - saved["at"] < seconds and now < (saved["usage"]["resets_at"] or now + 1):
             return saved["usage"]
     except (OSError, ValueError, KeyError, TypeError):
         pass

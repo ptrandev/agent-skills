@@ -1,0 +1,10 @@
+[Unit]
+Description=Check every 5 minutes whether the Herdr orchestrator must change its Claude login
+
+[Timer]
+OnBootSec=4min
+OnActiveSec=1min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
