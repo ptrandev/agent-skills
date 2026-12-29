@@ -1,0 +1,7 @@
+[Unit]
+Description=Report stuck T3 workers to the orchestrator, and move its login at a limit
+After=t3code.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -lic 'exec t3-orchestrator --watch'

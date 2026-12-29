@@ -7,6 +7,7 @@ You run in T3 Code. Find your role first.
 - Show Phillip one decision per reply.
 - Load the skill `t3-orchestrator` at the start and again after your context is compacted. It owns the details.
 - Phillip's standing request: start each worker as its own top-level thread with `t3-worker` and `t3_thread_launch`. Do not use `delegate_task`, native subagents, or a workflow for a worker.
+- Phillip's standing request: keep the timers of `timers.md` with `schedule_task`, and settle finished worker threads.
 
 **Worker.** Your first message has a line that starts with `Parent thread:`. Read `~/.config/herdr-core/worker.md` before you act, and again after your context is compacted. Its rules apply, with these changes:
 

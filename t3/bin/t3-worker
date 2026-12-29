@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+from shutil import which
 
 HOME = Path.home()
 BRIEFS = HOME / ".herdr/orchestrator/briefs"
@@ -111,6 +112,12 @@ def main():
         folder = str(REPORTS / args.name)
         Path(folder).mkdir(parents=True, exist_ok=True)
         workspace = {"type": "root"}
+
+    if login == "team":
+        # The work logins share one memory, as in herdr-worker. A failure here must not stop the worker.
+        profiles = Path(which("herdr-claude-usage")).resolve().parents[1] / "lib/profiles.py"
+        subprocess.run([sys.executable, profiles, "memory", HOME / ".claude-team", folder if args.repo else REPORTS],
+                       stdout=sys.stderr)
 
     codex = args.agent == "codex"
     lines = [
