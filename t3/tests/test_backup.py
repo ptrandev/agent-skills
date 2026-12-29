@@ -15,6 +15,7 @@ class Backup(ScratchHome):
         with sqlite3.connect(self.state) as db:
             db.execute("create table t (x)")
             db.execute("insert into t values ('kept')")
+            db.execute("insert into t values (hex(randomblob(7000000)))")  # More than one part.
         self.write(self.state.with_name("settings.json"), "{}")
         self.folder = self.home / ".herdr/backups/t3"
         self.name = f"t3-{time.strftime('%Y-%m-%d')}.sqlite.gz"
@@ -32,7 +33,7 @@ class Backup(ScratchHome):
             plain = self.write(self.home / "plain.sqlite", "")
             plain.write_bytes(gzip.decompress(packed.read_bytes()))
             with sqlite3.connect(plain) as db:
-                self.assertEqual(db.execute("select x from t").fetchall(), [("kept",)])
+                self.assertEqual(db.execute("select x from t limit 1").fetchall(), [("kept",)])
         self.assertEqual(oct((self.folder / self.name).stat().st_mode)[-3:], "600")
 
     def test_keeps_seven_days(self):

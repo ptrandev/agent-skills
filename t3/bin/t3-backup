@@ -22,6 +22,7 @@ from threads import HOME, STATE  # noqa: E402
 
 FOLDER = HOME / ".herdr/backups/t3"
 KEEP_HERE, KEEP_THERE = 7, 3
+PART = 6_000_000  # hc takes at most 8 MB at once.
 
 
 def save():
@@ -57,18 +58,29 @@ def save():
 
 
 def send(packed, machine):
-    """Copy the file to the other machine, and compare the checksum there."""
+    """Copy the file to the other machine in parts, and compare the checksum there. Return (done, the reason)."""
+    folder = f"$HOME/.herdr/backups/t3-{os.uname().nodename.split('.')[0].lower()}"
     digest = hashlib.sha256(packed.read_bytes()).hexdigest()
-    script = f"""set -e; umask 077; d=$HOME/.herdr/backups/t3-{os.uname().nodename.split(".")[0].lower()}; mkdir -p "$d"; cd "$d"
-cat > new.part
-sum=$( (sha256sum new.part 2>/dev/null || shasum -a 256 new.part) | cut -d' ' -f1)
+
+    def there(script, data=b""):
+        result = subprocess.run(["hc", "exec", "--on", machine, "--timeout", "120", "-i", "--", "sh", "-c",
+                                 f'set -e; umask 077; mkdir -p "{folder}"; cd "{folder}"; {script}'],
+                                input=data, capture_output=True, timeout=150)
+        if result.returncode:
+            raise OSError((result.stderr or result.stdout).decode(errors="replace").strip()[-300:])
+
+    try:
+        there("rm -f new.part")
+        with packed.open("rb") as file:
+            while part := file.read(PART):
+                there("cat >>new.part", part)
+        there(f"""sum=$( (sha256sum new.part 2>/dev/null || shasum -a 256 new.part) | cut -d' ' -f1)
 [ "$sum" = {digest} ] || {{ rm new.part; echo "the checksum differs" >&2; exit 1; }}
 mv new.part {packed.name}
-ls t3-*.sqlite.gz | sort -r | tail -n +{KEEP_THERE + 1} | while read -r old; do rm "$old"; done"""
-    with packed.open("rb") as data:
-        result = subprocess.run(["hc", "exec", "--on", machine, "--timeout", "300", "-i", "--", "sh", "-c", script],
-                                stdin=data, capture_output=True, timeout=330)
-    return result.returncode == 0, result.stderr.decode(errors="replace").strip()[-300:]
+ls t3-*.sqlite.gz | sort -r | tail -n +{KEEP_THERE + 1} | while read -r old; do rm "$old"; done""")
+    except (OSError, subprocess.SubprocessError) as error:
+        return False, str(error)
+    return True, ""
 
 
 def main():
