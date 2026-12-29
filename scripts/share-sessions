@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Let each Claude Code login on this machine list and continue the same local sessions.
+
+  scripts/share-sessions apply     back up each folder, merge the sessions into ~/.claude, and link to them
+  scripts/share-sessions undo      put the folders of the logins back
+  scripts/share-sessions status    show what is shared, and change nothing
+
+~/.claude holds the shared files, because a plain `claude` and the VS Code extension use it. The other logins
+get links. Logins, account data, settings, and the prompt history stay apart. The private login gets its own
+memory folder, so that it does not read the work memory. A second run changes nothing. Nothing is overwritten:
+if two files with one name differ, the other one goes to the folder `conflicts` of the backup.
+"""
+
+import filecmp
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "herdr/lib"))
+from profiles import HOME, PROFILES, WORK, read, write  # noqa: E402
+
+SHARED = HOME / ".claude"
+# The transcripts with the memory, the checkpoints of a rewind, the plans, the task lists, and what hooks saved.
+PARTS = ("projects", "file-history", "plans", "tasks", "session-env")
+STATE = HOME / ".config/agent-skills/shared-sessions.json"
+BACKUPS = HOME / ".claude-backups"
+FREE = 5 * 10**9
+
+
+def short(path):
+    return str(path).replace(str(HOME), "~", 1)
+
+
+def same(one, two):
+    return one.exists() and two.exists() and one.samefile(two)
+
+
+def own_processes():
+    """The processes above this script. An agent can run it from its own session."""
+    parents, found, pid = {}, set(), os.getpid()
+    for line in subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, check=True).stdout.splitlines():
+        child, parent = map(int, line.split())
+        parents[child] = parent
+    while pid and pid not in found:
+        found.add(pid)
+        pid = parents.get(pid, 0)
+    return found
+
+
+def live(folders):
+    """Return the folders in which another session runs now."""
+    own, busy = own_processes(), []
+    for folder in folders:
+        for path in (folder / "sessions").glob("*.json"):
+            if not path.stem.isdigit() or int(path.stem) in own:
+                continue
+            try:
+                os.kill(int(path.stem), 0)
+            except ProcessLookupError:
+                continue
+            except PermissionError:
+                pass
+            busy.append(folder)
+            break
+    return busy
+
+
+def stop_when_live(folders):
+    if busy := live(folders):
+        sys.exit(f"a session runs in {', '.join(map(short, busy))}: end it, then run this again. Nothing changed.")
+
+
+def back_up(target):
+    """Copy each folder. On macOS, a copy shares its blocks with the original, so it takes almost no space."""
+    mac = sys.platform == "darwin"
+    folders = [folder for folder in (SHARED, *(HOME / name for name in PROFILES.values())) if folder.is_dir()]
+    need = FREE
+    if not mac:
+        need += sum(path.lstat().st_size for folder in folders for path in folder.rglob("*") if not path.is_dir())
+    if shutil.disk_usage(HOME).free < need:
+        sys.exit(f"the backup needs {need / 1e9:.0f} GB of free space. Nothing changed.")
+    BACKUPS.mkdir(mode=0o700, exist_ok=True)
+    target.mkdir(mode=0o700)
+    for folder in folders:
+        copy = ["cp", "-cpR"] if mac else ["cp", "-a", "--reflink=auto"]
+        for last in (False, True):  # A temporary file of a live session can disappear during the first copy.
+            done = subprocess.run([*copy, folder, target / folder.name], capture_output=True, text=True)
+            if done.returncode == 0:
+                break
+            if last:
+                sys.exit(f"the backup of {short(folder)} failed. Nothing changed.\n{done.stderr}")
+            shutil.rmtree(target / folder.name)
+        (target / folder.name / ".credentials.json").unlink(missing_ok=True)  # Never a second copy of a login.
+    print(f"backup: {short(target)}")
+
+
+def merge(source, target, conflicts):
+    """Give each file of `source` a second name below `target`. Return the new names, relative to `target`."""
+    added = []
+    for root, folders, files in os.walk(source):
+        here = Path(root)
+        there = target / here.relative_to(source)
+        new = not there.is_dir()
+        there.mkdir(parents=True, exist_ok=True)
+        for name in files + [name for name in folders if (here / name).is_symlink()]:
+            one, two = here / name, there / name
+            if not os.path.lexists(two):
+                os.link(one, two, follow_symlinks=False)
+                added.append(str(two.relative_to(target)))
+            elif not same(one, two) and not (one.is_file() and two.is_file() and filecmp.cmp(one, two, shallow=False)):
+                keep = conflicts / one.relative_to(source)
+                keep.parent.mkdir(parents=True, exist_ok=True)
+                if not os.path.lexists(keep):
+                    os.link(one, keep, follow_symlinks=False)
+                    print(f"conflict: {short(two)} stays, the other file is {short(keep)}")
+        if new:
+            shutil.copystat(here, there)
+    return added
+
+
+def save(state):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    new = STATE.with_suffix(".new")
+    new.write_text(json.dumps(state, indent=1) + "\n")
+    new.replace(STATE)
+
+
+def private_logins():
+    return [HOME / folder for name, folder in PROFILES.items() if name not in WORK and (HOME / folder).is_dir()]
+
+
+def apply():
+    folders = [HOME / name for name in PROFILES.values() if (HOME / name).is_dir()]
+    todo = []
+    for part in PARTS:
+        (SHARED / part).mkdir(mode=0o700, parents=True, exist_ok=True)
+        for folder in folders:
+            path = folder / part
+            if same(path, SHARED / part):
+                continue
+            if path.is_symlink():
+                sys.exit(f"{short(path)} links to {os.readlink(path)}: remove this link first. Nothing changed.")
+            todo.append((folder, part))
+    memory = [folder for folder in private_logins() if "autoMemoryDirectory" not in read(folder / "settings.json")]
+    if not todo and not memory:
+        print("the sessions are shared already")
+        return
+    stop_when_live(sorted({folder for folder, _ in todo}))
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = BACKUPS / stamp
+    back_up(backup)
+    state = read(STATE) or {"links": [], "memory": []}
+    # First the memory folder of the private login, so that it never sees the work memory.
+    for folder in memory:
+        own = f"~/{folder.name}/memory"
+        write(folder / "settings.json", {**read(folder / "settings.json"), "autoMemoryDirectory": own})
+        state["memory"].append({"settings": str(folder / "settings.json"), "value": own})
+        save(state)
+    for folder, part in todo:
+        path, shared, conflicts = folder / part, SHARED / part, backup / "conflicts" / folder.name / part
+        step = {"link": str(path), "old": None, "added": []}
+        state["links"].append(step)
+        if path.exists():
+            step["old"] = str(folder / f"{part}.before-sharing-{stamp}")
+            step["added"] = merge(path, shared, conflicts)
+            save(state)
+            path.rename(step["old"])
+        path.symlink_to(shared)
+        if step["old"]:  # A session can write a new file between the merge and the link.
+            step["added"] += merge(Path(step["old"]), shared, conflicts)
+        save(state)
+        print(f"linked {short(path)}, {len(step['added'])} files added")
+
+
+def undo():
+    state = read(STATE)
+    if not state:
+        sys.exit("this script shared nothing on this machine")
+    stop_when_live(sorted({Path(step["link"]).parent for step in state["links"]}))
+    for step in reversed(state["links"]):
+        path, shared = Path(step["link"]), SHARED / Path(step["link"]).name
+        old = Path(step["old"]) if step["old"] else None
+        if path.is_symlink():
+            if not same(path, shared):
+                sys.exit(f"{short(path)} links to {os.readlink(path)}, not to {short(shared)}")
+            path.unlink()
+        if old and old.exists():
+            # A file that was written again has two versions now. Then both stay.
+            for name in step["added"]:
+                one, two = old / name, shared / name
+                if one.is_symlink() and two.is_symlink() or not one.is_symlink() and same(one, two):
+                    two.unlink()
+                    for parent in two.parents:
+                        if parent == shared or any(parent.iterdir()):
+                            break
+                        parent.rmdir()
+            old.rename(path)
+        state["links"].remove(step)
+        save(state)
+        print(f"put back {short(path)}")
+    for entry in state["memory"]:
+        settings = read(Path(entry["settings"]))
+        if settings.get("autoMemoryDirectory") == entry["value"]:
+            del settings["autoMemoryDirectory"]
+            write(Path(entry["settings"]), settings)
+    STATE.unlink()
+    print("Sessions that started after the change stay in ~/.claude.")
+
+
+def status():
+    for folder in (HOME / name for name in PROFILES.values()):
+        if folder.is_dir():
+            apart = [part for part in PARTS if not same(folder / part, SHARED / part)]
+            count = len(list((folder / "projects").glob("*/*.jsonl")))
+            print(f"{short(folder)}: {count} sessions, {'not shared: ' + ', '.join(apart) if apart else 'all shared'}")
+    print(f"~/.claude: {len(list((SHARED / 'projects').glob('*/*.jsonl')))} sessions")
+
+
+if __name__ == "__main__":
+    commands = {"apply": apply, "undo": undo, "status": status}
+    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+        sys.exit(__doc__)
+    commands[sys.argv[1]]()

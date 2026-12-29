@@ -129,11 +129,41 @@ reading is at most 10 minutes old.
 
 - `herdr/install` runs `lib/profiles.py prepare`. It links the global rules and skills, and copies the settings once. It
   also answers the questions of a first start. It never reads or copies a login.
-- `ultra` and `team` share the work memory. Each one keeps its own conversations.
+- `ultra` and `team` share the work memory. Each one keeps its own conversations, unless you share them (see below).
 - `personal` gets the global rules and skills. It gets no work memory, hooks, plugins, or MCP servers.
 - Connectors (Slack, Linear, Google) belong to the Claude account. You connect them once for each login.
 - A running worker keeps its login. No script moves it between `ultra` and `team`. The orchestrator can change its login.
 - On macOS, the login is in the keychain. An `hc` terminal can read it. An `ssh` session cannot.
+
+### The same sessions for each login
+
+`scripts/share-sessions apply` lets each login list and continue every local session of the machine. It is off
+until you run it. `herdr/install` then keeps it. The laptop uses it.
+
+| Command | What it does |
+|---|---|
+| `scripts/share-sessions status` | Shows what is shared |
+| `scripts/share-sessions apply` | Copies each folder to `~/.claude-backups/`, merges the sessions into `~/.claude`, and links the other folders to it |
+| `scripts/share-sessions undo` | Puts the folders back. Sessions that started later stay in `~/.claude` |
+
+- **Shared:** transcripts, work memory, checkpoints, plans, task lists, and what hooks saved for a session.
+- **Apart:** logins, account data, settings, and the prompt history of the up arrow.
+- `personal` gets its own memory folder, `~/.claude-personal/memory`, for all its projects. It does not load the work memory.
+- `apply` and `undo` stop when a session runs in a folder that they change.
+- Claude Code deletes a transcript after 30 days. Keep `cleanupPeriodDays` the same in each `settings.json`, because the
+  shortest value now applies to every session.
+
+**A session that you continue on another login sends its whole history to that organization.** Its admins can possibly
+read it. In the terminal, Claude Code asks first. For `personal`, it only offers a copy with a new id. The VS Code
+extension does not ask. With `claude -p`, add `--allow-account-switch`. The new login cannot use the earlier thinking,
+so Claude Code drops it for that login and continues.
+
+To change the login in VS Code, type `/`, then choose **Switch account**. To change it without a new sign-in, set the
+folder of the login in the user settings. The next tab uses it. `/status` shows the active login.
+
+```json
+"claudeCode.environmentVariables": [{ "name": "CLAUDE_CONFIG_DIR", "value": "/Users/<you>/.claude-team" }]
+```
 
 ### The login of the orchestrator
 

@@ -17,3 +17,6 @@ skills/phillip/RUBRIC.private.md
 .agents/skills/
 .claude/skills/
 .gstack/
+
+# Python cache
+__pycache__/

@@ -6,7 +6,8 @@
   scripts/token-usage --json          the same rows as JSON
 
 It reads the transcripts in ~/.claude and in the folder of each login, and changes nothing. A message
-that several lines or files repeat counts once, by its id.
+that several lines or files repeat counts once, by its id. When the logins share their sessions, a session
+counts for the login that started it, and an old session without that record counts for the folder that holds it.
 """
 import argparse
 import json
@@ -19,17 +20,37 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "herdr/lib"))
-from profiles import FOLDERS  # noqa: E402
+from profiles import FOLDERS, HOME, PROFILES, read as read_json  # noqa: E402
 
 FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 
 
+def owner(session, owners):
+    """Return the login that started a session. A subagent has its own transcript, without this record."""
+    if owners and session.is_file():
+        with session.open("rb") as lines:
+            for line in lines:
+                if b'"session-owner"' in line and (entry := json.loads(line)).get("type") == "session-owner":
+                    return owners.get(entry.get("organizationUuid"))
+    return None
+
+
 def read(job):
     """Return {message id: (profile, kind, model, session, counts)} for one transcript."""
-    profile, path, since = job
+    profile, path, since, owners = job
     found = {}
+    if "/subagents/" in path:
+        profile = owner(Path(path.split("/subagents/")[0] + ".jsonl"), owners) or profile
     with open(path, "rb") as lines:
         for line in lines:
+            if b'"session-owner"' in line and owners:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if entry.get("type") == "session-owner":
+                    profile = owners.get(entry.get("organizationUuid"), profile)
+                    continue
             if b'"usage"' not in line or b'"assistant"' not in line:
                 continue
             try:
@@ -62,13 +83,19 @@ def main():
 
     start = time.time() - options.hours * 3600
     since = datetime.fromtimestamp(start, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    owners = {}
+    for profile in PROFILES.values():
+        if organization := read_json(HOME / profile / ".claude.json").get("oauthAccount", {}).get("organizationUuid"):
+            owners[organization] = profile
     jobs, seen = [], set()
-    for profile in reversed(FOLDERS):
-        for path in (Path.home() / profile / "projects").rglob("*.jsonl"):
-            real = os.path.realpath(path)  # ~/.claude can link to another folder, so it comes last.
+    for profile in FOLDERS:
+        for path in (HOME / profile / "projects").rglob("*.jsonl"):
+            real = Path(os.path.realpath(path))
             if real not in seen and path.stat().st_mtime >= start:
                 seen.add(real)
-                jobs.append((profile, real, since))
+                # A folder can link to the sessions of another one.
+                holder = next((name for name in FOLDERS if real.is_relative_to(HOME.resolve() / name)), profile)
+                jobs.append((holder, str(real), since, owners))
     jobs.sort(key=lambda job: -os.path.getsize(job[1]))
 
     messages = {}

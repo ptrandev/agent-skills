@@ -121,6 +121,9 @@ For a complete Mac setup for `/phillip`, use
 
 ### Count tokens
 
+`scripts/share-sessions` lets each Claude Code login on one machine list and continue the same local sessions.
+[`herdr/README.md`](herdr/README.md) owns the details. After a change to it, run `python3 -m unittest discover scripts/tests`.
+
 `scripts/token-usage` counts the tokens of the Claude Code sessions on one machine by login folder, model,
 and main session or subagent. It reads the local transcripts, prints numbers only, and changes nothing.
 The default period is 24 hours. For the last 7 days, run `scripts/token-usage --hours 168`.

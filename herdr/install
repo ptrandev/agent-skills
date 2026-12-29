@@ -37,6 +37,8 @@ mkdir -p "$memory" "$(dirname -- "$personal")"
 [ "$memory" -ef "$personal" ] || link "$memory" "$personal"
 # One folder for each Claude login: ultra, team, and personal.
 python3 "$src/lib/profiles.py" prepare
+# A machine on which the logins share their sessions keeps that, also for a new login folder.
+[ ! -f "$HOME/.config/agent-skills/shared-sessions.json" ] || python3 "$src/../scripts/share-sessions" apply || true
 # Codex reads the same global rules as Claude Code.
 mkdir -p "$HOME/.codex"
 link "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"
