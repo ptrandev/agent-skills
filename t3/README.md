@@ -23,11 +23,15 @@ The setup has two machines:
 | `orchestrator-skill.md` | The skill `t3-orchestrator`. It replaces the Herdr commands of the `orchestrator` skill with T3 tools. |
 | `bin/t3-worker` | Checks a new worker, picks its login, creates its worktree, and prints the JSON for `t3_thread_launch`. It does not start the worker. |
 | `bin/t3-orchestrator` | Starts the orchestrator thread. With `--watch`, it reports stuck workers and moves the orchestrator to another login. |
+| `bin/t3-timers` | Makes the scheduled tasks of the orchestrator equal to `timers.md`. |
+| `bin/t3-from-herdr` | Moves one live Claude Code session from a Herdr terminal into T3 Code, with its conversation. |
+| `bin/t3-tell` | Sends a message to a thread by its name. |
+| `bin/t3-hc` | Stands in front of `hc`, so that `hc send <name>` also reaches T3 threads. |
 | `bin/t3-wt-archive` | Removes a worktree with `herdr-wt-archive`. It refuses the worktree of an active thread. |
 | `bin/t3-worktree-setup` | Copies the ignored env files into a worktree that T3 Code creates, and runs the setup hook of the repo. |
 | `cleanup.md` | The changes to the Herdr cleanup procedure. The cleanup worker reads it. |
-| `lib/threads.py` | Reads the projects and threads of T3 Code for the scripts in `bin/`. |
-| `systemd/` | The timer that runs `t3-orchestrator --watch` every five minutes. `install` copies it on the desktop only. |
+| `lib/` | The connection of the scripts in `bin/` to T3 Code. `rpc.mjs` needs Node 22 or later. |
+| `systemd/` | The timer that runs `t3-timers` and `t3-orchestrator --watch` every five minutes. `install` copies it on the desktop only. |
 | `tests/` | The tests. They use temporary home folders and stand-in commands. |
 
 ## Logins
@@ -104,6 +108,30 @@ run it again. A second run without a change in the sources changes nothing.
 `install` keeps each setting that it does not own. Before its first change of `~/.t3/userdata/settings.json`, it copies the file to
 `settings.json.before-herdr-setup` in the same folder. Later runs keep that copy.
 
+## Move from Herdr
+
+Do these steps on the desktop, after the install steps above. Skip step 4 of the desktop steps.
+
+1. Copy `~/.herdr/orchestrator` to a backup folder.
+2. Stop the Herdr services: `systemctl --user disable --now herdr-orchestrator.timer herdr-orchestrator-login.timer`.
+3. Run `t3-from-herdr orchestrator --orchestrator`.
+4. Run `t3-hc on`. Do this on the laptop too.
+5. Run `t3-timers`, then start `t3-orchestrator.timer`.
+6. For each worker, run `t3-from-herdr <name>` when its turn ends.
+
+Keep `herdr-core.service`, because `hc exec` connects the two machines.
+
+**After the move, do not run `herdr/install desktop`.** It starts the Herdr orchestrator again, so two orchestrators
+work from one ledger. An update of `hc` can put back its own link. If `hc send <name>` no longer reaches a thread, run
+`t3-hc on` again.
+
+## Timers
+
+`~/.herdr/orchestrator/timers.md` is the record. T3 Code has no cron, so `t3-timers` makes one scheduled task for each
+time of a row. To see the differences without a change, run `t3-timers --check`.
+
+T3 Code skips a daily run that it missed by more than ten minutes. A one-time run that never ran shows as `overdue`.
+
 ## Cleanup
 
 The orchestrator settles the thread of a finished worker. Then its cleanup worker removes the worktree and keeps the
@@ -125,10 +153,13 @@ The Herdr files stay in place, so you do not need to install Herdr again. Do the
 2. Stop the timer: `systemctl --user disable --now t3-orchestrator.timer`.
 3. Delete the scheduled tasks of the orchestrator in T3 Code. The rows stay in `~/.herdr/orchestrator/timers.md`.
 4. Settle the orchestrator thread in T3 Code, and delete `~/.herdr/orchestrator/t3-thread`.
-5. Delete the folder `t3-orchestrator` in `~/.herdr/orchestrator/.claude/skills` and in `~/.herdr/orchestrator/.agents/skills`.
-6. Run `herdr/install desktop`. It enables the Herdr services and timers.
-7. Run `systemctl --user start herdr-core.service herdr-orchestrator.timer && herdr-orchestrator`.
+5. Run `t3-hc off`. Do this on the laptop too.
+6. Delete the folder `t3-orchestrator` in `~/.herdr/orchestrator/.claude/skills` and in `~/.herdr/orchestrator/.agents/skills`.
+7. Run `herdr/install desktop`. It enables the Herdr services and timers.
+8. Run `systemctl --user start herdr-core.service herdr-orchestrator.timer && herdr-orchestrator`.
    It starts the Herdr orchestrator, or shows it when it already runs.
+
+The Herdr orchestrator then has the ledger, but not the conversation that you had in T3 Code.
 
 To undo the T3 settings too, copy `settings.json.before-herdr-setup` over `settings.json`. This also
 removes the changes that you made in T3 Code after the first install.
