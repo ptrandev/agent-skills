@@ -25,11 +25,23 @@ class Install(ScratchHome):
         self.assertEqual(settings["fallbackModelSelection"]["instanceId"], "claudeAgent")
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         self.assertFalse(self.backup.exists())
-        for name in ("t3-worker", "t3-worktree-setup"):
-            self.assertTrue((self.home / ".local/bin" / name).stat().st_mode & 0o100)
+        for source in (T3 / "bin").iterdir():
+            script = self.home / ".local/bin" / source.name
+            self.assertEqual(script.read_bytes(), source.read_bytes())
+            self.assertTrue(script.stat().st_mode & 0o100)
+        for source in ("cleanup.md", "lib/threads.py"):
+            self.assertEqual((self.home / ".t3/setup" / source.split("/")[-1]).read_bytes(), (T3 / source).read_bytes())
         for agent in (".claude", ".agents"):
             skill = self.home / ".herdr/orchestrator" / agent / "skills/t3-orchestrator/SKILL.md"
             self.assertEqual(skill.read_text(), (T3 / "orchestrator-skill.md").read_text())
+
+    def test_systemd_units_only_on_the_desktop(self):
+        units = self.home / ".config/systemd/user"
+        self.install("laptop")
+        self.assertFalse(units.exists())
+        self.install("desktop")
+        self.assertEqual({unit.name: unit.read_bytes() for unit in units.iterdir()},
+                         {unit.name: unit.read_bytes() for unit in (T3 / "systemd").iterdir()})
 
     def test_unknown_settings_stay_and_the_old_file_is_kept(self):
         old = json.dumps({

@@ -1,6 +1,9 @@
-"""A temporary home folder for the t3 scripts, with stand-ins for the herdr-* commands."""
+"""A temporary home folder for the t3 scripts, with stand-ins for t3 and the herdr-* commands."""
 
+import json
 import os
+import shutil
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -8,6 +11,26 @@ from pathlib import Path
 
 T3 = Path(__file__).resolve().parents[1]
 HERDR = T3.parent / "herdr"
+
+# It answers from t3-threads.json, adds each call to t3-calls, and fails for a command that t3-fails names.
+T3_STUB = """#!/usr/bin/env python3
+import json, pathlib, sys
+home, args = pathlib.Path(__file__).resolve().parents[1], sys.argv[1:]
+with (home / "t3-calls").open("a") as calls:
+    calls.write(json.dumps(args) + "\\n")
+fails, store = home / "t3-fails", home / "t3-threads.json"
+if fails.exists() and args[1] in fails.read_text().split():
+    sys.exit("T3 Code is not running")
+threads = json.loads(store.read_text())
+if args[1] == "list":
+    print(json.dumps([thread for thread in threads if thread["projectId"] == args[args.index("--project") + 1]]))
+elif args[1] == "show":
+    print(json.dumps({"thread": next(thread for thread in threads if thread["threadId"] == args[2])}))
+elif args[1] == "start":
+    threads.append({**threads[0], "threadId": "new", "title": "Orchestrator", "link": "link-new"})
+    store.write_text(json.dumps(threads))
+    print("Started thread new")
+"""
 
 
 class ScratchHome(unittest.TestCase):
@@ -30,6 +53,37 @@ class ScratchHome(unittest.TestCase):
 
     def stub(self, name, body):
         self.write(self.stubs / name, f"#!/usr/bin/env bash\n{body}\n", 0o755)
+
+    def projects(self, *rows):
+        """Create the database of T3 Code. A row is (project id, folder, the time of its deletion or None)."""
+        state = self.home / ".t3/userdata/statev2.sqlite"
+        state.parent.mkdir(parents=True)
+        db = sqlite3.connect(state)
+        db.execute("create table projection_projects (project_id, workspace_root, deleted_at)")
+        db.executemany("insert into projection_projects values (?, ?, ?)",
+                       [(name, str(folder), deleted) for name, folder, deleted in rows])
+        db.commit()
+        db.close()
+
+    def stub_t3(self):
+        (self.home / ".t3/setup").mkdir(parents=True)
+        shutil.copyfile(T3 / "lib/threads.py", self.home / ".t3/setup/threads.py")
+        self.write(self.stubs / "t3", T3_STUB, 0o755)
+        self.threads()
+
+    def threads(self, *threads):
+        """Set the threads of the stand-in for t3. Each one gives only the fields that matter to the test."""
+        self.write(self.home / "t3-threads.json", json.dumps([
+            {"projectId": "p-shop", "title": thread["threadId"], "status": "idle", "settled": False,
+             "createdBy": "agent", "waitingForInput": False, "latestRunId": "run-1", "worktreePath": None,
+             "link": f"link-{thread['threadId']}", **thread} for thread in threads]))
+
+    def t3_calls(self, *kinds):
+        """Return the calls of t3 since the last look, but only those of the given kinds."""
+        path = self.home / "t3-calls"
+        calls = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        path.unlink(missing_ok=True)
+        return [call[2:] for call in calls if call[1] in kinds]
 
     def run_script(self, *command, exit_code=0):
         result = subprocess.run([str(part) for part in command], env=self.env, cwd=self.home,

@@ -22,7 +22,12 @@ The setup has two machines:
 | `session.md` | The rules for each Claude session in T3 Code. The first lines tell a session if it is the orchestrator or a worker. |
 | `orchestrator-skill.md` | The skill `t3-orchestrator`. It replaces the Herdr commands of the `orchestrator` skill with T3 tools. |
 | `bin/t3-worker` | Checks a new worker, picks its login, creates its worktree, and prints the JSON for `t3_thread_launch`. It does not start the worker. |
+| `bin/t3-orchestrator` | Starts the orchestrator thread. With `--watch`, it reports stuck workers and moves the orchestrator to another login. |
+| `bin/t3-wt-archive` | Removes a worktree with `herdr-wt-archive`. It refuses the worktree of an active thread. |
 | `bin/t3-worktree-setup` | Copies the ignored env files into a worktree that T3 Code creates, and runs the setup hook of the repo. |
+| `cleanup.md` | The changes to the Herdr cleanup procedure. The cleanup worker reads it. |
+| `lib/threads.py` | Reads the projects and threads of T3 Code for the scripts in `bin/`. |
+| `systemd/` | The timer that runs `t3-orchestrator --watch` every five minutes. `install` copies it on the desktop only. |
 | `tests/` | The tests. They use temporary home folders and stand-in commands. |
 
 ## Logins
@@ -30,12 +35,36 @@ The setup has two machines:
 | Login | Provider instance | Folder | Use |
 |---|---|---|---|
 | Claude Team | `claude_team` | `~/.claude-team` | The default for new threads, and the first choice for workers |
-| Claude Ultra | `claudeAgent` | `~/.claude-work` | The fallback, and each task that needs Chrome |
-| ChatGPT | `codex` | `~/.codex-work` if it exists, else `~/.codex` | Workers with `--agent codex` |
+| Claude Ultra | `claudeAgent` | `~/.claude-work` | The first choice for the orchestrator, the fallback for workers, and each task that needs Chrome |
+| ChatGPT | `codex` | `~/.codex-work` if it exists, else `~/.codex` | Workers with `--agent codex`, and the orchestrator when both Claude logins are full |
 
 - `t3-worker` asks `herdr-claude-usage` which Claude login has room. If no login has room, it stops.
 - `t3-worker` refuses a Codex worker when the ChatGPT plan is full, because Codex then takes paid credits.
 - `install` never reads or copies a login. You sign in to each one yourself.
+
+### Limits
+
+`t3-orchestrator --watch` moves the orchestrator between the logins. It uses the limit rules of Herdr:
+
+- From Claude Ultra, it moves to Claude Team at 98% of the week or of the 5-hour window. A window that resets in less
+  than 30 minutes does not count.
+- If both Claude logins are full, it moves to ChatGPT. It does this only when the plan of ChatGPT has room.
+- When Claude Ultra has room again and the orchestrator is quiet for five minutes, it moves back. From ChatGPT, it
+  also moves to Claude Team when only that login has room.
+- If it cannot read a limit, it does not count that login as full.
+
+A move keeps the thread, but it starts a new session. The orchestrator first writes `login-handoff.md`, and the new
+session reads it. After 15 minutes without that file, the move continues without it. A session that stopped at its limit
+moves at once.
+
+- To see the next action without a change, run `t3-orchestrator --dry-run`.
+- To move by hand, run `t3-orchestrator --to team`. The timer completes the move after the handoff. If Claude Ultra
+  has room, the timer later moves the orchestrator back.
+
+The watch also tells the orchestrator once about each worker that failed or waits for an answer. It ignores threads that
+you started by hand.
+
+`t3-orchestrator` does not move workers. T3 Code resumes a limited worker after the reset.
 
 ### Claude in Chrome
 
@@ -65,13 +94,24 @@ Do these steps on the desktop:
 1. Add each clone as a project: `t3 project add ~/Git/<repo>`.
 2. Add the folder for workers without a repository: `t3 project add ~/.herdr/reports`.
 3. Add the folder of the orchestrator: `t3 project add ~/.herdr/orchestrator`.
-4. Start a thread in the orchestrator project and load the skill `t3-orchestrator`.
+4. Run `t3-orchestrator`. It starts the orchestrator thread on Claude Ultra and prints its link. A second run
+   only prints the link.
+5. Start the timer: `systemctl --user daemon-reload && systemctl --user enable --now t3-orchestrator.timer`.
 
-`install` copies the files and does not link them. After a `git pull`, run it again. A second run without a change in
-the sources changes nothing.
+`install` does not start the timer. It copies the files and does not link them. After a `git pull`,
+run it again. A second run without a change in the sources changes nothing.
 
 `install` keeps each setting that it does not own. Before its first change of `~/.t3/userdata/settings.json`, it copies the file to
 `settings.json.before-herdr-setup` in the same folder. Later runs keep that copy.
+
+## Cleanup
+
+The orchestrator settles the thread of a finished worker. Then its cleanup worker removes the worktree and keeps the
+branch. `cleanup.md` owns the procedure.
+
+- To remove a worktree, run `t3-wt-archive <path>`. A thread is active until it is settled.
+- To see the worktrees of active threads, run `t3-wt-archive --list`.
+- If T3 Code does not answer, `t3-wt-archive` removes nothing.
 
 ## Tests
 
@@ -82,11 +122,12 @@ Run `python3 -m unittest discover -s t3/tests`. The tests do not touch your T3 C
 The Herdr files stay in place, so you do not need to install Herdr again. Do these steps on the desktop:
 
 1. Let the T3 workers finish, or interrupt them. Two workers must not own one task.
-2. Delete the scheduled tasks of the orchestrator in T3 Code. The rows stay in `~/.herdr/orchestrator/timers.md`.
-3. Settle the orchestrator thread in T3 Code.
-4. Delete the folder `t3-orchestrator` in `~/.herdr/orchestrator/.claude/skills` and in `~/.herdr/orchestrator/.agents/skills`.
-5. Run `herdr/install desktop`. It enables the Herdr services and timers.
-6. Run `systemctl --user start herdr-core.service herdr-orchestrator.timer && herdr-orchestrator`.
+2. Stop the timer: `systemctl --user disable --now t3-orchestrator.timer`.
+3. Delete the scheduled tasks of the orchestrator in T3 Code. The rows stay in `~/.herdr/orchestrator/timers.md`.
+4. Settle the orchestrator thread in T3 Code, and delete `~/.herdr/orchestrator/t3-thread`.
+5. Delete the folder `t3-orchestrator` in `~/.herdr/orchestrator/.claude/skills` and in `~/.herdr/orchestrator/.agents/skills`.
+6. Run `herdr/install desktop`. It enables the Herdr services and timers.
+7. Run `systemctl --user start herdr-core.service herdr-orchestrator.timer && herdr-orchestrator`.
    It starts the Herdr orchestrator, or shows it when it already runs.
 
 To undo the T3 settings too, copy `settings.json.before-herdr-setup` over `settings.json`. This also

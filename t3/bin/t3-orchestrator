@@ -4,7 +4,7 @@
   t3-orchestrator                          start it, or print it when it already exists
   t3-orchestrator --watch                  what the timer runs every 5 minutes: report stuck workers, move the login
   t3-orchestrator --dry-run                print what --watch does now, and change nothing
-  t3-orchestrator --to ultra|team|chatgpt  move it to that login now
+  t3-orchestrator --to ultra|team|chatgpt  move it to that login after its handoff
 
 The limits and the order of the logins are those of herdr-orchestrator-login: ultra, then team, then ChatGPT, and
 back when a login has room. A move keeps the thread, so its id, timers, and workers stay. It starts a new session from
@@ -66,7 +66,7 @@ def decide(name, ultra, team, chatgpt, stopped, now, login, usage):
     if target:
         return target, due, reason
     mine, other = (ultra, team) if name == "ultra" else (team, ultra)
-    full = stopped or (mine and login.is_full(mine, now))
+    full = (mine and login.is_full(mine, now)) or (stopped and not (mine and usage.has_room(mine)))
     # An unknown limit of the other login is not proof that it is full.
     if full and other and not usage.has_room(other) and chatgpt():
         return "chatgpt", True, "both Claude logins are full"
@@ -114,6 +114,8 @@ def report_workers(me, state, dry):
         if not dry:
             t3("thread", "send", me, text)
     state["reported"] = now
+    if not dry:
+        save(state)  # A later error must not repeat the reports.
 
 
 def ask_for_handoff(me, target, reason):
@@ -137,28 +139,34 @@ def watch(dry, forced=None):
         sys.exit("t3-orchestrator: there is no orchestrator thread. Run t3-orchestrator.")
     login, usage = limits()
     me, state, now = THREAD_FILE.read_text().strip(), load(), time.time()
-    report_workers(me, state, dry)
     thread = show(me)
     name = next((key for key, value in LOGINS.items() if value[0] == thread["providerInstanceId"]), "ultra")
     stopped = thread["status"] in STOPPED
     # A move that Phillip asked for goes on in the runs of the timer.
     forced = forced or (state.get("asked") or {}).get("forced")
     if forced:
+        state["forced"] = forced  # The timer completes the move when this run cannot.
+    if forced := state.get("forced"):
         target, due, reason = (None if forced == name else forced), True, "Phillip asked for it"
     else:
         ultra, team = (usage.recent_usage(key, login.READING_SECONDS) for key in ("ultra", "team"))
         target, due, reason = decide(name, ultra, team, lambda: usage.codex_room()[0], stopped, now, login, usage)
     print(f"on {name}, {thread['status']}: {'move to ' + target if target else 'stay'}: {reason}")
+    # A stopped session that moves loses a new message. The next run reports to the new session.
+    if dry or not (stopped and target):
+        report_workers(me, state, dry)
     if dry:
         return
+    thread = show(me)  # A report can start a turn.
     asked = state.get("asked")
+    # An old handoff must not mislead the next session.
+    written = bool(asked) and HANDOFF.is_file() and HANDOFF.stat().st_mtime >= asked["at"]
+    moves = False
     if not target:
         state.pop("asked", None)
+        state.pop("forced", None)
     elif stopped:
-        # A session that stopped at its limit cannot write a handoff. An old one must not mislead the next session.
-        HANDOFF.unlink(missing_ok=True)
-        move(me, target, reason)
-        state.pop("asked", None)
+        moves = True  # A session that stopped at its limit cannot write a handoff.
     elif not asked or asked["target"] != target:
         updated = datetime.fromisoformat(thread["updatedAt"].replace("Z", "+00:00")).timestamp()
         if thread["status"] != "running" and (due or now - updated >= QUIET):
@@ -166,12 +174,13 @@ def watch(dry, forced=None):
             save(state)
             ask_for_handoff(me, target, reason)
     elif thread["status"] != "running":
-        written = HANDOFF.is_file() and HANDOFF.stat().st_mtime >= asked["at"]
-        if written or now - asked["at"] > LAST_WAIT:
-            if not written:
-                HANDOFF.unlink(missing_ok=True)
-            move(me, target, reason)
-            state.pop("asked", None)
+        moves = written or now - asked["at"] > LAST_WAIT
+    if moves:
+        if not written:
+            HANDOFF.unlink(missing_ok=True)
+        move(me, target, reason)
+        state.pop("asked", None)
+        state.pop("forced", None)
     save(state)
 
 

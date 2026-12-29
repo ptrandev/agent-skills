@@ -1,7 +1,6 @@
 """t3-worker: the JSON for t3_thread_launch, the login, and the refusals."""
 
 import json
-import sqlite3
 
 from scratch import T3, ScratchHome
 
@@ -15,15 +14,8 @@ class Worker(ScratchHome):
         self.made = self.home / "wt-new-calls"
         self.stub("herdr-wt-new", f'echo "$*" >>"{self.made}"; echo "copied .env"; echo "{self.worktree}"')
         self.usage("team")
-        state = self.home / ".t3/userdata/statev2.sqlite"
-        state.parent.mkdir(parents=True)
-        db = sqlite3.connect(state)
-        self.addCleanup(db.close)
-        db.execute("create table projection_projects (project_id, workspace_root, deleted_at)")
-        db.executemany("insert into projection_projects values (?, ?, ?)", [
-            ("p-shop", str(self.home / "Git/shop"), None), ("p-reports", str(self.reports), None),
-            ("p-gone", str(self.home / "Git/gone"), "2026-12-01")])
-        db.commit()
+        self.projects(("p-shop", self.home / "Git/shop", None), ("p-reports", self.reports, None),
+                      ("p-gone", self.home / "Git/gone", "2026-12-01"))
 
     def usage(self, pick="", codex_room=True):
         self.stub("herdr-claude-usage", f"""case "$1" in
@@ -122,3 +114,19 @@ esac""")
     def test_failed_worktree_prints_no_json(self):
         self.stub("herdr-wt-new", "exit 1")
         self.assertEqual(self.worker(exit_code=1).stdout, "")
+
+    def test_memory_link(self):
+        # The script finds lib/profiles.py next to the folder of herdr-claude-usage.
+        calls = self.home / "memory-calls"
+        for end in ("", "sys.exit('no memory')"):
+            self.write(self.home / "lib/profiles.py", f"import sys\nopen({str(calls)!r}, 'a').write("
+                       f"' '.join(sys.argv[1:]) + '\\n')\nprint('linked')\n{end}\n")
+            with self.subTest(end=end):
+                self.assertEqual(self.launch()["modelSelection"]["instanceId"], "claude_team")
+                self.assertEqual(calls.read_text(), f"memory {self.home}/.claude-team {self.worktree}\n")
+                calls.unlink()
+                self.launch(repo=False)
+                self.assertEqual(calls.read_text(), f"memory {self.home}/.claude-team {self.reports}\n")
+                calls.unlink()
+        self.launch("--profile", "ultra")
+        self.assertFalse(calls.exists())
