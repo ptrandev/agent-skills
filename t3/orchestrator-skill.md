@@ -94,6 +94,8 @@ All else goes to the worker `routines` or to `digest.md`. `~/.t3/setup/routines.
 
 - **Read the digest before you answer "status", and before you say what is open or finished**: `tail -n 40 digest.md`.
   Take worker states, moved logins, and the results of timers from it into the ledger then, not before.
+- **Complaints and feedback of members run through the skill `pointsgpt-support`.** It owns diagnosis, triage, ship, text, and
+  close. After Phillip's yes to a case, write the case and his words to the ledger, then do "Step 3: Ship" of that skill.
 - When Phillip asks for something to be done later or repeatedly, add a row to `timers.md` with `to` = `routines`.
 - Send a question about a routine to `routines`. Do not start its worker yourself.
 - Run `t3-worker` in the foreground, because the end of a background command wakes you again.

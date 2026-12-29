@@ -1,135 +1,194 @@
 ---
 name: pointsgpt-support
 description: >
-  Triages the PointsGPT #pointsgpt-support Slack alerts. For each member who asked for a person,
-  finds out whether a product problem made them want to cancel, says how to resolve it, and
-  replies in the alert thread. Also re-checks open threads and marks resolved ones. Use for
-  "check the support channel", "triage support alerts", or "diagnose the cancel requests".
+  Runs the member issue workflow of PointsGPT: diagnose each complaint in #pointsgpt-support and
+  #pointsgpt-feedback, get one yes, ship the fix, text the member, and close the case. Use for
+  "check the support channel", "triage support alerts", "go through the feedback", "diagnose the
+  cancel requests", "text the member that it is fixed", or "set up the support workflow".
 ---
 
 # pointsgpt-support
 
-The channel is `#pointsgpt-support` (`C0C4PLFUP1P`). The bot `B0C4UCECPA8` posts one alert per
-money or cancel message a member types in chat. An alert reads:
+The goal: find the problem that a member hit, fix it, and tell the member that it is fixed.
+All members with the same cause are one **case**. Each member of a case gets their own reply and their own text.
 
-```
-:raising_hand: *Needs a person within 24 hours* · <name> (<tier>) · <phone>
-> <what they typed>
-Earlier: _<q1>_ / _<q2>_ / _<q3>_
-user <uuid>
-```
+| Step | Who | Input | Output | Case state after it |
+|---|---|---|---|---|
+| 1. Diagnose | The round, on a timer | New messages in the channels | The cause, posted in each thread | `diagnosed` |
+| 2. Triage | The decider | One message with each open case | One yes for the fix, the release, and the text | `waits for yes`, then `yes` or `declined` |
+| 3. Ship | One worker for each case | The filled worker brief | A release that answers the member's own question | `shipping`, then `live` |
+| 4. Text | One worker for each case | The approved text | One text for each member who can get it | `live` |
+| 5. Close | The round | Live cases | Thread replies, and one look at the member's next chat | `closed` |
 
 ## Input
 
-- **Empty**: triage every alert with no reply in its thread, then run the sweep (Phase 5).
-- **A Slack permalink or message ts**: triage that alert only. Skip the sweep.
-- `--no-post`: write the replies in the final message. Post nothing.
+| Input | Do this |
+|---|---|
+| `round`, or empty | Steps 1, 2, and 5 for all channels |
+| A Slack permalink or message ts | Step 1 for that message only |
+| `text <case>` | **Read [references/text.md](references/text.md) before you open the text page.** It owns step 4. |
+| `setup` or `check` | **Read [references/setup.md](references/setup.md) before you run `scripts/flow.mjs`.** It owns the settings and the first start on a machine. |
+| `dry` | **Read [dry-run/README.md](dry-run/README.md) before the round.** It owns the test with made-up members. |
+
+Options: `--home <folder>` (default `~/.herdr/orchestrator`), `--name <name>` (default `support`), and
+`--no-post`. With `--no-post`, write each reply in the final message, and post and send nothing.
+
+## Files
+
+| File in `<home>` | Owns |
+|---|---|
+| `<name>-settings.json` | Product, decider, channels, schedule, logins, checkout, text page, and text hours |
+| `<name>-tracker.md` | Each case, each member, their states, and the last read time of each channel |
+| `ledger.md` | The answers of the decider. Only the orchestrator writes it. |
+
+Read the settings and the tracker first. If one of these two is missing, stop and do `setup`.
+Set `S=<this skill folder>/scripts`. Run each script from the checkout that `repo` in the settings names.
 
 ## Hard rules
 
-- **Never** cancel a subscription, refund a charge, or change an entitlement. A person decides
-  each one. Write the exact Stripe id and deadline so that the person can act in one step.
-- **Never** contact a member (text, email, or chat). The team replies to members.
-- **Never** write to production. SQL runs with `read_only: true`, and Stripe calls are GET only.
-- **Never** store or print the Stripe key. The scripts fetch it from Vault for each process.
-- **Stripe is the authority** for trial and subscription state. The database misses cancels made
-  in the Stripe dashboard. Read every deadline from Stripe `trial_end`, never from
-  `entitlement.expires_at`, which runs a day late.
+- **Never** refund a charge, cancel a subscription, or change an account.
+- **Never** message a member outside step 4. Step 4 needs the decider's yes to the exact words.
+- **Never** raise or message a member of "Never contact" in the tracker. Diagnose their new messages as usual.
+- **Never** promise a fix, a date, or a refund in a thread.
+- **Never** write to production. SQL is read only and Stripe calls are GET only. The one exception is the test account of
+  step 4, inside the limits of [references/text.md](references/text.md).
+- Run one SQL statement at a time, each under 3 seconds. Run none from minute 20 to minute 40 of an hour, and only
+  small ones from 14:00 to 19:00 UTC, because the fare readers need the database then.
+- **Never** put member data in a repository, a PR, or a ticket. It stays on this machine and in private channels.
+- In a channel with `"private": false`, write no email, phone, account id, payment, bank, mail, or chat content.
+- **Never** write a secret to a file, a message, or a log.
+- **Never** mention a person of the team in a thread, and never write that somebody was told.
+- Slack posts cannot be edited. Read the thread before each post, and never post the same fact twice.
 
-## Setup
+## Refunds and cancel requests
 
-Run from a pointsgpt checkout whose `.env` has `SUPABASE_ACCESS_TOKEN`, `SUPABASE_URL`,
-`SUPABASE_SERVICE_KEY`, and `LINEAR_API_KEY`. The scripts fall back to `~/Git/pointsgpt/.env`,
-then to `~/dev/pointsgpt/.env`.
-Set `S=<this skill dir>/scripts`.
+Do not send a refund or cancel question to the decider. Name the request in the thread, with the date when the trial
+ends or the plan renews, so that the team sees it. Then look for the product problem behind it. A proven double charge is the only exception:
+send it to the decider at once, on the path of step 2, as `DOUBLE CHARGE: <first name>, <thread link>, <amount>, <both charge ids>`.
+Write it in the log. It is no case.
 
-| Script | Does |
-|---|---|
-| `node $S/user.mjs <uuid> [--since YYYY-MM-DD]` | One member: account, billing in the database, every Stripe subscription and charge (also from a guest account that joined later), a timeline of turns, refusals, slow flags, searches and app events, and the full chat: every question, every answer, and every board row with stops, taxes, and seats |
-| `node $S/q.mjs "<sql>"` | One read-only statement. Only the last statement's rows come back |
-| `node $S/stripe.mjs "<path>"` | One Stripe GET, for example `subscriptions/sub_123` |
+## Step 1: Diagnose
 
-## Phase 1: Collect the alerts
+1. Read each channel of the settings with `slack_read_channel`, with `oldest` = its read time in the tracker.
+   If the read time is `none` or the channel has no row, start 7 days back. If Slack fails, report the error. Never report it as "nothing new".
+2. Read the replies in each thread with a new member message. Skip join notices and messages of the team.
+3. Look for work: a new member message, a new answer of the decider in `ledger.md`, or a `live` case with something
+   due in "Step 5: Close". If there is none, set the read times, report, and end the round.
+4. If you run on Sonnet or Haiku, do not diagnose or judge. Leave the read times as they are. Run
+   `t3-worker --routine --name <name>-triage --model opus --effort high`, then call `t3_thread_launch` with exactly that JSON.
+   Report "started the worker", and stop. That worker does the whole round. If `t3-worker` refuses the name, the round
+   before still runs: report that, and stop.
+5. **Read the file that `facts` in the settings names, relative to this skill folder, before you look up a member.** It owns
+   the alert formats, the lookups, and the known causes of the product.
+6. For each member, read the full chat and all fares that the member saw. Write down what they asked and what they got.
+7. Name the cause, and mark it **proven** or **likely**. If the product worked and the trip does not exist, say so. A member
+   with two causes belongs to two cases, and gets one reply and one text for both.
+8. Look for the cause in the tracker, in open and merged PRs, and in Linear. The state of the case follows from it:
 
-1. Read the channel with `slack_read_channel(channel_id=C0C4PLFUP1P, limit=100)`.
-2. Keep bot alerts whose thread has no reply. Skip people's messages and join notices.
-3. Group the alerts by `user <uuid>`. One member gets one diagnosis.
-4. Read any thread that a teammate replied to before you diagnose its member. Do not repeat a
-   diagnosis that is already posted.
+   | What you found | State of the case |
+   |---|---|
+   | The same cause is a case in the tracker | Add the member to that case. If the case is `live`, prove the fix on this member's question. |
+   | A live release repairs it, proven on this member's question | `live` |
+   | Somebody works on the repair | `shipping`, with the PR and the worker |
+   | A fault without a repair, or a product choice | `diagnosed`. File a ticket in Backlog without member data, if none exists. |
+   | No fault: praise, a user mistake, a double charge, or only a refund or cancel request | No case. Write one line in the log of the tracker. |
 
-With more than 3 members, spawn one `sonnet` subagent per member for Phase 2. Give it this
-skill's path and the uuid. Ask for the complete raw `user.mjs` output plus the facts it picked.
-Read the output yourself before you write a verdict.
+9. Give the raw facts and your draft reply to an Opus subagent. Ask it to find a claim that the facts do not support.
+10. Post the reply in the thread. Post nothing on praise.
 
-## Phase 2: Gather the facts
-
-1. Run `node $S/user.mjs <uuid> --since <7 days before the alert>`.
-2. Read the timeline in order: trial start, each question, each answer, the cancel request.
-3. Note what the member asked for (route, dates, cabin, passengers, points) and what they got.
-4. Read every board row before you describe a board. Count the rows by cabin, stops, and leg. A
-   claim such as "the board showed only 1-stop fares" must hold for every row.
-5. Do not shorten the dump with `head`, `cut`, or a subagent summary. A shortened answer or board
-   leads to a wrong diagnosis.
-
-**Read [references/diagnosis.md](references/diagnosis.md) when the dump shows a deleted account,
-an empty chat, a refusal, an empty board, or a payment the database does not show.** It owns the
-extra queries and the known causes.
-
-## Phase 3: Decide
-
-Answer two questions for each member:
-
-1. **Did a problem with the product make them want to cancel?** Pick one cause from the table in
-   [references/diagnosis.md](references/diagnosis.md). Name a bug only when the data shows it.
-   If the product worked and the trip did not exist, say so.
-2. **What resolves it?** Name the customer action and the product fix separately.
-
-| Billing state in Stripe | Customer action |
-|---|---|
-| Trial live (`trialing`, not cancelled) | Cancel `<sub id>` before `<trial_end ET>`. Under 24 hours: urgent |
-| Trial or subscription cancelled | None. Say who cancelled and when, and that they paid nothing |
-| Paid and active, and our bug caused the complaint | A refund decision. State the amount and the charge id |
-| Paid and active, and no bug | Cancel at period end. Refund is the team's call |
-| No Stripe or App Store record | Nothing to cancel. Ask for a receipt if they say they paid |
-
-When the cause is a new bug, search Linear for a ticket first. File one in Backlog when none
-exists, and link it in the reply. Linear is the GraphQL API at `https://api.linear.app/graphql`
-with `LINEAR_API_KEY` in the `Authorization` header and no `Bearer` prefix. The team key is `POI`.
-
-## Phase 4: Reply
-
-Post urgent replies first: a live trial that converts within 24 hours. Do not mention anyone in
-a reply. Post the evidence, and leave pinging to the person who runs the skill.
-
-Post with `slack_send_message(channel_id=C0C4PLFUP1P, thread_ts=<alert ts>, message=...)`. The
-connector adds the "Sent using Claude" footer. Keep the reply under 120 words:
+A reply is plain English for a reader outside engineering, under 120 words, with ET times. Use they/them for the member.
 
 ```
-*Diagnosis: <the cause in one line>.*
-
-<2 to 4 sentences of facts with ET times: what they asked, what they got, when they asked to cancel.>
-
-*Action:* <one step with the Stripe id and the deadline>.   or   *No action needed.*
+*<The cause in one line.>*
+<What they asked, and what they got: 1 to 3 sentences. In a public channel, only what the note itself says.>
+<State of the repair: live since <time>, in work, or not fixed yet.>
+<For the team: refund or cancel request, with the Stripe id and the deadline. Only in a private channel.>
+(posted for <decider>)
 ```
 
-- Write plain English for a reader outside engineering. Name the member by first name.
-- Use the exact Stripe ids and ET times.
-- For a second alert from the same member, post one line with the permalink of the first reply.
+If one member wrote in two channels, post the diagnosis in the private one. In the other one, post the cause and the state of the repair only.
 
-## Phase 5: Sweep the open threads
+## Step 2: Triage
 
-For every alert thread whose last reply names an open action (a trial to cancel, a refund):
+1. For each case and text that waits, read the lines of `ledger.md` that are newer than the question. Set a case from
+   `waits for yes` to `yes` or `declined`. A case that is `shipping` or `live` keeps its state. Set a text to
+   `yes <ledger time>` only if its state was `waits for yes`, and the answer came after its words were sent to the decider. A
+   `draft` stays a `draft`, also when the case gets a yes. A general permission in the ledger is no yes to a text.
+2. Collect each case with the state `diagnosed`, and each `shipping` or `live` case with a text in the state `draft`. If there
+   is none, send nothing.
+3. Write one text for each member who can get one, also when the member has two cases. "The words" in
+   [references/text.md](references/text.md) owns its form. Write it to "Texts" in the tracker, with the state `draft`.
+4. Send **one** message with all of them, with `t3_thread_send`, to the thread that the line `Parent thread:` of your first message
+   names. Without that line, put it in your final message. Put harm to paying members first. In the first message of all, say
+   that step 4 asks each question in the decider's own account, changes its settings, and puts them back.
+5. Set these `diagnosed` cases and these texts to `waits for yes`. Send a case again only if
+   a new member has the same cause, or its facts changed.
 
-1. Check the Stripe state with `user.mjs` or `stripe.mjs`.
-2. If the action is done, post `_Resolved._` and the fact that closes it.
-3. If the action is open and a deadline falls within 48 hours, post `_Still open, due <day>._`
-   with the id and the time.
-4. Do not repost an open item without a deadline that was restated in the last 24 hours.
+```
+DECISION FOR <decider>: <n> member cases
+1. <case>: <first name>, <plan>, <paid or free>. <thread link>
+   Asked: <the member's own question>. Got: <what the chat did>.
+   Cause (<proven or likely>): <one line>. Others with it in 7 days: <n>.
+   Fix it with <repair> (<size>), release it, and send the text? Yes or no.
+   (If the repair is in work or live: <PR> repairs it. Send the text when it works? Yes or no.)
+   Text to <first name>: "<text>"
+   No text to <first name>: <no consent, stopped texts, or no phone>.
+   <Repeat the "Asked" line and a text line for each other member of the case.>
+```
 
-When a bug fix from an earlier diagnosis is live in production, post `_Resolved._` with the PR
-and the production check, or `_Bug fixed. The customer action is still open._`.
+## Step 3: Ship
 
-## Final message
+The orchestrator does this step after a yes. Without an orchestrator, the round does it.
 
-List each member in one line: the cause, the action, and the reply link. Put urgent deadlines
-first. List new Linear tickets.
+1. Fill in a copy of [templates/worker-brief.md](templates/worker-brief.md) as `<home>/briefs/<case>.md`. It owns the steps of the worker.
+2. Start one worker for the case: `t3-worker --name <case> --repo <repo> --branch <branch> --model opus --effort high --ship`.
+
+## Step 5: Close
+
+Look at each case with the state `live`.
+
+1. If a thread of a member has no reply about the fix, post one: what was wrong, what works now, since when, and the PR.
+   Post it only when the release is live and the member's own question gives a good answer. The proof of the worker counts.
+2. If a member got a text, add one line to the thread: when it was sent, that it was delivered, and what it said. In a
+   channel with `"private": false`, say only that we told the member.
+3. Look for a text in the state `yes`, or in `sending` for more than one hour. If the time is inside `textHours` for that
+   member, start the worker for step 4. Write `<home>/briefs/text-<case>.md` with the one line
+   `Do "text <case> --home <home> --name <name>" of the skill pointsgpt-support.` Then run
+   `t3-worker --routine --chrome --name text-<case> --model opus --effort high`, and call `t3_thread_launch` with that JSON.
+   Start at most one text worker in a round, and none while an active thread has a name that starts with `text-`, because they
+   share one account. The next round takes the next case.
+4. Three days after the text, or after the fix reply when there was no text, look once at the member's chats since then.
+   Write the result in the column `look`: `good answer`, `did not come back`, or `failed again`.
+5. If it failed again, set the case to `diagnosed` with the new facts.
+6. Set the case to `closed` when each member with a thread or a sent text has a look. A case with a text in the state `draft`,
+   `waits for yes`, `yes`, or `sending` stays open.
+
+## Tracker
+
+Change the tracker right after each post, answer, and send. A round that stops halfway then continues from it.
+
+- `case` is a short name such as `two-return-dates`, at most 25 characters. It is also the name of its worker.
+- `since` is the time when the case got its present state.
+- "Texts" holds the exact words that the decider saw. **Never** change them after a yes.
+- `text` holds one of these:
+
+  | State | Meaning |
+  |---|---|
+  | `draft` | The decider did not see the words |
+  | `waits for yes` | The words were sent to the decider |
+  | `yes <ledger time>` | The decider said yes to these words, in that line of the ledger |
+  | `declined` | The decider said no |
+  | `with <other case>` | The text of the other case covers this one too. It goes out when both cases are `live`, or when the decider says yes to new words for one of them. |
+  | `ask first: <reason>` | An open refund or cancel request, or another doubt. The decider answers for this member alone. |
+  | `sending <UTC time>` | A worker is about to press Send, or pressed it |
+  | `sent <UTC time>` | Delivered |
+  | `no: <reason>` | No text |
+
+- Set the read time of a channel to the ts of its newest message, after the last post of step 1.
+- Write everything else in the log, one line for each fact, with the date.
+
+## Report
+
+- In a round: one line with `t3-note <name>-triage "<new in each channel>, <posted>, <cases that wait>, <closed>"`, also when
+  nothing is new. Without `t3-note`, write this line as the final message.
+- For a permalink: the cause, the state of the repair, and the reply link.

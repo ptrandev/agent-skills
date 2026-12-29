@@ -1,0 +1,16 @@
+{
+  "product": "PointsGPT",
+  "decider": "Phillip",
+  "channels": [
+    { "id": "C0C4PLFUP1P", "name": "#pointsgpt-support", "kind": "alerts", "private": true },
+    { "id": "C0CBBP4ER1N", "name": "#pointsgpt-feedback", "kind": "feedback", "private": false }
+  ],
+  "schedule": "41 0-23 * * *",
+  "worker": "routines",
+  "logins": ["team", "ultra"],
+  "repo": "~/dev/pointsgpt",
+  "linearTeam": "POI",
+  "facts": "references/diagnosis.md",
+  "textPage": "https://admin.pointsgpt.app/people",
+  "textHours": "10:00 to 20:00"
+}

@@ -1,0 +1,16 @@
+{
+  "product": "Examplefly",
+  "decider": "Robin",
+  "channels": [
+    { "id": "C0EXAMPLE01", "name": "#examplefly-support", "kind": "alerts", "private": true },
+    { "id": "C0EXAMPLE02", "name": "#examplefly-feedback", "kind": "feedback", "private": false }
+  ],
+  "schedule": "12 9-17 * * 1-5",
+  "worker": "routines",
+  "logins": ["ultra"],
+  "repo": "~/dev/examplefly",
+  "linearTeam": "EXF",
+  "facts": "references/diagnosis.md",
+  "textPage": "https://admin.example.com/people",
+  "textHours": "09:00 to 19:00"
+}

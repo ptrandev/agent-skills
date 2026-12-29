@@ -12,7 +12,8 @@ export const env = Object.fromEntries(
   }),
 );
 
-const PROJECT = "osukdnnxwwzmvrfdylpz";
+// A local .env names no hosted project. The scripts then read production of PointsGPT.
+const PROJECT = /^https:\/\/(\w{20})\.supabase\.co/.exec(env.SUPABASE_URL)?.[1] ?? "osukdnnxwwzmvrfdylpz";
 
 /** One read-only statement against production. Only the last statement's rows come back. */
 export async function sql(query) {
