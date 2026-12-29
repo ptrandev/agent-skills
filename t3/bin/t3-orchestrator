@@ -31,7 +31,7 @@ LOGINS = {
     "chatgpt": ("codex", "gpt-6.2-sol", "reasoningEffort"),
 }
 STATE_FILE = ORCHESTRATOR / "t3-state.json"
-HANDOFF = ORCHESTRATOR / "login-handoff.md"
+HANDOFF = ORCHESTRATOR / "t3-login-handoff.md"
 STOPPED = ("failed", "stopped")
 QUIET = 5 * 60       # It is idle for this long before it goes back to a better login.
 LAST_WAIT = 15 * 60  # Then a move no longer waits for the handoff.
@@ -141,6 +141,8 @@ def watch(dry, forced=None):
     thread = show(me)
     name = next((key for key, value in LOGINS.items() if value[0] == thread["providerInstanceId"]), "ultra")
     stopped = thread["status"] in STOPPED
+    # A move that Phillip asked for goes on in the runs of the timer.
+    forced = forced or (state.get("asked") or {}).get("forced")
     if forced:
         target, due, reason = (None if forced == name else forced), True, "Phillip asked for it"
     else:
@@ -160,7 +162,7 @@ def watch(dry, forced=None):
     elif not asked or asked["target"] != target:
         updated = datetime.fromisoformat(thread["updatedAt"].replace("Z", "+00:00")).timestamp()
         if thread["status"] != "running" and (due or now - updated >= QUIET):
-            state["asked"] = {"target": target, "at": now}
+            state["asked"] = {"target": target, "at": now, "forced": forced}
             save(state)
             ask_for_handoff(me, target, reason)
     elif thread["status"] != "running":
