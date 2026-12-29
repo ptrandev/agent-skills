@@ -98,8 +98,9 @@ def main():
     if json.dumps(settings, sort_keys=True) == before:
         print("settings: no change")
         return
-    if path.is_file():
-        shutil.copy2(path, path.with_name("settings.json.before-herdr-setup"))
+    original = path.with_name("settings.json.before-herdr-setup")
+    if path.is_file() and not original.exists():
+        shutil.copy2(path, original)
     path.parent.mkdir(parents=True, exist_ok=True)
     new = path.with_name("settings.json.new")
     new.touch(mode=0o600)

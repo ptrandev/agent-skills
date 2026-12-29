@@ -70,8 +70,8 @@ Do these steps on the desktop:
 `install` copies the files and does not link them. After a `git pull`, run it again. A second run without a change in
 the sources changes nothing.
 
-`install` keeps each setting that it does not own. Before it changes `~/.t3/userdata/settings.json`, it copies the file to
-`settings.json.before-herdr-setup` in the same folder. A later change replaces that copy.
+`install` keeps each setting that it does not own. Before its first change of `~/.t3/userdata/settings.json`, it copies the file to
+`settings.json.before-herdr-setup` in the same folder. Later runs keep that copy.
 
 ## Tests
 
@@ -89,5 +89,5 @@ The Herdr files stay in place, so you do not need to install Herdr again. Do the
 6. Run `systemctl --user start herdr-core.service herdr-orchestrator.timer && herdr-orchestrator`.
    It starts the Herdr orchestrator, or shows it when it already runs.
 
-To undo the T3 settings too, copy `settings.json.before-herdr-setup` over `settings.json`. Do this only if you ran no
-later install that changed the settings, because the copy holds only the last version.
+To undo the T3 settings too, copy `settings.json.before-herdr-setup` over `settings.json`. This also
+removes the changes that you made in T3 Code after the first install.

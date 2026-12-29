@@ -51,6 +51,13 @@ class Install(ScratchHome):
         scripts = {script["id"]: script["command"] for script in settings["defaultProjectScripts"]}
         self.assertEqual(scripts, {"own": "true", "herdr-setup": str(self.home / ".local/bin/t3-worktree-setup")})
 
+    def test_a_later_change_keeps_the_original_copy(self):
+        self.write(self.path, '{"theme": "mine"}')
+        self.install()
+        self.install("laptop")
+        self.assertEqual(self.settings()["environmentName"], "Laptop")
+        self.assertEqual(self.backup.read_text(), '{"theme": "mine"}')
+
     def test_second_run_changes_nothing(self):
         self.write(self.home / ".config/herdr-core/local.env", 'HERDR_BROWSER="Desk"\n')
         self.write(self.path, '{"theme": "mine"}')
