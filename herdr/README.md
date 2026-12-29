@@ -30,7 +30,8 @@ The setup has two machines:
 | `bin/herdr-doctor` | Shows what is missing or different on this machine and on the other one. It changes nothing. |
 | `bin/herdr-private` | Moves the private parts between machines, backs them up, and restores them. |
 | `lib/backup.py` | The backup: what leaves the machine, the masks, and the check before each push. |
-| `bin/herdr-heavy` | Runs a heavy test or build when the desktop has memory for it. |
+| `bin/herdr-heavy` | Runs a heavy test, build, or Playwright run when the desktop has memory for it, and limits the memory of that job. |
+| `earlyoom.default` | Settings of `earlyoom`, which stops one large process before WSL runs out of memory. |
 | `bin/herdr-sweep-temp` | Deletes old scratch folders of closed agent sessions. |
 | `bin/herdr-show` | Shows an image or a video in a Herdr pane. |
 | `bin/herdr-ssh-wsl`, `bin/herdr-wsl-exec` | Let `hc` on the laptop reach WSL through Windows OpenSSH. |

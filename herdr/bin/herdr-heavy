@@ -2,11 +2,40 @@
 # Limits heavy jobs on the desktop. Use: herdr-heavy test|replay|watch <command...>
 # herdr/install also links it as ~/.herdr/heavy.sh, the name that briefs use.
 # watch = one slot only for the overwatch worker.
-# test = tsc, deno test, vitest, builds (2 at once). replay = jobs that mostly wait for a model (4 at once).
+# test = tsc, deno test, vitest, builds, Playwright (2 at once). replay = jobs that mostly wait for a model (4 at once).
+# Each job also has a memory limit, so a job that grows too large fails alone and WSL stays up.
 k=${1:-}; [ "$#" -eq 0 ] || shift
-case $k in test) n=2;; replay) n=4;; watch) n=1;; *) echo "use: herdr-heavy test|replay|watch <command>" >&2; exit 2;; esac
+case $k in test) n=2 gb=6;; replay) n=4 gb=2;; watch) n=1 gb=4;; *) echo "use: herdr-heavy test|replay|watch <command>" >&2; exit 2;; esac
 [ "$#" -gt 0 ] || { echo "use: herdr-heavy test|replay|watch <command>" >&2; exit 2; }
 command -v flock >/dev/null && [ -r /proc/meminfo ] || { echo "herdr-heavy works on Linux only" >&2; exit 2; }
+
+limited() {
+  local group unit options=()
+  if ! systemctl --user show-environment >/dev/null 2>&1; then
+    echo "herdr-heavy: no systemd user session, so this job has no memory limit" >&2
+    "$@"; return
+  fi
+  # The job stays in the slice of the agent that started it, and stops when that agent stops.
+  group=$(sed -n 's/^0:://p' /proc/self/cgroup); unit=${group##*/}
+  case $group in
+    /user.slice/*.scope|/user.slice/*.service)
+      options=(--slice-inherit)
+      systemctl --user -q is-active "$unit" && options+=(-p "BindsTo=$unit" -p "After=$unit") ;;
+  esac
+  # Without the session bus, Chromium cannot move itself to a cgroup outside the limit.
+  systemd-run --user --scope --quiet --collect --description="herdr-heavy $k: ${1##*/}" "${options[@]}" \
+    -p "MemoryMax=${gb}G" -p MemorySwapMax=0 -- \
+    env DBUS_SESSION_BUS_ADDRESS=disabled: HEAVY_GB=$gb bash -c '
+      gb=$HEAVY_GB; unset HEAVY_GB
+      "$@"; rc=$?
+      group=/sys/fs/cgroup$(sed -n "s/^0:://p" /proc/self/cgroup)
+      if grep -q "^oom_kill [1-9]" "$group/memory.events" 2>/dev/null; then
+        echo "herdr-heavy: Linux stopped a process, because this job reached its limit of $gb GB. Run a smaller part, or use fewer workers." >&2
+        [ $rc -ne 0 ] || rc=137
+      fi
+      exit $rc' herdr-heavy "$@"
+}
+
 while :; do
   # One slot stays free while memory is low.
   [ "$k" = test ] && [ "$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)" -lt 5 ] && m=1 || m=$n
@@ -14,7 +43,7 @@ while :; do
   [ "$(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo)" -lt 3 ] && m=0
   for i in $(seq 1 $m); do
     exec 9>"/tmp/herdr-$k-$i.lock"
-    if flock -n 9; then "$@" 9>&-; exit $?; fi
+    if flock -n 9; then limited "$@" 9>&-; exit $?; fi
   done
   sleep 2
 done

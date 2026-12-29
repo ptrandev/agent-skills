@@ -1,0 +1,5 @@
+# Settings of earlyoom on the desktop. herdr/install-tools copies this file to /etc/default/earlyoom.
+# It stops one large process while WSL can still answer. Without it, WSL can freeze before Linux stops anything.
+# -m 6,3: act when 6% of the memory is available (about 1.4 GB), and force the stop at 3%.
+# -s 100,100: do not wait until the swap is full, because WSL already stalls before that.
+EARLYOOM_ARGS="-m 6,3 -s 100,100 -r 3600 --prefer '^(deno|node|MainThread|next-server|chrome|headless_shell|edge-runtime|tsc)' --avoid '^(t3|claude|codex|herdr-core|hc|dockerd|containerd|systemd|sshd|postgres|.postgres-wrapp)'"

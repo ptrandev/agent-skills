@@ -52,7 +52,7 @@ def version(command):
 
 def programs():
     names = ["git", "gh", "gitleaks", "jq", "rg", "node", "npm", "python3", "claude", "codex", "hc"]
-    names += ["herdr-app", "ffmpeg"] if ROLE == "laptop" else ["flock", "rsync", "docker"]
+    names += ["herdr-app", "ffmpeg"] if ROLE == "laptop" else ["flock", "rsync", "docker", "earlyoom"]
     for name in names:
         if shutil.which(name):
             yield "ok", name
@@ -169,6 +169,12 @@ def services():
         yield ("ok" if good else "MISSING"), f"{unit} is {enabled} and {active}" + ("" if good else ": see SETUP.md, step 6")
         for dropin in sorted((HOME / f".config/systemd/user/{unit}.d").glob("*.conf")):
             yield "DIFFERENT", f"{dropin} changes {unit} on this machine only"
+    fix = "run herdr/install-tools desktop"
+    active = run("systemctl", "is-active", "earlyoom")[1]
+    yield ("ok" if active == "active" else "MISSING"), f"earlyoom is {active}" + ("" if active == "active" else f": {fix}")
+    settings_file = Path("/etc/default/earlyoom")
+    same = settings_file.exists() and settings_file.read_bytes() == (HERDR / "earlyoom.default").read_bytes()
+    yield ("ok", str(settings_file)) if same else ("DIFFERENT", f"{settings_file} is not herdr/earlyoom.default: {fix}")
     linger = run("loginctl", "show-user", os.environ.get("USER") or HOME.name, "--property=Linger")[1]
     yield ("ok", "linger") if linger == "Linger=yes" else ("MISSING", "linger: run herdr/install-tools desktop")
     powershell = Path("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")

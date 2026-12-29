@@ -39,7 +39,7 @@ if [ "$role" = desktop ]; then
   }
 
   step "system packages"
-  packages="bubblewrap build-essential ca-certificates curl git gnupg jq procps python3 python3-venv ripgrep rsync socat tmux tzdata unzip zip"
+  packages="bubblewrap build-essential ca-certificates curl earlyoom git gnupg jq procps python3 python3-venv ripgrep rsync socat tmux tzdata unzip zip"
   missing=""
   for package in $packages; do
     dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'ok installed' || missing="$missing $package"
@@ -48,6 +48,11 @@ if [ "$role" = desktop ]; then
     as_root apt-get update -q
     # shellcheck disable=SC2086
     as_root env DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends $missing
+  fi
+
+  if ! cmp -s "$src/earlyoom.default" /etc/default/earlyoom; then
+    as_root install -m 0644 "$src/earlyoom.default" /etc/default/earlyoom
+    [ ! -d /run/systemd/system ] || as_root systemctl restart earlyoom
   fi
 
   arch=$(dpkg --print-architecture)
