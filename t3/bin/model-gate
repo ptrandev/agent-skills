@@ -154,12 +154,13 @@ class Ledger:
         give_up = time.monotonic() + WAIT
         with self.free:
             while True:
-                row = self.one("select id, usd, day, last, until, closed from run where token = ?",
-                               hashlib.sha256(token.encode()).hexdigest())
+                now = self.clock()
+                # A yes for the day ends with that UTC day, also for a run that is kept for a week.
+                row = self.one("select id, usd, iif(at >= ?, day, ''), last, until, closed from run where token = ?",
+                               now // 86400 * 86400, hashlib.sha256(token.encode()).hexdigest())
                 if not row:
                     raise Refused(CLI_FIRST)
                 run, usd, approved_day, last, until, closed = row
-                now = self.clock()
                 if closed or now > until:
                     raise Refused("The gate closed this run. Start a new one with `model-gate run`.")
                 if self.day()[0] >= DAY_USD:  # Long answers can pass the amounts of their runs, and so the day.

@@ -90,6 +90,13 @@ class Budget(unittest.TestCase):
             self.call(second, 0.1, 0.1)
         self.call(yes, 0.1, 0.1)
 
+    def test_a_yes_for_the_day_ends_with_the_day(self):
+        kept = self.start(3, approved_day="Phillip, 29 Dec: yes", keep=True)
+        self.now += 86400
+        self.call(self.start(5), 0.1, 10.05)
+        with self.assertRaisesRegex(gate.Refused, "10 USD for a UTC day"):
+            self.call(kept, 0.1, 0.1)
+
     def test_a_waiting_call_gives_up_and_is_not_sent_for_a_client_that_left(self):
         run = self.start(1)
         first = self.ledger.take(run["token"], "gpt-6-luna", 0.9)

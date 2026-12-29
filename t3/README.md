@@ -213,7 +213,7 @@ model-gate status
 |---|---|
 | No worker, reason, or amount | The run gets no key. The message names the CLI login. |
 | A run above 5 USD | It needs `--approved "<the yes of Phillip, with its time>"`. The next summary shows him each use of a yes. |
-| All workers together above 10 USD in a UTC day | A new run is refused without `--approved-day "<his yes for this day>"`. A yes to the size of a run does not count here. The sum counts the used cost and the open amount of each running job. |
+| All workers together above 10 USD in a UTC day | A new run is refused without `--approved-day "<his yes for this day>"`. A yes to the size of a run does not count here, and a yes for the day ends at midnight UTC. The sum counts the used cost and the open amount of each running job. |
 | A run reaches its amount | The gate refuses its next call. The run keeps its results. |
 | The gate or its record cannot be read | There is no paid run. |
 
