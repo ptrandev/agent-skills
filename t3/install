@@ -4,7 +4,7 @@
   t3/install laptop|desktop
 
 It copies the rules and scripts, and writes the settings of T3 Code. It keeps every other setting. It never
-reads or copies a login. T3 Code must be stopped, or it can overwrite the file: see README.md.
+reads or copies a login. T3 Code can run during the install, because it reloads settings.json live.
 """
 
 import json
@@ -70,12 +70,16 @@ def main():
     path = T3 / "userdata/settings.json"
     settings = json.loads(path.read_text()) if path.is_file() else {}
     before = json.dumps(settings, sort_keys=True)
-    settings.setdefault("providerInstances", {}).update({
+    instances = settings.setdefault("providerInstances", {})
+    for key, ours in {
         "claudeAgent": claude("Claude Ultra", ".claude-work", chrome=True),
         "claude_team": claude("Claude Team", ".claude-team"),
         "codex": {"driver": "codex", "displayName": "ChatGPT", "enabled": True, "usageAccess": "allowed",
                   "config": {"homePath": str(codex_home)}},
-    })
+    }.items():
+        old = instances.get(key, {})
+        instances[key] = {**old, **ours, "config": {**old.get("config", {}), **ours["config"]}}
+    own_scripts = [script for script in settings.get("defaultProjectScripts", []) if script.get("id") != "herdr-setup"]
     settings.update({
         "environmentName": role.capitalize(),
         "defaultRuntimeMode": "full-access",
@@ -87,14 +91,16 @@ def main():
         "defaultThreadEnvMode": "worktree",
         "newWorktreesStartFromOrigin": True,
         "branchNamePrefix": "ptrandev",
-        "defaultProjectScripts": [{"id": "herdr-setup", "name": "Herdr setup", "icon": "configure",
-                                   "command": str(HOME / ".local/bin/t3-worktree-setup"), "runOnWorktreeCreate": True}],
+        "defaultProjectScripts": [*own_scripts, {
+            "id": "herdr-setup", "name": "Herdr setup", "icon": "configure",
+            "command": str(HOME / ".local/bin/t3-worktree-setup"), "runOnWorktreeCreate": True}],
     })
     if json.dumps(settings, sort_keys=True) == before:
         print("settings: no change")
         return
     if path.is_file():
         shutil.copy2(path, path.with_name("settings.json.before-herdr-setup"))
+    path.parent.mkdir(parents=True, exist_ok=True)
     new = path.with_name("settings.json.new")
     new.touch(mode=0o600)
     new.write_text(json.dumps(settings, indent=2) + "\n")

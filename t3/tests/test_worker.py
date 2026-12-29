@@ -1,0 +1,124 @@
+"""t3-worker: the JSON for t3_thread_launch, the login, and the refusals."""
+
+import json
+import sqlite3
+
+from scratch import T3, ScratchHome
+
+
+class Worker(ScratchHome):
+    def setUp(self):
+        super().setUp()
+        self.brief = self.write(self.home / ".herdr/orchestrator/briefs/fix.md", "Fix it.\n")
+        self.reports = self.home / ".herdr/reports"
+        self.worktree = self.home / "worktrees/shop/fix"
+        self.made = self.home / "wt-new-calls"
+        self.stub("herdr-wt-new", f'echo "$*" >>"{self.made}"; echo "copied .env"; echo "{self.worktree}"')
+        self.usage("team")
+        state = self.home / ".t3/userdata/statev2.sqlite"
+        state.parent.mkdir(parents=True)
+        db = sqlite3.connect(state)
+        self.addCleanup(db.close)
+        db.execute("create table projection_projects (project_id, workspace_root, deleted_at)")
+        db.executemany("insert into projection_projects values (?, ?, ?)", [
+            ("p-shop", str(self.home / "Git/shop"), None), ("p-reports", str(self.reports), None),
+            ("p-gone", str(self.home / "Git/gone"), "2026-12-01")])
+        db.commit()
+
+    def usage(self, pick="", codex_room=True):
+        self.stub("herdr-claude-usage", f"""case "$1" in
+  --pick) echo "{pick}"; [ -n "{pick}" ] || {{ echo "both are full" >&2; exit 3; }} ;;
+  --codex-room) echo "ChatGPT plan at 97%"; exit {0 if codex_room else 3} ;;
+  *) exit 9 ;;
+esac""")
+
+    def worker(self, *options, repo=True, effort="high", exit_code=0):
+        place = ("--repo", "shop", "--branch", "ptrandev/fix") if repo else ()
+        return self.run_script(T3 / "bin/t3-worker", "--name", "fix", *place, "--model", "opus",
+                               "--effort", effort, "--parent", "thread-1", *options, exit_code=exit_code)
+
+    def launch(self, *options, **how):
+        return json.loads(self.worker(*options, **how).stdout)
+
+    def refuse(self, *options, **how):
+        """A refusal prints no JSON and leaves no worktree or report folder."""
+        result = self.worker(*options, exit_code=1, **how)
+        self.assertEqual(result.stdout, "")
+        self.assertFalse(self.made.exists())
+        self.assertFalse(self.reports.exists())
+        return result.stderr
+
+    def test_worker_with_a_repo(self):
+        launch = self.launch("--unattended")
+        message = launch.pop("message")
+        self.assertEqual(launch, {
+            "projectId": "p-shop",
+            "title": "fix",
+            "modelSelection": {"instanceId": "claude_team", "model": "claude-opus-5-6",
+                               "options": [{"id": "effort", "value": "high"}]},
+            "runtimeMode": "full-access",
+            "workspaceStrategy": {"type": "existing_worktree", "worktreePath": str(self.worktree),
+                                  "branch": "ptrandev/fix"},
+            "notifyOnCompletion": True,
+        })
+        self.assertEqual(self.made.read_text(), "shop ptrandev/fix\n")
+        for part in (str(self.brief), "Parent thread: thread-1.", "Mode: unattended.", f"Your folder: {self.worktree}"):
+            self.assertIn(part, message)
+
+    def test_worker_without_a_repo(self):
+        launch = self.launch(repo=False)
+        self.assertEqual(launch["projectId"], "p-reports")
+        self.assertEqual(launch["workspaceStrategy"], {"type": "root"})
+        self.assertIn(f"Your folder: {self.reports}/fix", launch["message"])
+        self.assertIn("Mode: attended.", launch["message"])
+        self.assertTrue((self.reports / "fix").is_dir())
+        self.assertFalse(self.made.exists())
+
+    def test_git_root_from_local_env(self):
+        self.write(self.home / ".config/herdr-core/local.env", 'HERDR_GIT_ROOT="$HOME/Code"\n')
+        self.assertIn(f"no project for {self.home}/Code/shop", self.refuse())
+
+    def test_login(self):
+        for pick, options, instance in (
+            ("team", (), "claude_team"), ("ultra", (), "claudeAgent"), ("team", ("--profile", "ultra"), "claudeAgent"),
+            ("ultra", ("--profile", "team"), "claude_team"), ("team", ("--chrome",), "claudeAgent"),
+            ("", ("--agent", "codex"), "codex"),
+        ):
+            with self.subTest(pick=pick, options=options):
+                self.usage(pick)
+                self.assertEqual(self.launch(*options)["modelSelection"]["instanceId"], instance)
+
+    def test_codex_worker(self):
+        launch = self.launch("--agent", "codex")
+        self.assertEqual(launch["modelSelection"], {"instanceId": "codex", "model": "gpt-6.3-astra",
+                                                    "options": [{"id": "reasoningEffort", "value": "high"}]})
+        self.assertIn(f"{self.home}/.t3/setup/session.md", launch["message"])
+
+    def test_full_plans_refuse(self):
+        self.usage("", codex_room=False)
+        self.assertIn("ChatGPT plan at 97%", self.refuse("--agent", "codex"))
+        self.assertIn("both are full", self.refuse())
+
+    def test_chrome_refuses_other_logins(self):
+        self.assertIn("--chrome needs the ultra login", self.refuse("--chrome", "--profile", "team"))
+        self.assertIn("--chrome needs the ultra login", self.refuse("--chrome", "--agent", "codex"))
+
+    def test_xhigh_needs_why(self):
+        self.assertIn("--why", self.refuse(effort="xhigh"))
+        self.assertIn("--why", self.refuse("--why", "high failed", "--model", "sonnet", effort="xhigh"))
+        launch = self.launch("--why", "high failed", effort="xhigh")
+        self.assertEqual(launch["modelSelection"]["options"], [{"id": "effort", "value": "xhigh"}])
+        self.assertIn("Effort: xhigh", launch["message"])
+
+    def test_why_does_not_raise_a_lower_effort(self):
+        self.assertNotIn("xhigh", self.launch("--why", "high failed")["message"])
+
+    def test_missing_brief_or_project_leaves_no_worktree(self):
+        self.assertIn("no project for", self.refuse("--repo", "other"))
+        self.assertIn("no project for", self.refuse("--repo", "gone"))
+        self.brief.unlink()
+        self.assertIn("write the brief first", self.refuse())
+
+    def test_failed_worktree_prints_no_json(self):
+        self.stub("herdr-wt-new", "exit 1")
+        self.assertEqual(self.worker(exit_code=1).stdout, "")

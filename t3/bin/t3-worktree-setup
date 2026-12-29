@@ -15,7 +15,7 @@ fi
 (
   cd "$root"
   comm -12 \
-    <(git ls-files --others --ignored --exclude-from="$include" | grep -v '/node_modules/' | sort) \
+    <(git ls-files --others --ignored --exclude-from="$include" | grep -vE '(^|/)node_modules/' | sort) \
     <(git ls-files --others --ignored --exclude-standard | sort)
 ) | while IFS= read -r file; do
   mkdir -p "$path/$(dirname -- "$file")"

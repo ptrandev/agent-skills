@@ -122,7 +122,7 @@ def main():
     ]
     if codex:
         lines.append(f"Before you act, read {HOME}/.t3/setup/session.md. The part \"Worker\" applies to you.")
-    if args.why:
+    if args.effort == "xhigh":
         lines.append(f"Effort: xhigh, for the one question of this task, because: {args.why}")
     print(f"t3-worker: {args.name} uses the login {login}", file=sys.stderr)
     print(json.dumps({
