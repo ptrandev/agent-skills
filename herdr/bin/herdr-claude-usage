@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Read the weekly work subscription limit through Claude Code's /usage command."""
+"""Read the weekly limit of one Claude login through Claude Code's /usage command.
+
+  herdr-claude-usage [PROFILE]          JSON: used_percentage, resets_at, session_percentage. The default is ultra.
+  herdr-claude-usage --text [PROFILE]   one line with the plan, or "unknown"
+  herdr-claude-usage --text all         one line for each login
+  herdr-claude-usage --pick             the work login for a new worker. The reason goes to stderr. Exit 3: both are full.
+"""
 
 import json
 import os
@@ -7,19 +13,30 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from profiles import PROFILES, name_of  # noqa: E402
 
 
 # Claude Code changes the middle fields between releases, for example "· day 4 of 7".
 # Match the percent and the reset field, and ignore any other field.
 WEEKLY = re.compile(r"^Current week \(all models\): ([0-9]+(?:\.[0-9]+)?)% used((?: · [^\n]*)?)$", re.MULTILINE)
+SESSION = re.compile(r"^Current session: ([0-9]+(?:\.[0-9]+)?)% used", re.MULTILINE)
+# A new worker starts on team first, then on ultra (Phillip, 28 Dec 2026). At these values a login is full.
+PICK_ORDER = ("team", "ultra")
+WEEK_FULL = 95
+SESSION_FULL = 90
+CACHE = Path.home() / ".cache/herdr"
+CACHE_SECONDS = 600
 MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 RESET = re.compile(r"^resets (.+) \(([^()]+)\)$")
-# "Dec 23, 3pm", "Dec 23 at 10am", "Jan 2, 3:12pm", or a time alone when the reset is less than a day away.
+# "Dec 23, 3pm", "Dec 23 at 10am", "Jan 2, 3:12pm", "Jan 3, 2027, 4am", or a time alone when the reset is less than a day away.
 WHEN = re.compile(
-    r"^(?:([A-Z][a-z]{2}) ([0-9]{1,2})(?:,| at) )?([0-9]{1,2})(?::([0-9]{2}))? ?([ap]m)$", re.IGNORECASE
+    r"^(?:([A-Z][a-z]{2}) ([0-9]{1,2})(?:, ([0-9]{4}))?(?:,| at) )?([0-9]{1,2})(?::([0-9]{2}))? ?([ap]m)$", re.IGNORECASE
 )
 
 
@@ -33,7 +50,7 @@ def parse_reset(text, now):
         zone = ZoneInfo(match[2].strip())
     except (ValueError, ZoneInfoNotFoundError):
         return None
-    month, day, hour, minute, half = when.groups()
+    month, day, year, hour, minute, half = when.groups()
     local_now = now.astimezone(zone)
     # Parse by hand, because strptime reads month names and am/pm from the locale.
     try:
@@ -41,15 +58,15 @@ def parse_reset(text, now):
         if not 1 <= hour <= 12:
             return None
         hour = hour % 12 + (12 if half.lower() == "pm" else 0)
-        date = (local_now.year, MONTHS.index(month.lower()) + 1, int(day)) if month else \
+        date = (int(year or local_now.year), MONTHS.index(month.lower()) + 1, int(day)) if month else \
             (local_now.year, local_now.month, local_now.day)
         reset = datetime(*date, hour, minute, tzinfo=zone)
     except ValueError:
         return None
     if not month and reset <= local_now:
         reset += timedelta(days=1)
-    # The display omits the year, including across New Year's Day.
-    if month and (local_now - reset).days > 7:
+    # Some releases omit the year, including across New Year's Day.
+    if month and not year and (local_now - reset).days > 7:
         reset = reset.replace(year=local_now.year + 1)
     return reset.astimezone(timezone.utc)
 
@@ -77,25 +94,100 @@ def parse_usage(output, now):
     raise ValueError("weekly plan usage is unavailable")
 
 
-def main():
+def read_usage(profile):
+    """Return (plan, usage). The usage is None when Claude Code does not show it."""
     env = {
         key: value for key, value in os.environ.items()
         if key not in {"CLAUDECODE", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
     }
-    env.update(CLAUDE_CONFIG_DIR=str(Path.home() / ".claude-work"), TZ="UTC", LC_ALL="C.UTF-8")
+    env.update(CLAUDE_CONFIG_DIR=str(Path.home() / PROFILES[profile]), TZ="UTC", LC_ALL="C.UTF-8")
+    plan = None
     try:
         with tempfile.TemporaryDirectory(prefix="herdr-usage-") as cwd:
-            result = subprocess.run(
-                ["claude", "--print", "--restricted", "--tools", "", "--no-session-persistence",
-                 "--output-format", "stream-json", "--verbose", "/usage"],
-                env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, text=True, timeout=45, check=True,
-            )
-        print(json.dumps(parse_usage(result.stdout, datetime.now(timezone.utc))))
+            def claude(*args):
+                return subprocess.run(["claude", *args], env=env, cwd=cwd, stdin=subprocess.DEVNULL, text=True,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=45, check=True).stdout
+            result = claude("--print", "--restricted", "--tools", "", "--no-session-persistence",
+                            "--output-format", "stream-json", "--verbose", "/usage")
+            usage = parse_usage(result, datetime.now(timezone.utc))
+            usage["session_percentage"] = session_percent(result)
+            try:
+                plan = json.loads(claude("auth", "status")).get("subscriptionType")
+            except (OSError, subprocess.SubprocessError, ValueError):
+                pass
+            return plan, usage
     except (OSError, subprocess.SubprocessError, ValueError):
-        print("herdr-claude-usage: weekly work plan usage is unavailable", file=sys.stderr)
-        return 1
-    return 0
+        return plan, None
+
+
+def session_percent(output):
+    """The use of the 5-hour window. Claude Code omits the line when no window is open."""
+    texts = [part.get("text", "") for event in map(json.loads, output.splitlines()) if event.get("type") == "assistant"
+             for part in event.get("message", {}).get("content", [])]
+    match = SESSION.search("\n".join(texts))
+    return float(match[1]) if match else 0
+
+
+def recent_usage(profile):
+    """The usage, at most 10 minutes old. A cached reading ends at the weekly reset."""
+    path, now = CACHE / f"claude-usage-{profile}.json", time.time()
+    try:
+        saved = json.loads(path.read_text())
+        if 0 <= now - saved["at"] < CACHE_SECONDS and now < (saved["usage"]["resets_at"] or now + 1):
+            return saved["usage"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    usage = read_usage(profile)[1]
+    if usage:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        new = path.with_name(f"{path.name}.{os.getpid()}")
+        new.write_text(json.dumps({"at": now, "usage": usage}))
+        new.replace(path)
+    return usage
+
+
+def pick():
+    full = []
+    for profile in PICK_ORDER:
+        usage = recent_usage(profile)
+        fact = f"{profile}: week {usage['used_percentage']:g}%, 5-hour window {usage['session_percentage']:g}%" \
+            if usage else f"{profile}: the limit cannot be read"
+        if not usage or (usage["used_percentage"] < WEEK_FULL and usage["session_percentage"] < SESSION_FULL):
+            print("; ".join([*full, fact]), file=sys.stderr)
+            print(profile)
+            return 0
+        full.append(f"{fact} (full)")
+    print("; ".join(full), file=sys.stderr)
+    return 3
+
+
+def main():
+    args = sys.argv[1:]
+    if args == ["--pick"]:
+        return pick()
+    text = "--text" in args
+    names = [arg for arg in args if arg != "--text"] or ["ultra"]
+    profiles = list(PROFILES) if text and names == ["all"] else [name_of(name) for name in names]
+    if len(names) != 1 or not all(profiles):
+        print(f"usage: herdr-claude-usage [--text] [{'|'.join(PROFILES)}], or --text all", file=sys.stderr)
+        return 2
+    failed = False
+    for profile in profiles:
+        plan, usage = read_usage(profile)
+        failed = failed or usage is None
+        if not text:
+            if usage:
+                print(json.dumps(usage))
+        elif usage:
+            reset = datetime.fromtimestamp(usage["resets_at"]).astimezone().strftime(", resets %a %d %b %H:%M %Z") \
+                if usage["resets_at"] else ""
+            print(f"{profile} (plan: {plan or 'unknown'}): {usage['used_percentage']:g}% of the week used{reset}, "
+                  f"{usage['session_percentage']:g}% of the 5-hour window")
+        else:
+            print(f"{profile}: unknown")
+    if failed:
+        print("herdr-claude-usage: weekly plan usage is unavailable", file=sys.stderr)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

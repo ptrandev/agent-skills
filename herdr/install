@@ -24,20 +24,19 @@ for f in "$src"/bin/*; do
   link "$f" "$HOME/.local/bin/$(basename -- "$f")"
 done
 link "$src/worker.md" "$config/worker.md"
-# Both Claude Code profiles read the same global rules and skills.
-for profile in "$HOME/.claude" "$HOME/.claude-work"; do
-  for f in "$src"/../global/*.md; do
-    link "$(CDPATH= cd -- "$src/../global" && pwd)/$(basename -- "$f")" "$profile/$(basename -- "$f")"
-  done
+# A plain `claude` reads the same global rules as the profiles.
+for f in "$src"/../global/*.md; do
+  link "$(CDPATH= cd -- "$src/../global" && pwd)/$(basename -- "$f")" "$HOME/.claude/$(basename -- "$f")"
 done
-[ -d "$HOME/.claude-work/skills" ] || link "$HOME/.claude/skills" "$HOME/.claude-work/skills"
-# The orchestrator has one memory, also when it runs in the personal profile.
+# The orchestrator has one memory, also when it runs in ~/.claude.
 slug=$(printf '%s' "$HOME/.herdr/orchestrator" | sed 's#[/.]#-#g')
 memory="$HOME/.claude-work/projects/$slug/memory"
 personal="$HOME/.claude/projects/$slug/memory"
 mkdir -p "$memory" "$(dirname -- "$personal")"
 # The profiles can share one projects folder. Then a link would point to itself.
 [ "$memory" -ef "$personal" ] || link "$memory" "$personal"
+# One folder for each Claude login: ultra, team, and personal.
+python3 "$src/lib/profiles.py" prepare
 # Codex reads the same global rules as Claude Code.
 mkdir -p "$HOME/.codex"
 link "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md"

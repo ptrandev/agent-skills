@@ -20,7 +20,12 @@ import json, os, re, subprocess, sys, time, uuid
 from pathlib import Path
 name, args, home = Path(sys.argv[0]).name, sys.argv[1:], Path.home()
 if "--print" in args:
-    sys.exit(subprocess.call(["cat", str(home / "usage.jsonl")]))
+    own = home / f"usage{Path(os.environ['CLAUDE_CONFIG_DIR']).name}.jsonl"
+    sys.exit(subprocess.call(["cat", str(own if own.exists() else home / "usage.jsonl")]))
+if args[:2] == ["auth", "status"]:
+    signed_in = not (Path(os.environ["CLAUDE_CONFIG_DIR"]) / "signed-out").exists()
+    print(json.dumps({"loggedIn": signed_in, "subscriptionType": "max"}, indent=2))
+    sys.exit(not signed_in)
 if "--settings" in args and Path(args[args.index("--settings") + 1]).is_file():
     settings = [Path(args[args.index("--settings") + 1]).read_text()]
 else:
@@ -81,7 +86,7 @@ class ScratchSession(unittest.TestCase):
         self.dir = self.home / "orchestrator"
         self.dir.mkdir()
         self.config = self.home / "local.env"
-        self.config.write_text("HERDR_ROLE=desktop\nHERDR_AGENT=claude\n")
+        self.config.write_text("HERDR_ROLE=desktop\nHERDR_AGENT=claude\nHERDR_WORKER_PROFILE=ultra\n")
         self.worktree = self.home / "work"
         self.worktree.mkdir()
 

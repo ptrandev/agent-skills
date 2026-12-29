@@ -64,6 +64,8 @@ class UsageTest(unittest.TestCase):
 
     def test_reset_can_cross_into_a_new_year(self):
         now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+        named = parse_usage(usage_event(1, "Jan 2, 2027, 4am", "America/New_York"), datetime(2026, 12, 28, tzinfo=timezone.utc))
+        self.assertEqual(named["resets_at"], datetime(2027, 1, 2, 9, tzinfo=timezone.utc).timestamp())
         reading = parse_usage(usage_event(99, "Jan 2, 3:12pm"), now)
         expected = datetime(2027, 1, 2, 15, 12, tzinfo=timezone.utc)
         self.assertEqual(reading["resets_at"], expected.timestamp())
@@ -157,6 +159,21 @@ exec '{shutil.which('hc')}' "$@"
         previous_log = log.read_text()
         self.call(str(BIN / "herdr-takeover"), "--auto")
         self.assertEqual(log.read_text(), previous_log)
+
+    def test_limit_of_ultra_does_not_move_a_team_worker(self):
+        self.start_orchestrator()
+        team = self.start_worker("team-worker", ORCHESTRATOR, "--profile", "team")
+        self.reading(98, datetime.now(timezone.utc).replace(second=0, microsecond=0) + timedelta(hours=1))
+        self.call(str(BIN / "herdr-takeover"), "--auto")
+        self.assertEqual(self.wait_for_agent(ORCHESTRATOR)["status"]["app"], "codex")
+        self.assertEqual(self.get("team-worker")["address"], team["address"])
+
+        # A manual switch and the way back keep the login.
+        self.call(str(BIN / "herdr-takeover"), "--to", "codex", "team-worker")
+        self.wait_for_agent("team-worker")
+        self.call(str(BIN / "herdr-takeover"), "--to", "claude", "team-worker")
+        back = self.wait_for_agent("team-worker")
+        self.assertEqual(self.starts(back)[-1]["profile"], str(self.home / ".claude-team"))
 
     def test_manual_switch_restores_missing_labels(self):
         self.start_orchestrator()

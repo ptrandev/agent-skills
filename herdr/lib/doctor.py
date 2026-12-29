@@ -20,6 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
+from profiles import FOLDERS, PROFILES, WORK, name_of
+
 HOME = Path.home()
 HERDR = Path(__file__).resolve().parents[1]
 REPO = HERDR.parent
@@ -96,9 +98,9 @@ def link_states():
     pairs = [(path, HOME / ".local/bin" / path.name) for path in sorted((HERDR / "bin").iterdir())]
     pairs.append((HERDR / "worker.md", CONFIG / "worker.md"))
     for name in (path.name for path in sorted((REPO / "global").glob("*.md"))):
-        pairs += [(REPO / "global" / name, HOME / profile / name) for profile in (".claude", ".claude-work")]
+        pairs += [(REPO / "global" / name, HOME / profile / name) for profile in FOLDERS]
     pairs.append((REPO / "global/CLAUDE.md", HOME / ".codex/AGENTS.md"))
-    pairs.append((HOME / ".claude/skills", HOME / ".claude-work/skills"))
+    pairs += [(HOME / ".claude/skills", HOME / folder / "skills") for folder in PROFILES.values()]
     if ROLE == "laptop":
         app = HOME / ".config/herdr-app"
         pairs += [(mod, app / "mods" / mod.name) for mod in sorted((HERDR / "app-mods").iterdir()) if mod.is_dir()]
@@ -182,18 +184,23 @@ def services():
 
 
 def logins():
-    for profile in (".claude-work", ".claude"):
+    default = os.environ.get("HERDR_WORKER_PROFILE", "auto")
+    if default == "auto" or name_of(default) in WORK:
+        yield "ok", f"new workers use the Claude login: {default}"
+    else:
+        yield "DIFFERENT", f"HERDR_WORKER_PROFILE={default} in local.env: use auto, team, or ultra"
+    for name, profile in PROFILES.items():
         code, output = run("claude", "auth", "status", env={"CLAUDE_CONFIG_DIR": str(HOME / profile)})
         try:
             status = json.loads(output)
         except ValueError:
             status = {}
         if status.get("loggedIn"):
-            yield "ok", f"Claude login in ~/{profile}, until {str(status.get('loginExpiresAt', '?'))[:10]}"
-        elif profile == ".claude-work":
-            yield "PHILLIP", f"Claude login: CLAUDE_CONFIG_DIR=~/{profile} claude, then /login"
+            yield "ok", f"Claude login {name} ({status.get('subscriptionType')}) in ~/{profile}, until {str(status.get('loginExpiresAt', '?'))[:10]}"
+        elif name in WORK:
+            yield "PHILLIP", f"Claude login {name}: CLAUDE_CONFIG_DIR=~/{profile} claude, then /login"
         else:
-            yield "note", f"no Claude login in ~/{profile}. Only the personal profile needs it"
+            yield "note", f"no Claude login {name}. If you want it: CLAUDE_CONFIG_DIR=~/{profile} claude, then /login"
     yield ("ok", "Codex login") if run("codex", "login", "status")[0] == 0 else ("PHILLIP", "Codex login: codex login")
     yield ("ok", "GitHub login") if run("gh", "auth", "status")[0] == 0 else ("PHILLIP", "GitHub login: gh auth login")
 
@@ -289,6 +296,7 @@ def facts():
     with ThreadPoolExecutor() as pool:
         names = ("hc", "claude", "codex", "node")
         found.update(zip((f"{name} version" for name in names), pool.map(version, names)))
+    found["login of new workers"] = os.environ.get("HERDR_WORKER_PROFILE", "auto")
     path = HOME / ".claude-work/settings.json"
     for key, value in (json.loads(path.read_text()) if path.exists() else {}).items():
         if key == "skillOverrides":

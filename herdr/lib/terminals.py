@@ -13,6 +13,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from profiles import FOLDERS
+
 AGENTS = ("claude", "codex")
 SHELLS = ("bash", "dash", "fish", "sh", "zsh")
 SHELL_FLAGS = ("-i", "-l", "-il", "-li", "--login")
@@ -59,7 +61,7 @@ def claude_transcript(terminal):
     """
     pid = (terminal.get("foreground") or {}).get("pid") or terminal.get("pid")
     found = []
-    for profile in (Path.home() / ".claude", Path.home() / ".claude-work"):
+    for profile in (Path.home() / folder for folder in FOLDERS):
         try:
             session = json.loads((profile / "sessions" / f"{pid}.json").read_text())
         except (OSError, ValueError):

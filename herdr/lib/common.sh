@@ -21,6 +21,7 @@ fi
 : "${HERDR_GAME_PROCESSES:=}"                  # extra Windows process names that mean "gaming"
 : "${HERDR_AGENT:=claude}"                     # claude or codex: the default for the orchestrator and workers
 : "${HERDR_WORKER_MODEL:=opus}"
+: "${HERDR_WORKER_PROFILE:=auto}"              # the Claude login of new workers: auto, ultra, team, or personal
 : "${HERDR_ORCHESTRATOR_MODEL:=claude-opus-5-5[1m]}"
 : "${HERDR_ORCHESTRATOR_EFFORT:=medium}"       # Claude Code and Codex. It wins over the effort in the settings files
 

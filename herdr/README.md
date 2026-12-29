@@ -17,7 +17,8 @@ The setup has two machines:
 | `bin/herdr-orchestrator` | Starts the orchestrator, or shows it when it already runs. It resumes the last live conversation. A terminal that holds only a shell gets the orchestrator back in place. |
 | `bin/herdr-worker` | Starts a Claude Code or Codex worker in its own space, on this machine or the other one. |
 | `bin/herdr-takeover` | Switches the desktop orchestrator and workers between Claude Code and Codex. |
-| `bin/herdr-claude-usage` | Prints weekly Claude Code usage and its reset time for the work profile. |
+| `bin/herdr-claude-usage` | Prints weekly Claude Code usage and its reset time for one login. `--text all` prints one line for each login. `--pick` picks the login of a new worker. |
+| `lib/profiles.py` | The names and folders of the Claude logins. It makes each folder ready, without the login. |
 | `lib/worker-terminal.sh` | The part of `herdr-worker` that runs in the worker's terminal. It starts the agent, and resumes it after a restart. |
 | `bin/herdr-wt-new` | Creates a worktree, copies ignored env files, and runs the repo's setup hook. |
 | `bin/herdr-wt-run` | Runs the repo's dev server on a free port (`HERDR_PORT`). |
@@ -97,7 +98,7 @@ Both agents use the same files:
 | Skills | `~/.claude/skills/`, from `scripts/link-skills` | `~/.agents/skills/`, from `scripts/link-skills` |
 | Orchestrator rule | `orchestrator.md`, appended to the system prompt | `orchestrator.md`, as developer instructions |
 | Worker rules | `worker.md`, appended to the system prompt | `worker.md`, as developer instructions |
-| Orchestrator memory | Auto memory in `~/.claude-work/projects/<folder>/memory/` | The same folder, in `$HERDR_MEMORY_DIR`. `herdr/install` links the memory folder of the personal profile to it |
+| Orchestrator memory | Auto memory in `~/.claude-work/projects/<folder>/memory/` | The same folder, in `$HERDR_MEMORY_DIR`. `herdr/install` links the memory folders of `~/.claude` and `~/.claude-team` to it |
 | Resume the orchestrator | `--resume <id>`, with the transcript path in `~/.herdr/orchestrator/claude-session` | `codex resume <id>`, with the id in `~/.herdr/orchestrator/codex-session` |
 | Resume a worker | `--resume <id>`, with the id in `~/.herdr/workers/` | `codex resume <id>`, with the id in `~/.herdr/workers/` |
 
@@ -105,13 +106,37 @@ The orchestrator uses the effort in `HERDR_ORCHESTRATOR_EFFORT`, or medium, with
 `--effort`, or `HERDR_WORKER_EFFORT`, or high, with both agents. On Codex, the orchestrator uses `gpt-6.2-sol`.
 Codex workers use the model that `--model` names. For `sonnet` and `haiku`, they use `gpt-6.2-sol`. If
 `--model` is empty or another Claude model or tier, they use `HERDR_CODEX_WORKER_MODEL`, or `gpt-6.2-sol`.
-Codex has one login, so `--profile personal` and `--chrome` need Claude Code. Codex runs with `--no-daemon` to
+Codex has one login, for work, so `--profile personal` and `--chrome` need Claude Code. Codex runs with `--no-daemon` to
 keep its commands inside `hc`.
+
+### Claude logins
+
+Each login has its own folder, so all three stay signed in side by side. `herdr-worker --profile` picks one.
+`HERDR_WORKER_PROFILE` in `local.env` is the default for new workers, and `auto` is its value when it is empty.
+
+With `auto`, a new worker starts on `team` while the week is under 95% and the 5-hour window is under 90%.
+Then it starts on `ultra`, under the same limits. If both are full, it does not start. If the limit
+of a login cannot be read, that login counts as free. `herdr-worker` prints the login and the reason. A
+reading is at most 10 minutes old.
+
+| Profile | Folder | Use |
+|---|---|---|
+| `ultra`, also `work` | `~/.claude-work` | Work, and the orchestrator |
+| `team` | `~/.claude-team` | Work |
+| `personal` | `~/.claude-personal` | Private tasks, only when you name it |
+
+- `herdr/install` runs `lib/profiles.py prepare`. It links the global rules and skills, and copies the settings once. It
+  also answers the questions of a first start. It never reads or copies a login.
+- `ultra` and `team` share the work memory. Each one keeps its own conversations.
+- `personal` gets the global rules and skills. It gets no work memory, hooks, plugins, or MCP servers.
+- Connectors (Slack, Linear, Google) belong to the Claude account. You connect them once for each login.
+- A running worker keeps its login. No script moves it between `ultra` and `team`.
+- On macOS, the login is in the keychain. An `hc` terminal can read it. An `ssh` session cannot.
 
 ### Takeover
 
 The desktop timer runs `herdr-takeover --auto` every five minutes. At 98% weekly use, it
-switches the orchestrator and work-profile workers to Codex. After the weekly reset, it
+switches the orchestrator and the `ultra` workers to Codex. It reads the limit of `ultra` only. After the weekly reset, it
 switches them to Claude Code. Each switch sets the default for new workers and orchestrator
 restarts. The timer records the agent and reset time in `takeover-state.json`.
 

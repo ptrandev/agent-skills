@@ -17,7 +17,7 @@ the other one. [README.md](README.md) explains how the parts work.
 | Windows | 1. In PowerShell as administrator, run `wsl --install -d Ubuntu`. Restart, then choose the Linux user name.<br>2. In Ubuntu, run `curl -fsSL https://claude.ai/install.sh \| bash`. |
 | macOS | 1. Install Homebrew from <https://brew.sh>. It asks for the Mac password and installs Git.<br>2. In Terminal, run `curl -fsSL https://claude.ai/install.sh \| bash`. |
 
-Then start the agent with the work profile, sign in, and give it this file:
+Then start the agent with the `ultra` login, sign in, and give it this file:
 
 ```sh
 CLAUDE_CONFIG_DIR=~/.claude-work ~/.local/bin/claude "Read https://raw.githubusercontent.com/ptrandev/agent-skills/master/herdr/SETUP.md and do it."
@@ -71,11 +71,13 @@ Do them in this order, because later steps need the first ones. Each command ope
 
 | Order | Login | Command or place | Minutes |
 |---|---|---|---|
-| 1 | Claude Code, work profile | `CLAUDE_CONFIG_DIR=~/.claude-work claude`, then `/login`. Done when this agent already runs in it. | 2 |
+| 1 | Claude Code, `ultra` | `CLAUDE_CONFIG_DIR=~/.claude-work claude`, then `/login`. Done when this agent already runs in it. | 2 |
+| 1 | Claude Code, `team` | `CLAUDE_CONFIG_DIR=~/.claude-team claude`, then `/login`. Choose the team organization. | 2 |
+| 1 | Claude Code, `personal` | `CLAUDE_CONFIG_DIR=~/.claude-personal claude`, then `/login` with the private account. Optional. | 2 |
 | 2 | GitHub | `gh auth login`: GitHub.com, HTTPS, browser | 2 |
 | 3 | Codex | `codex login` | 2 |
 | 4 | Tailscale | The app on Windows or macOS, with the account of the other machine | 3 |
-| 5 | Linear, Slack, Google | <https://claude.ai/settings/connectors>. They belong to the Claude account, so look only if one is missing. | 0 to 5 |
+| 5 | Linear, Slack, Google | <https://claude.ai/settings/connectors>. They belong to the Claude account. Connect them for `ultra` and for `team`. | 0 to 5 |
 | 6 | Chrome | Sign in to Chrome, install the Claude extension, and sign in to it. Give the browser a name. | 5 |
 | 7 | Xcode and App Store Connect, macOS only | Install Xcode from the App Store. Add the Apple account in Xcode > Settings > Accounts. | 10, plus the download |
 
@@ -84,6 +86,8 @@ After login 2, do this yourself:
 1. Run `gh auth setup-git`, so that Git uses the login.
 2. Ask Phillip for the name and email for commits, then set them with `git config --global user.name` and `user.email`.
 3. Clone each repository in [`skills/shared/repos.md`](../skills/shared/repos.md) into `HERDR_GIT_ROOT`: `gh repo clone <owner/name>`.
+
+New workers use `team` first, then `ultra`. To change that, set `HERDR_WORKER_PROFILE` in `local.env`. [README.md](README.md) explains `auto`.
 
 After login 6, write the browser names into `HERDR_BROWSER` and `HERDR_PEER_BROWSER` in `local.env`.
 
@@ -123,7 +127,7 @@ place here. It keeps a file that is newer here, and it saves each file that it r
 
 | Part | What it is | Where it lives |
 |---|---|---|
-| `memory` | What the orchestrator remembers | `~/.claude-work/projects/<folder>/memory/`. The personal profile links to it. |
+| `memory` | What the orchestrator remembers | `~/.claude-work/projects/<folder>/memory/`. `~/.claude` and `~/.claude-team` link to it. |
 | `orchestrator` | Ledger, briefs, timers file, support list | `~/.herdr/orchestrator/` |
 | `reports` | Reports and handoffs of the workers, text only | `~/.herdr/reports/` |
 | `rubric` | Private review rows of `/phillip` | `skills/phillip/RUBRIC.private.md`, ignored by Git |

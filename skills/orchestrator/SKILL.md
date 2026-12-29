@@ -95,7 +95,7 @@ Decide each field. Ask Phillip only when the request does not settle a field and
 | branch | `ptrandev/<short-kebab-summary>`. An existing branch named by Phillip wins. |
 | mode | `ship` when Phillip approved the work to deploy and it needs no review from him. `unattended` when Phillip says "run until done", "while I'm away", "overnight", or similar. Else `attended`. |
 | agent | Omit `--agent`, so `herdr-worker` uses `$HERDR_AGENT`. Pass `--agent claude` or `--agent codex` only when Phillip names an agent. |
-| profile | Always `work`. The personal profile has no login on the desktop yet. If Phillip asks for personal, tell him it is not set up. |
+| profile | Omit `--profile`. `herdr-worker` then uses the `team` login first, and `ultra` when `team` is full. It prints the login and the reason. Record that login in the ledger. Pass `--profile ultra` or `--profile team` when Phillip names one, or when the task needs a connector that only one has. If it does not start because both are full, tell Phillip. Pass `--profile personal` only when Phillip names it, because it has no work memory and no work connectors. **Never move a running worker between `team` and `ultra`.** Run `herdr-claude-usage --text all` to see the use of each. |
 | model | For Claude Code, use `opus` for code, causes, chat instructions, design, overwatch, and open-ended work. Use `sonnet` for routine work: alert watch, support triage, queue samples, timed checks with a written script, and cleanup. **If both fit equally, use `opus`.** Never start a worker on `haiku`. For Codex, pass the same tier, or the Codex model id that Phillip names. `herdr-worker` picks the Codex model for a tier. Record the Codex model in the ledger. |
 | effort | Choose the model first. Pass `--effort` each time. "Model delegation" in the global `CLAUDE.md` defines the levels. `sonnet`: `low` for a finished script that reports a number, `medium` for a scheduled check or cleanup, `high` rarely, for a long list against fixed rules. `opus`: `medium` for a small code change with a clear goal, `high` for hard code, unknown causes, chat instructions, design, overwatch, money, and member data. If a worker is stuck on `medium`, start a new one on `high` with the handoff. |
 | `xhigh` | Very rare, for one question that beats `high`. Start one new `opus` worker with `--effort xhigh --why "<reason>"` only when the handoff of a worker on `high` says what it tried and why it failed. Name it in the ledger. After that question, go back to `high`. Never use `max`. |
@@ -114,7 +114,7 @@ separately.
    ```sh
    hc run --bg --name start-<name> -- bash -c 'set -o pipefail
      path=$(herdr-wt-new <repo> <branch> | tee /dev/stderr | tail -n 1) &&
-     herdr-worker --parent orchestrator --name <name> --cwd "$path" --on local [--agent <a>] --profile <p> --model <m> --effort <e> [--unattended|--ship] [--chrome] \
+     herdr-worker --parent orchestrator --name <name> --cwd "$path" --on local [--agent <a>] [--profile <p>] --model <m> --effort <e> [--unattended|--ship] [--chrome] \
        "$(cat ~/.herdr/orchestrator/briefs/<name>.md)"'
    ```
 
@@ -253,8 +253,8 @@ Start a cleanup worker without being asked:
 
 ## Takeover
 
-The desktop timer switches the orchestrator and work-profile workers to Codex at 98% weekly
-Claude Code usage. It switches them back to Claude Code after the reset. The timer updates the
+The desktop timer switches the orchestrator and the `ultra` workers to Codex at 98% weekly
+usage of `ultra`. It switches them back to Claude Code after the reset. The timer updates the
 default for new workers and records each switch in the ledger.
 
 | When | Action |

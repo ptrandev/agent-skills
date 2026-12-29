@@ -62,7 +62,7 @@ To turn off Claude skills on one machine, list them in `~/.config/agent-skills/d
 one shell glob per line, for example `gstack-*`. A line can name a bundled skill too, for
 example `dataviz`. The linker matches each glob against the folder names and `name:` values in
 `~/.claude/skills`. It sets each match to `"off"` under `skillOverrides` in
-`~/.claude/settings.json` and `~/.claude-work/settings.json`. The file owns every `"off"` entry,
+the `settings.json` of `~/.claude` and of each Claude login folder. The file owns every `"off"` entry,
 so the linker removes an `"off"` entry that the file does not name. Codex skills stay on.
 
 On a Herdr machine, the linker also applies [`global/claude-skills-disabled`](global/claude-skills-disabled),
@@ -119,7 +119,7 @@ For a complete Mac setup for `/phillip`, use
 
 ### Count tokens
 
-`scripts/token-usage` counts the tokens of the Claude Code sessions on one machine by profile, model,
+`scripts/token-usage` counts the tokens of the Claude Code sessions on one machine by login folder, model,
 and main session or subagent. It reads the local transcripts, prints numbers only, and changes nothing.
 The default period is 24 hours. For the last 7 days, run `scripts/token-usage --hours 168`.
 

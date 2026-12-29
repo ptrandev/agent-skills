@@ -12,6 +12,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from profiles import PROFILES, WORK, name_of
 from terminals import AGENTS, claude_transcript, get as hc_get, lost_agent
 
 # Weekly Claude Code use at which sessions switch to Codex (Phillip, 15 Dec 2026).
@@ -57,6 +58,11 @@ def agent_of(terminal):
     if reported == "codex":
         return "codex"
     return labels.get("herdr.agent")
+
+
+def profile_of(terminal):
+    """The Claude login of a worker. The orchestrator has no label and runs on ultra."""
+    return name_of((terminal.get("labels") or {}).get("herdr.profile", "ultra")) or "ultra"
 
 
 def at_limit(target):
@@ -141,7 +147,7 @@ def previous_transcript(terminal, source, home, orchestrator_dir):
             except OSError:
                 continue
             if path.suffix == ".jsonl" and path.is_file():
-                if re.search(r"/\.claude(-work)?/projects/", str(path)) and source == "claude":
+                if re.search(r"/\.claude(-[a-z]+)?/projects/", str(path)) and source == "claude":
                     return path
                 if "/sessions/" in str(path) and path.name.startswith("rollout-") and source == "codex":
                     return path
@@ -149,7 +155,7 @@ def previous_transcript(terminal, source, home, orchestrator_dir):
     # A session without a first response has no transcript. The original task,
     # ledger and handoff still exist. Keep the lookup path in the handoff.
     if source == "claude":
-        return home / ".claude-work/projects" / re.sub(r"[^a-zA-Z0-9-]", "-", str(cwd))
+        return home / PROFILES[profile_of(terminal)] / "projects" / re.sub(r"[^a-zA-Z0-9-]", "-", str(cwd))
     return home / ".codex" / "sessions"
 
 
@@ -225,7 +231,7 @@ class Takeover:
             if term.get("state") != "live" or agent_of(term) != source or lost_agent(term):
                 continue
             if term["name"] == self.name or (
-                labels.get("herdr.worker") == "1" and labels.get("herdr.profile", "work") == "work"
+                labels.get("herdr.worker") == "1" and profile_of(term) in WORK
             ):
                 yield term
 
@@ -286,7 +292,7 @@ Use git and the PR to check current work before you act.
         name = term["name"]
         args = [
             "--name", name, "--cwd", term["cwd"], "--on", "local", "--agent", target,
-            "--parent", parent, "--handoff", str(handoff), "--space", labels.get("herdr.space", f"w-{name}"),
+            "--profile", profile_of(term), "--parent", parent, "--handoff", str(handoff), "--space", labels.get("herdr.space", f"w-{name}"),
             "--tab", labels.get("herdr.tab", f"w-{name}-main"),
         ]
         argv = term.get("argv") or []
@@ -394,7 +400,10 @@ Use git and the PR to check current work before you act.
                     reset = last_reset
 
             if reason:
-                self.queue(self.candidates("claude" if agent == "codex" else "codex"), agent)
+                moving = self.candidates("claude" if agent == "codex" else "codex")
+                if agent == "codex":  # The reading is the limit of ultra. A team worker has its own limit.
+                    moving = (term for term in moving if profile_of(term) == "ultra")
+                self.queue(moving, agent)
                 self.state["switch_reason"] = reason
                 self.state.pop("fallback_workers", None)
             elif previous == "claude" and self.state.get("fallback_workers") and (

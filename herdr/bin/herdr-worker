@@ -17,7 +17,9 @@ usage: herdr-worker --name NAME --cwd DIR [options] TASK
   --on MACHINE|auto  where to run: a machine from `hc machine ls`, "local", or "auto"
                      (default: auto, which asks herdr-place)
   --agent A          claude or codex (default: $HERDR_AGENT, or claude)
-  --profile P        work (default) or personal. Codex has one profile: work.
+  --profile P        the Claude login: auto, ultra, team, or personal (default: $HERDR_WORKER_PROFILE,
+                     or auto). auto takes team while it has room, then ultra. "work" is another name
+                     for ultra. Codex has one login, for work only.
   --model M          Claude model or tier (default: $HERDR_WORKER_MODEL), or a Codex model id.
                      Codex uses gpt-6.2-sol when M is empty or a Claude model or tier. For a
                      tier above sonnet, $HERDR_CODEX_WORKER_MODEL replaces it.
@@ -35,7 +37,7 @@ EOF
   exit 2
 }
 
-name="" cwd="" on="auto" agent="$HERDR_AGENT" profile="work" model="$HERDR_WORKER_MODEL" effort="${HERDR_WORKER_EFFORT:-high}" mode="attended" show=1 chrome=0 self=${HC_TERMINAL_ID:-}
+name="" cwd="" on="auto" agent="$HERDR_AGENT" profile="$HERDR_WORKER_PROFILE" model="$HERDR_WORKER_MODEL" effort="${HERDR_WORKER_EFFORT:-high}" mode="attended" show=1 chrome=0 self=${HC_TERMINAL_ID:-}
 handoff="" space="" tab="" why=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -73,8 +75,21 @@ case "$effort" in
     ;;
   *) die "--effort must be low, medium, or high" ;;
 esac
+asked=$profile why_profile=""
+if [ "$profile" = auto ]; then
+  profile=ultra  # Codex has its own login. The label is for a later switch back to Claude Code.
+  if [ "$agent" = claude ]; then
+    reason=$(mktemp)
+    profile=$(herdr-claude-usage --pick 2>"$reason") || profile=""
+    why_profile=$(cat "$reason")
+    rm -f "$reason"
+    [ -n "$profile" ] || die "not started: no work login has room. $why_profile"
+  fi
+fi
+[ "$profile" != work ] || profile=ultra
+profile_dir=$(python3 "$HERDR_SETUP_DIR/lib/profiles.py" dir "$profile") || die "--profile must be auto, ultra, team, or personal"
 if [ "$agent" = codex ]; then
-  [ "$profile" = work ] || die "Codex has one profile: work"
+  [ "$profile" != personal ] || die "Codex has only a work login, so it cannot run with --profile personal"
   [ "$chrome" = 0 ] || [ -n "$handoff" ] || die "--chrome needs --agent claude"
 fi
 [ -n "$self" ] || die "run this from an hc terminal, or pass --parent, so the worker knows whom to report to"
@@ -110,11 +125,27 @@ else
 fi
 cwd=$(expand_home "$cwd" "$home")
 
-case "$profile" in
-  work) config_dir="$home/.claude-work" ;;
-  personal) config_dir="$home/.claude" ;;
-  *) die "--profile must be work or personal" ;;
-esac
+config_dir="$home/$profile_dir"
+# True only when Claude Code says "signed out". Without a login, a worker waits at the sign-in screen.
+# On macOS, a terminal of hc can read the login in the keychain, but ssh cannot.
+signed_out() {
+  local login check="PATH=\"\$HOME/.local/bin:/opt/homebrew/bin:\$PATH\" CLAUDE_CONFIG_DIR='$1' claude auth status"
+  if [ -n "$on" ]; then
+    login=$(hc exec --on "$on" --timeout 20 "$check" 2>/dev/null) || true
+  else
+    login=$(PATH="$PATH" CLAUDE_CONFIG_DIR="$1" claude auth status 2>/dev/null </dev/null) || true
+  fi
+  [[ "$login" =~ \"loggedIn\":\ *false ]]
+}
+if [ "$agent" = claude ] && signed_out "$config_dir"; then
+  if [ "$asked" = auto ] && [ "$profile" = team ] && ! signed_out "$home/.claude-work"; then
+    profile=ultra profile_dir=.claude-work config_dir="$home/.claude-work"
+    why_profile="team is signed out on ${on:-this machine}"
+  else
+    die "the $profile login is missing on ${on:-this machine}. Phillip runs there: CLAUDE_CONFIG_DIR=~/$profile_dir claude, then /login"
+  fi
+fi
+[ "$agent" = codex ] || echo "herdr-worker: $name uses the login $profile${why_profile:+ ($why_profile)}" >&2
 
 if [ "$mode" = "ship" ]; then
   rules="Mode: ship. You own this task to production: push, PR, CI, ready, merge, deploy, read-only production check, Linear. Report once when it is live, or when you need a decision."

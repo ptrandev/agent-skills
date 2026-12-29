@@ -58,6 +58,10 @@ case "${1:-}" in
     printf '%s\n' "$2" >"$dir/agent"
     printf '%s' "${!#}" >"$dir/message"
     printf '%s\0' "${@:3:$#-3}" >"$dir/command"
+    # The work logins share one memory. A failure here must not stop the worker.
+    if [ "$3" = env ]; then
+      python3 "$HERDR_SETUP_DIR/lib/profiles.py" memory "${4#CLAUDE_CONFIG_DIR=}" "$PWD" || true
+    fi
     launch
     ;;
   --resume)

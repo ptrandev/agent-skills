@@ -5,17 +5,21 @@
   scripts/token-usage --hours 168     the last 7 days
   scripts/token-usage --json          the same rows as JSON
 
-It reads the transcripts of both profiles (~/.claude and ~/.claude-work) and changes nothing. A message
+It reads the transcripts in ~/.claude and in the folder of each login, and changes nothing. A message
 that several lines or files repeat counts once, by its id.
 """
 import argparse
 import json
 import os
+import sys
 import time
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "herdr/lib"))
+from profiles import FOLDERS  # noqa: E402
 
 FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 
@@ -59,9 +63,9 @@ def main():
     start = time.time() - options.hours * 3600
     since = datetime.fromtimestamp(start, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     jobs, seen = [], set()
-    for profile in (".claude", ".claude-work"):
+    for profile in reversed(FOLDERS):
         for path in (Path.home() / profile / "projects").rglob("*.jsonl"):
-            real = os.path.realpath(path)  # One profile can link to the other.
+            real = os.path.realpath(path)  # ~/.claude can link to another folder, so it comes last.
             if real not in seen and path.stat().st_mtime >= start:
                 seen.add(real)
                 jobs.append((profile, real, since))
@@ -93,10 +97,10 @@ def main():
         print(json.dumps({"since": since + "Z", "rows": table}, indent=1))
         return
     print(f"since {since}Z, token counts in millions, context per call in thousands")
-    print(f"{'profile':<13}{'kind':<10}{'model':<27}{'sessions':>8}{'calls':>8}{'input':>8}{'write':>8}"
+    print(f"{'folder':<18}{'kind':<10}{'model':<27}{'sessions':>8}{'calls':>8}{'input':>8}{'write':>8}"
           f"{'read':>10}{'output':>8}{'total':>10}{'context':>9}")
     for row in table:
-        print(f"{row['profile']:<13}{row['kind']:<10}{row['model']:<27}{row['sessions']:>8}{row['calls']:>8}"
+        print(f"{row['profile']:<18}{row['kind']:<10}{row['model']:<27}{row['sessions']:>8}{row['calls']:>8}"
               + "".join(f"{row[key] / 1e6:>{width}.2f}" for key, width in
                         (("input", 8), ("cache_write", 8), ("cache_read", 10), ("output", 8), ("total", 10)))
               + f"{row['context_per_call'] / 1e3:>9.0f}")

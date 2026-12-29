@@ -234,9 +234,10 @@ if { [ "$is_herdr" = true ] || [ -f "$disabled_file" ]; } && [ "$selected_scope"
   fi
   names_json=$(for file in "$@"; do [ ! -f "$file" ] || { cat "$file"; echo; }; done | disabled_names | jq -R . | jq -cs .)
   applied=
-  for settings_file in "$HOME/.claude/settings.json" "$HOME/.claude-work/settings.json"; do
+  for settings_file in "$HOME/.claude/settings.json" "$HOME/.claude-work/settings.json" \
+    "$HOME/.claude-team/settings.json" "$HOME/.claude-personal/settings.json"; do
     [ -d "$(dirname -- "$settings_file")" ] || continue
-    # The work profile can link to the same file. Write each file once.
+    # The work folder can link to the same file. Write each file once.
     if [ -n "$applied" ] && [ -e "$settings_file" ] && [ "$settings_file" -ef "$applied" ]; then
       continue
     fi
