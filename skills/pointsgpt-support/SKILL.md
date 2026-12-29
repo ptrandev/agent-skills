@@ -112,10 +112,11 @@ If one member wrote in two channels, post the diagnosis in the private one. In t
 
 1. For each case and text that waits, read the lines of `ledger.md` that are newer than the question. Set a case from
    `waits for yes` to `yes` or `declined`. A case that is `shipping` or `live` keeps its state. Set a text to
-   `yes <ledger time>` only if its state was `waits for yes`, and the answer came after its words were sent to the decider. A
-   `draft` stays a `draft`, also when the case gets a yes. A general permission in the ledger is no yes to a text.
-2. Collect each case with the state `diagnosed`, and each `shipping` or `live` case with a text in the state `draft`. If there
-   is none, send nothing.
+   `yes <ledger time>` only if its state was `waits for yes`, the answer came after its words were sent to the decider, and
+   the answer covers the text. A plain "yes" to the case covers the fix and the text. A yes to only the fix leaves the text at
+   `waits for yes`. A `draft` stays a `draft`, also when the case gets a yes. A general permission in the ledger is no yes to a text.
+2. Collect each case with the state `diagnosed`, and each `shipping` or `live` case with a text in the state `draft` or
+   `ask first`. If there is none, send nothing.
 3. Write one text for each member who can get one, also when the member has two cases. "The words" in
    [references/text.md](references/text.md) owns its form. Write it to "Texts" in the tracker, with the state `draft`.
 4. Send **one** message with all of them, with `t3_thread_send`, to the thread that the line `Parent thread:` of your first message
@@ -160,8 +161,8 @@ Look at each case with the state `live`.
 4. Three days after the text, or after the fix reply when there was no text, look once at the member's chats since then.
    Write the result in the column `look`: `good answer`, `did not come back`, or `failed again`.
 5. If it failed again, set the case to `diagnosed` with the new facts.
-6. Set the case to `closed` when each member with a thread or a sent text has a look. A case with a text in the state `draft`,
-   `waits for yes`, `yes`, or `sending` stays open.
+6. Set the case to `closed` when each member with a thread or a sent text has a look. A case stays open while a text is
+   `draft`, `ask first`, `waits for yes`, `yes`, `with <other case>`, or `sending`.
 
 ## Tracker
 
@@ -178,8 +179,8 @@ Change the tracker right after each post, answer, and send. A round that stops h
   | `waits for yes` | The words were sent to the decider |
   | `yes <ledger time>` | The decider said yes to these words, in that line of the ledger |
   | `declined` | The decider said no |
-  | `with <other case>` | The text of the other case covers this one too. It goes out when both cases are `live`, or when the decider says yes to new words for one of them. |
-  | `ask first: <reason>` | An open refund or cancel request, or another doubt. The decider answers for this member alone. |
+  | `with <other case>` | The text of the other case covers this one too. It goes out when both cases are `live`, or when the decider says yes to new words for one of them. When the other text ends as `sent`, `declined`, or `no: <reason>`, this one gets the same state. |
+  | `ask first: <reason>` | An open refund or cancel request, or another doubt. The next triage message names the reason with the words. Then the state is `waits for yes`. |
   | `sending <UTC time>` | A worker is about to press Send, or pressed it |
   | `sent <UTC time>` | Delivered |
   | `no: <reason>` | No text |

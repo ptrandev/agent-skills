@@ -21,7 +21,7 @@ Hi Ada, it's the PointsGPT team. Sorry your search stopped when you gave two ret
 
 ## Can this member get a text?
 
-Do all checks right before the send, also when an earlier check passed. "Can this member get a text" in the `facts` file owns the lookups.
+If `text` says `sending`, go to "Send" now. Otherwise do all checks right before the send, also when an earlier check passed. "Can this member get a text" in the `facts` file owns the lookups.
 
 | Check | If it fails |
 |---|---|
@@ -32,7 +32,7 @@ Do all checks right before the send, also when an earlier check passed. "Can thi
 | The member has a phone number | `no: no phone` |
 | The date on which the member agreed to texts is on record | `no: no consent` |
 | The member did not stop texts | `no: stopped` |
-| The account is active, with no open refund or cancel request | `ask first: <reason>` |
+| The account is active, with no open refund or cancel request, or the decider said yes after a message that named this reason | `ask first: <reason>` |
 | The history of the page and the tracker show no text of this workflow to this member about this case, or about a case with it | It is `sent` already. **Never** send a second one. |
 | It is inside `textHours` in the member's time zone | Leave the text at `yes`. A later round starts this step again. |
 
@@ -68,7 +68,7 @@ set it to `ask first: the send is not clear`.
 3. Replace the text in the form with the words in "Texts" of the tracker. Read it back and compare each character.
 4. Set `text` to `sending <UTC time>`. Then press Send **once**. If the result is not clear, do not press again. Reload the
    history and read what it says.
-5. Wait for "Delivered" in the history. Set `text` to `sent <UTC time>`. If it failed, set `text` to `no: not delivered`, with
+5. Wait for "Delivered" in the history. Set `text` to `sent <UTC time>`, also in a case with the state `with <this case>`. If it failed, set `text` to `no: not delivered`, with
    the error, and send nothing more.
 6. Do "Step 5: Close" of the skill for the thread of this member.
 7. If another member of the case can get a text only later, leave that text at `yes`. A later round starts this step again.

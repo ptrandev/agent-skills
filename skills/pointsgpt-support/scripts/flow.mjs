@@ -134,7 +134,10 @@ function run(command, args, { cwd, env, seconds = 60 } = {}) {
     child.on("close", (code) => done({ code: code ?? 124, out: out.trim() }));
   });
 }
-const last = (text) => text.split("\n").filter((line) => line.trim()).at(-1)?.slice(0, 160) ?? "no output";
+const last = (text) => {
+  const lines = text.split("\n").filter((line) => line.trim());
+  return (lines.find((line) => /^\w*Error: /.test(line)) ?? lines.at(-1) ?? "no output").slice(0, 160);
+};
 
 async function slack(login, channels) {
   const tool = "mcp__claude_ai_Slack__slack_read_channel";
@@ -155,7 +158,10 @@ async function check() {
   const repo = full(settings.repo);
   const text = existsSync(files.timers) ? readFileSync(files.timers, "utf8") : "";
   const tracker = existsSync(files.tracker) ? readFileSync(files.tracker, "utf8") : "";
-  const node = (script, arg) => run("node", [join(SKILL, "scripts", script), arg], { cwd: existsSync(repo) ? repo : undefined });
+  // Without the checkout, these commands would use another folder and say ok.
+  const inRepo = (command, args) => existsSync(join(repo, ".env")) ? run(command, args, { cwd: repo })
+    : { code: 1, out: "needs the checkout first" };
+  const node = async (script, arg) => inRepo("node", [join(SKILL, "scripts", script), arg]);
   const live = home === LIVE;
 
   const checks = [
@@ -170,7 +176,7 @@ async function check() {
       node("q.mjs", "select 1 as ok").then(({ code, out }) => [["database, read only", code === 0, last(out)]]),
       node("stripe.mjs", "balance").then(({ code, out }) => [["Stripe, read only", code === 0 && !/"error"/.test(out), last(out)]]),
       node("linear.mjs", settings.linearTeam).then(({ code, out }) => [["Linear", code === 0, last(out)]]),
-      run("gh", ["repo", "view", "--json", "viewerPermission", "-q", ".viewerPermission"], { cwd: existsSync(repo) ? repo : undefined })
+      Promise.resolve(inRepo("gh", ["repo", "view", "--json", "viewerPermission", "-q", ".viewerPermission"]))
         .then(({ code, out }) => [["GitHub, can push", code === 0 && /WRITE|MAINTAIN|ADMIN/.test(out), last(out)]]),
       fetch(settings.textPage, { redirect: "manual", signal: AbortSignal.timeout(20000) })
         .then((r) => [["text page answers", r.status < 404, `HTTP ${r.status}`]], (e) => [["text page answers", false, e.message]]),
