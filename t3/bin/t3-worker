@@ -50,7 +50,11 @@ def project_id(folder):
     return row[0] if row else die(f"T3 Code has no project for {folder}. Run: t3 project add {folder}")
 
 
-def pick_login(agent, profile):
+def pick_login(agent, profile, chrome):
+    if chrome:
+        if agent == "codex" or profile == "team":
+            die("--chrome needs the ultra login, because the Chrome extension is signed in to that account")
+        profile = "ultra"
     if agent == "codex":
         room = subprocess.run(["herdr-claude-usage", "--codex-room"], capture_output=True, text=True)
         if room.returncode:
@@ -71,6 +75,7 @@ def main():
     parser.add_argument("--branch")
     parser.add_argument("--agent", choices=("claude", "codex"), default="claude")
     parser.add_argument("--profile", choices=("auto", *INSTANCES), default="auto")
+    parser.add_argument("--chrome", action="store_true", help="the task needs Claude in Chrome, so use ultra")
     parser.add_argument("--model", required=True, help="opus, sonnet, or a full model id")
     parser.add_argument("--effort", required=True, choices=("low", "medium", "high", "xhigh"))
     parser.add_argument("--why", help="needed for xhigh: what a worker on high tried, and why it failed")
@@ -93,7 +98,7 @@ def main():
         die(f"write the brief first: {brief}")
 
     # Every check that can fail comes before the worktree, so a refusal leaves nothing behind.
-    instance, login = pick_login(args.agent, args.profile)
+    instance, login = pick_login(args.agent, args.profile, args.chrome)
     project = project_id(git_root() / args.repo if args.repo else REPORTS)
     if args.repo:
         made = subprocess.run(["herdr-wt-new", args.repo, args.branch], stdout=subprocess.PIPE, text=True)

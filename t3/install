@@ -29,14 +29,16 @@ def copy(source, target, mode=0o644):
     target.chmod(mode)
 
 
-def claude(name, folder):
+def claude(name, folder, chrome=False):
+    # T3 Code turns Chrome on only when it finds the extension on this system. In WSL it cannot.
+    flags = "--chrome " if chrome else ""
     return {
         "driver": "claudeAgent",
         "displayName": name,
         "enabled": True,
         "usageAccess": "allowed",
-        "config": {"homePath": str(HOME / folder), # T3 Code turns Chrome on only when it finds the extension on this system. In WSL it cannot.
-                   "launchArgs": f"--chrome --append-system-prompt-file {SETUP}/session.md"},
+        "config": {"homePath": str(HOME / folder),
+                   "launchArgs": f"{flags}--append-system-prompt-file {SETUP}/session.md"},
     }
 
 
@@ -54,7 +56,10 @@ def main():
     copy(HERE / "session.md", SETUP / "session.md")
     if name := browser():
         with (SETUP / "session.md").open("a") as rules:
-            rules.write(f'\n**Claude in Chrome.** Use the browser named "{name}". Select it before your first browser action.\n')
+            rules.write(
+                "\n**Claude in Chrome.** It works only with the login Claude Ultra, because the extension is signed in to "
+                f'that account. Select the browser before your first browser action: the one named "{name}", else the one '
+                "with `isLocal` true, else another connected one. Name the browser in your report.\n")
     for name in ("t3-worker", "t3-worktree-setup"):
         copy(HERE / "bin" / name, HOME / ".local/bin" / name, 0o755)
     for agent in (".claude", ".agents"):
@@ -66,7 +71,7 @@ def main():
     settings = json.loads(path.read_text()) if path.is_file() else {}
     before = json.dumps(settings, sort_keys=True)
     settings.setdefault("providerInstances", {}).update({
-        "claudeAgent": claude("Claude Ultra", ".claude-work"),
+        "claudeAgent": claude("Claude Ultra", ".claude-work", chrome=True),
         "claude_team": claude("Claude Team", ".claude-team"),
         "codex": {"driver": "codex", "displayName": "ChatGPT", "enabled": True, "usageAccess": "allowed",
                   "config": {"homePath": str(codex_home)}},

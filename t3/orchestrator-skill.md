@@ -44,9 +44,10 @@ replaces only its commands. Where the two differ, this file wins.
 2. Run one command. It creates the worktree, picks the login, and prints the arguments of the launch as JSON:
 
    ```sh
-   t3-worker --name <name> --repo <repo> --branch <branch> --model <m> --effort <e> [--unattended|--ship] [--agent codex] [--profile <p>]
+   t3-worker --name <name> --repo <repo> --branch <branch> --model <m> --effort <e> [--unattended|--ship] [--agent codex] [--profile <p>] [--chrome]
    ```
 
+   Pass `--chrome` when the task needs Claude in Chrome. It works only with ultra.
    Without a repository, omit `--repo` and `--branch`. The worker then uses `~/.herdr/reports/<name>`.
    Give a setup that takes long a timeout of 10 minutes.
 3. Call `t3_thread_launch` with exactly that JSON.
