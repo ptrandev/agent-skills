@@ -65,6 +65,8 @@ class ScratchHome(unittest.TestCase):
         db.execute("create table projection_projects (project_id, workspace_root, deleted_at)")
         db.executemany("insert into projection_projects values (?, ?, ?)",
                        [(name, str(folder), deleted) for name, folder, deleted in rows])
+        db.execute("create table orchestration_v2_projection_messages (thread_id, created_at, payload_json)")
+        db.execute("create table orchestration_v2_projection_runs (run_id, requested_at)")
         db.commit()
         db.close()
 
@@ -76,7 +78,7 @@ class ScratchHome(unittest.TestCase):
         """Set the threads of the stand-in for t3. Each one gives only the fields that matter to the test."""
         self.write(self.home / "t3-threads.json", json.dumps([
             {"projectId": "p-shop", "title": thread["threadId"], "status": "idle", "settled": False,
-             "createdBy": "agent", "waitingForInput": False, "latestRunId": "run-1", "worktreePath": None,
+             "createdBy": "agent", "waitingForInput": False, "latestRunId": "run-1", "updatedAt": "2026-01-01T00:00:00Z", "worktreePath": None,
              "link": f"link-{thread['threadId']}", **thread} for thread in threads]))
 
     def t3_calls(self, *kinds):

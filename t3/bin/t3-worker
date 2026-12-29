@@ -12,6 +12,7 @@ and adds the environmentId of that machine to the JSON.
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -27,7 +28,7 @@ BRIEFS = HOME / ".herdr/orchestrator/briefs"
 REPORTS = HOME / ".herdr/reports"
 STATE = Path(os.environ.get("T3CODE_HOME", HOME / ".t3")) / "userdata/statev2.sqlite"
 sys.path.insert(0, str(HOME / ".t3/setup"))
-from threads import local_env  # noqa: E402
+from threads import active, local_env  # noqa: E402
 
 INSTANCES = {"ultra": "claudeAgent", "team": "claude_team"}
 MODELS = {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6"}
@@ -80,7 +81,7 @@ def on_another_machine(machine, args, brief):
         die(f"the T3 Code on {machine} is not linked or does not answer. See t3 environment list")
     command = ["--name", args.name, "--model", args.model, "--effort", args.effort, "--agent", args.agent,
                "--profile", args.profile, "--parent", args.parent, "--parent-environment", own_environment()]
-    for flag in ("repo", "branch", "why"):
+    for flag in ("repo", "branch", "cwd", "why"):
         if value := getattr(args, flag):
             command += [f"--{flag}", value]
     command += [f"--{args.mode}"] * bool(args.mode) + ["--chrome"] * args.chrome
@@ -107,6 +108,8 @@ def main():
     parser.add_argument("--name", required=True)
     parser.add_argument("--repo")
     parser.add_argument("--branch")
+    parser.add_argument("--cwd", help="an existing worktree or folder, in place of --repo and --branch")
+    parser.add_argument("--hidden", action="store_true", help="for the commands of the orchestrator skill. It does nothing here")
     parser.add_argument("--agent", choices=("claude", "codex"),
                         help="default: HERDR_AGENT in local.env, or claude")
     parser.add_argument("--profile", choices=("auto", *INSTANCES),
@@ -133,6 +136,8 @@ def main():
         die("--name must be 1 to 32 characters of a-z 0-9 - _")
     if bool(args.repo) != bool(args.branch):
         die("pass --repo and --branch together")
+    if args.cwd and args.repo:
+        die("pass --cwd, or --repo and --branch")
     if args.effort == "xhigh" and not (args.why and "opus" in args.model):
         die("--effort xhigh needs --model opus and --why")
     if not args.parent:
@@ -148,11 +153,30 @@ def main():
         print(json.dumps(on_another_machine(machine, args, brief), indent=2))
         return
 
+    with contextlib.suppress(OSError, sqlite3.Error, subprocess.SubprocessError):
+        if any(thread["title"] == args.name for thread in active()):
+            die(f"an active thread has the name {args.name}. Settle it first, or pick another name")
+
     # Every check that can fail comes before the worktree, so a refusal leaves nothing behind.
     instance, login = pick_login(args.agent, args.profile, args.chrome)
     args.agent = "codex" if login == "chatgpt" else "claude"
-    project = project_id(Path(local_env("HERDR_GIT_ROOT", str(HOME / "Git"))) / args.repo if args.repo else REPORTS)
-    if args.repo:
+    if args.cwd:
+        folder = os.path.realpath(os.path.expanduser(args.cwd))
+        if not os.path.isdir(folder):
+            die(f"there is no folder {folder}")
+        git = subprocess.run(["git", "-C", folder, "rev-parse", "--path-format=absolute", "--show-toplevel",
+                              "--git-common-dir"], capture_output=True, text=True)
+        top, common = git.stdout.split("\n")[:2] if git.returncode == 0 else (None, None)
+        args.repo = Path(common).parent.name if common else None
+        project = project_id(Path(common).parent if common else REPORTS)
+    else:
+        project = project_id(Path(local_env("HERDR_GIT_ROOT", str(HOME / "Git"))) / args.repo if args.repo else REPORTS)
+    if args.cwd:
+        workspace = {"type": "root"}
+        if common and top != str(Path(common).parent):
+            branch = subprocess.run(["git", "-C", top, "branch", "--show-current"], capture_output=True, text=True)
+            workspace = {"type": "existing_worktree", "worktreePath": top, "branch": branch.stdout.strip()}
+    elif args.repo:
         made = subprocess.run(["herdr-wt-new", args.repo, args.branch], stdout=subprocess.PIPE, text=True)
         sys.stderr.write(made.stdout)
         if made.returncode:

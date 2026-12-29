@@ -115,6 +115,26 @@ esac""")
         self.stub("herdr-wt-new", "exit 1")
         self.assertEqual(self.worker(exit_code=1).stdout, "")
 
+    def test_existing_worktree(self):
+        shop, tree = self.home / "Git/shop", self.home / "trees/fix"
+        for command in (("init", "-q", shop), ("-C", shop, "-c", "user.name=t", "-c", "user.email=t@example.com",
+                        "commit", "-q", "--allow-empty", "-m", "x"), ("-C", shop, "worktree", "add", "-q", "-b", "old", tree)):
+            self.run_script("git", *command)
+        launch = self.launch("--cwd", tree, "--hidden", repo=False)
+        self.assertEqual((launch["projectId"], launch["workspaceStrategy"]),
+                         ("p-shop", {"type": "existing_worktree", "worktreePath": str(tree), "branch": "old"}))
+        self.assertIn(f"Your folder: {tree}", launch["message"])
+        plain = self.home / "plain"
+        plain.mkdir()
+        self.assertEqual(self.launch("--cwd", plain, repo=False)["projectId"], "p-reports")
+        self.assertFalse(self.made.exists())
+        self.worker("--cwd", self.home / "nothing", repo=False, exit_code=1)
+
+    def test_name_of_an_active_thread(self):
+        self.stub_t3()
+        self.threads({"threadId": "t", "title": "fix"})
+        self.assertIn("an active thread has the name fix", self.refuse())
+
     def local_env(self, text):
         self.write(self.home / ".config/herdr-core/local.env", text)
 
@@ -139,7 +159,7 @@ esac""")
         """hc runs the command here, so that the script calls itself."""
         self.write(self.home / ".t3/userdata/environment-id", "env-desktop\n")
         links = json.dumps([{"label": "Laptop", "environmentId": "env-laptop", "status": status}])
-        self.stub("t3", f"echo '{links}'")
+        self.stub("t3", f"[ $1 = environment ] && echo '{links}' || echo '[]'")
         self.stub("herdr-place", f"echo {place}")
         self.stub("hc", 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"')
         self.write(self.home / ".local/bin/t3-worker", (T3 / "bin/t3-worker").read_text(), 0o755)

@@ -100,6 +100,10 @@ def main():
         "textGenerationModelSelection": {"instanceId": "claudeAgent", "model": "claude-haiku-5-5",
                                          "options": [{"id": "effort", "value": "low"}]},
         "autoResumeLimitedThreads": True,
+        # Only the orchestrator settles a worker, because cleanup removes the worktree of a settled one.
+        "sidebarAutoSettleOnMerge": False,
+        "sidebarAutoSettleAfterDays": None,
+        "idleCompaction": "off",  # As in Herdr, a long conversation continues in full.
         "defaultThreadEnvMode": "worktree",
         "newWorktreesStartFromOrigin": True,
         "branchNamePrefix": "ptrandev",

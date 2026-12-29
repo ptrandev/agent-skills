@@ -13,6 +13,7 @@ You run in T3 Code. Find your role first.
 
 - Where it says `hc send`, use the tool `t3_thread_send` with the thread id from your first message.
 - Where it says `hc ls`, use `t3_thread_list`. Your name is the title of your thread.
+- If your first message has an `environmentId`, the orchestrator and overwatch are on that machine. Call `t3_thread_list` with it to find them, and pass it when you write to them.
 - Where it says `herdr-show`, put the absolute path of the file in your reply as a Markdown image.
 - To wait for a PR, use `watch_pull_request`. Do not poll.
 

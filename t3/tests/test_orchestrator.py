@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import time
 import unittest
@@ -200,6 +201,34 @@ class Orchestrator(ScratchHome):
         calls = self.watch()
         self.assertEqual(len(calls), 1)
         self.assertIn("(far)", calls[0][-1])
+        self.assertEqual(self.watch(), [])
+
+    def message(self, text, sender=None):
+        with sqlite3.connect(self.home / ".t3/userdata/statev2.sqlite") as db:
+            db.execute("insert into orchestration_v2_projection_runs values ('r2', '2026-01-02')")
+            db.execute("insert into orchestration_v2_projection_messages values ('me', '2026-01-03', ?)",
+                       (json.dumps({"text": text, "senderThreadId": sender}),))
+
+    def test_reports_a_silent_end_once(self):
+        old = datetime.fromtimestamp(time.time() - 900, timezone.utc).isoformat().replace("+00:00", "Z")
+
+        def workers(run, updated=old):
+            self.me({"threadId": "w1", "projectId": "p-shop", "createdBy": "agent", "status": "completed",
+                     "latestRunId": run, "updatedAt": updated})
+        workers("r1")
+        self.assertEqual(self.watch(), [])  # The first run only learns the state.
+        workers("r2", datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"))
+        self.assertEqual(self.watch(), [])  # Too early.
+        workers("r2")
+        self.assertIn("did not write to you: w1", self.watch()[0][-1])
+        self.assertEqual(self.watch(), [])
+
+    def test_a_worker_that_wrote_is_not_silent(self):
+        old = datetime.fromtimestamp(time.time() - 900, timezone.utc).isoformat().replace("+00:00", "Z")
+        self.me({"threadId": "w1", "projectId": "p-shop", "createdBy": "agent", "status": "completed",
+                 "latestRunId": "r2", "updatedAt": old})
+        self.state.write_text(json.dumps({"silent": {}}))
+        self.message("done", sender="w1")
         self.assertEqual(self.watch(), [])
 
     def test_ignores_own_and_user_threads(self):

@@ -5,6 +5,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 from shutil import which
 
@@ -70,6 +71,17 @@ def active_on(machine):
         return []
 
 
+def wrote_since_its_run(thread, me):
+    """True when a worker sent the thread `me` a message since its latest run started."""
+    with sqlite3.connect(f"file:{STATE}?mode=ro", uri=True) as db:
+        return bool(db.execute(
+            """select 1 from orchestration_v2_projection_messages m, orchestration_v2_projection_runs r
+               where r.run_id = ? and m.thread_id = ? and m.created_at >= r.requested_at
+               and (json_extract(m.payload_json, '$.senderThreadId') = ?
+                    or (json_extract(m.payload_json, '$.text') like '[Herdr relay]%' || ? || '%'))
+               limit 1""", (thread["latestRunId"], me, thread["threadId"], thread["title"])).fetchone())
+
+
 def orchestrator():
     """Return the thread id of the orchestrator, or None when it does not run in T3 Code."""
     return THREAD_FILE.read_text().strip() if THREAD_FILE.is_file() else None
@@ -92,6 +104,15 @@ def call(*requests):
         if answer["_tag"] != "Success":
             raise OSError(f"{tag} failed: {json.dumps(answer)[:500]}")
     return [answer.get("value") for answer in answers]
+
+
+def steer(thread, text):
+    """Send a message that also reaches a thread in the middle of a turn. `t3 thread send` waits for the end of it."""
+    key = f"herdr:{uuid.uuid4()}"
+    call(["orchestration.dispatchCommand", {
+        "type": "message.dispatch", "commandId": key, "messageId": key, "threadId": thread, "text": text,
+        "attachments": [], "deliveryIntent": "auto", "dispatchMode": {"type": "start_immediately"},
+        "createdBy": "agent", "creationSource": "server"}])
 
 
 if __name__ == "__main__":
