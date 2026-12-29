@@ -145,6 +145,14 @@ if [ "$agent" = claude ] && signed_out "$config_dir"; then
     die "the $profile login is missing on ${on:-this machine}. Phillip runs there: CLAUDE_CONFIG_DIR=~/$profile_dir claude, then /login"
   fi
 fi
+if [ "$agent" = codex ] && [ -z "$handoff" ]; then
+  # Codex takes paid credits without a question when the ChatGPT plan is full. herdr-takeover checks it itself.
+  if [ -n "$on" ]; then
+    room=$(hc exec --on "$on" --timeout 40 "PATH=\"\$HOME/.local/bin:/opt/homebrew/bin:\$PATH\" herdr-claude-usage --codex-room") || die "not started: ${room:-chatgpt: the limit cannot be read}"
+  else
+    room=$(herdr-claude-usage --codex-room) || die "not started: $room"
+  fi
+fi
 [ "$agent" = codex ] || echo "herdr-worker: $name uses the login $profile${why_profile:+ ($why_profile)}" >&2
 
 if [ "$mode" = "ship" ]; then

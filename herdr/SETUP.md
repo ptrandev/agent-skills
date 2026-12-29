@@ -204,5 +204,5 @@ setting or a new script. `herdr-doctor --peer` shows when the two machines have 
 | Skills from other repositories | `global/external-skills` |
 | Roles, peers, browsers, and models of one machine | `~/.config/herdr-core/local.env`, from `herdr/local.env.example` |
 | Limits for heavy test runs | `herdr/bin/herdr-heavy` |
-| Switch to Codex at 98% weekly use | `herdr/lib/takeover.py` |
+| Use the plans in the order `team`, `ultra`, ChatGPT, and the limits for a switch | `herdr/lib/usage.py`, `herdr/lib/takeover.py` |
 | Token counts | `scripts/token-usage` |

@@ -17,7 +17,8 @@ The setup has two machines:
 | `bin/herdr-orchestrator` | Starts the orchestrator, or shows it when it already runs. It resumes the last live conversation. A terminal that holds only a shell gets the orchestrator back in place. |
 | `bin/herdr-worker` | Starts a Claude Code or Codex worker in its own space, on this machine or the other one. |
 | `bin/herdr-takeover` | Switches the desktop orchestrator and workers between Claude Code and Codex. |
-| `bin/herdr-claude-usage` | Prints weekly Claude Code usage and its reset time for one login. `--text all` prints one line for each login. `--pick` picks the login of a new worker. |
+| `bin/herdr-claude-usage` | Prints the use and the reset time of one Claude login. `--text all` prints one line for each login. `--pick` picks the login of a new worker. |
+| `lib/usage.py` | Reads the limits of the Claude logins and the ChatGPT plan, and picks the login of a new worker. |
 | `lib/profiles.py` | The names and folders of the Claude logins. It makes each folder ready, without the login. |
 | `lib/worker-terminal.sh` | The part of `herdr-worker` that runs in the worker's terminal. It starts the agent, and resumes it after a restart. |
 | `bin/herdr-wt-new` | Creates a worktree, copies ignored env files, and runs the repo's setup hook. |
@@ -135,14 +136,22 @@ reading is at most 10 minutes old.
 
 ### Takeover
 
-The desktop timer runs `herdr-takeover --auto` every five minutes. At 98% weekly use, it
-switches the orchestrator and the `ultra` workers to Codex. It reads the limit of `ultra` only. After the weekly reset, it
-switches them to Claude Code. Each switch sets the default for new workers and orchestrator
-restarts. The timer records the agent and reset time in `takeover-state.json`.
+The plans are used in the order `team`, `ultra`, ChatGPT. The desktop timer runs `herdr-takeover --auto` every
+five minutes:
 
-The timer also replaces a Claude Code session that shows a hard usage stop. It ignores
-fast-mode notices, notices on sessions that still work, and terminals that lost their agent. The controller writes each switch
-to `takeover.log` and the ledger in `~/.herdr/orchestrator/`.
+| When | What happens |
+|---|---|
+| The week of `team` and of `ultra` is at 95% or more, and the ChatGPT plan is under 95% | The orchestrator and the work workers switch to Codex. Codex is the default for new workers. |
+| `team` or `ultra` has room again | The workers switch back to the first login with room. The orchestrator runs on `ultra` only, so it waits for `ultra`. |
+| A session shows a hard usage stop, both logins are full, and the ChatGPT plan has room | Only that session switches to Codex. |
+| All three plans are full | Nothing moves. The orchestrator gets one message. |
+| The limit of `team` or `ultra` cannot be read, and the other one is full | Nothing moves. |
+
+Codex takes paid credits without a question when the ChatGPT plan is full. So no switch and no new Codex worker starts
+without room in that plan, also when you ask for it by hand.
+
+The timer ignores fast-mode notices, notices on sessions that still work, and terminals that lost their agent. It keeps
+its state in `takeover-state.json`. It writes each switch to `takeover.log` and the ledger in `~/.herdr/orchestrator/`.
 
 | To | Command |
 |---|---|

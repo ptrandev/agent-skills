@@ -1,14 +1,15 @@
 """Exercise both takeover directions in a scratch Herdr Core session."""
 
 import json
-import runpy
 import shutil
+import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 
 from scratch import BIN, ORCHESTRATOR, TASK, ScratchSession
 
-parse_usage = runpy.run_path(str(BIN / "herdr-claude-usage"))["parse_usage"]
+sys.path.insert(0, str(BIN.parent / "lib"))
+from usage import parse_usage  # noqa: E402
 
 
 def usage_event(percent, date="", zone="UTC", middle=""):
@@ -110,9 +111,11 @@ exec '{shutil.which('hc')}' "$@"
 """)
         wrapper.chmod(0o700)
 
-    def reading(self, percent, reset):
+    def reading(self, percent, reset, profile=None):
         reset_text = reset.strftime("%b %d, %I:%M%p").lower().capitalize()
-        (self.home / "usage.jsonl").write_text(usage_event(percent, reset_text) + "\n")
+        name = f"usage.claude-{profile}.jsonl" if profile else "usage.jsonl"
+        (self.home / name).write_text(usage_event(percent, reset_text) + "\n")
+        shutil.rmtree(self.home / ".cache", ignore_errors=True)
 
     def test_auto_switch_and_reset(self):
         self.start_orchestrator()
@@ -151,7 +154,6 @@ exec '{shutil.which('hc')}' "$@"
         self.assertEqual(self.start_worker("fresh", ORCHESTRATOR)["labels"]["herdr.agent"], "claude")
         self.assertEqual((self.dir / "agent").read_text(), "claude\n")
         state = json.loads((self.dir / "takeover-state.json").read_text())
-        self.assertEqual(state["resets_at"], (limit + timedelta(days=7)).timestamp())
         self.assertEqual(state["pending"], [])
         ledger = (self.dir / "ledger.md").read_text()
         self.assertIn("selected codex", ledger)
@@ -160,20 +162,57 @@ exec '{shutil.which('hc')}' "$@"
         self.call(str(BIN / "herdr-takeover"), "--auto")
         self.assertEqual(log.read_text(), previous_log)
 
-    def test_limit_of_ultra_does_not_move_a_team_worker(self):
-        self.start_orchestrator()
-        team = self.start_worker("team-worker", ORCHESTRATOR, "--profile", "team")
-        self.reading(98, datetime.now(timezone.utc).replace(second=0, microsecond=0) + timedelta(hours=1))
+    def auto(self):
         self.call(str(BIN / "herdr-takeover"), "--auto")
-        self.assertEqual(self.wait_for_agent(ORCHESTRATOR)["status"]["app"], "codex")
-        self.assertEqual(self.get("team-worker")["address"], team["address"])
 
-        # A manual switch and the way back keep the login.
-        self.call(str(BIN / "herdr-takeover"), "--to", "codex", "team-worker")
-        self.wait_for_agent("team-worker")
-        self.call(str(BIN / "herdr-takeover"), "--to", "claude", "team-worker")
-        back = self.wait_for_agent("team-worker")
-        self.assertEqual(self.starts(back)[-1]["profile"], str(self.home / ".claude-team"))
+    def app(self, name):
+        return self.wait_for_agent(name)["status"]["app"]
+
+    def test_order_is_team_then_ultra_then_chatgpt(self):
+        self.start_orchestrator()
+        before = self.start_worker("worker", ORCHESTRATOR, "--profile", "team")
+        reset = datetime.now(timezone.utc).replace(second=0, microsecond=0) + timedelta(hours=1)
+        # One Claude login with room is enough to stay.
+        for team, ultra in ((96, 94), (94, 96)):
+            self.reading(team, reset, "team")
+            self.reading(ultra, reset, "work")
+            self.auto()
+            self.assertEqual(self.get("worker")["address"], before["address"])
+
+        # All plans are full: nothing moves, and the orchestrator gets one message.
+        self.reading(95, reset, "team")
+        (self.home / "codex-used").write_text("95")
+        self.auto()
+        self.auto()
+        self.assertEqual(self.get("worker")["address"], before["address"])
+        self.assertEqual((self.dir / "takeover.log").read_text().count("all plans are full"), 1)
+        self.assertIn("HERDR_AGENT=claude", self.config.read_text())
+        self.call(str(BIN / "herdr-takeover"), "worker", exit_code=1)
+        self.call(str(BIN / "herdr-worker"), "--name", "paid", "--cwd", str(self.worktree), "--parent", ORCHESTRATOR,
+                  "--on", "local", "--agent", "codex", TASK, exit_code=1)
+
+        (self.home / "codex-used").write_text("10")
+        self.auto()
+        self.assertEqual((self.app(ORCHESTRATOR), self.app("worker")), ("codex", "codex"))
+        self.assertIn("HERDR_AGENT=codex", self.config.read_text())
+
+        # Only team has room: the worker goes back, and the orchestrator waits for ultra.
+        self.reading(1, reset + timedelta(days=6), "team")
+        self.auto()
+        self.assertEqual((self.app(ORCHESTRATOR), self.app("worker")), ("codex", "claude-code"))
+        self.assertEqual(self.get("worker")["labels"]["herdr.profile"], "team")
+        self.assertIn("HERDR_AGENT=claude", self.config.read_text())
+        self.assertEqual((self.dir / "agent").read_text(), "codex\n")
+        self.reading(1, reset + timedelta(days=6), "work")
+        self.auto()
+        self.assertEqual(self.app(ORCHESTRATOR), "claude-code")
+        self.assertEqual((self.dir / "agent").read_text(), "claude\n")
+
+    def test_an_unknown_limit_moves_nothing(self):
+        before = self.start_orchestrator()
+        self.reading(99, datetime.now(timezone.utc) + timedelta(hours=1), "work")
+        self.auto()
+        self.assertEqual(self.get(ORCHESTRATOR)["address"], before["address"])
 
     def test_manual_switch_restores_missing_labels(self):
         self.start_orchestrator()

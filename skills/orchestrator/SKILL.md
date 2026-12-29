@@ -253,13 +253,16 @@ Start a cleanup worker without being asked:
 
 ## Takeover
 
-The desktop timer switches the orchestrator and the `ultra` workers to Codex at 98% weekly
-usage of `ultra`. It switches them back to Claude Code after the reset. The timer updates the
-default for new workers and records each switch in the ledger.
+Use the plans in the order `team`, `ultra`, ChatGPT. The desktop timer switches the orchestrator and the
+work workers to Codex when both Claude logins are full and the ChatGPT plan has room. It switches them back
+when a Claude login has room. It updates the default for new workers and records each switch in the ledger.
+**Never use paid Codex credits.**
 
 | When | Action |
 |---|---|
-| A Claude Code session shows a usage stop | Run `herdr-takeover <name>` for an immediate switch. |
+| A worker shows a usage stop, and the other Claude login has room | Start a new worker with the handoff of the stopped one. `herdr-worker` picks the login. |
+| A Claude Code session shows a usage stop, and both logins are full | Run `herdr-takeover <name>` for an immediate switch. |
+| A message says that all plans are full | Tell Phillip. Start no worker. Stop the Codex sessions that the message names. |
 | Phillip requests a manual switch to Claude Code | Run `herdr-takeover --to claude <name>`. |
 | Phillip requests a switch for all desktop sessions | Run `herdr-takeover --to <agent> --all`. |
 

@@ -22,6 +22,14 @@ name, args, home = Path(sys.argv[0]).name, sys.argv[1:], Path.home()
 if "--print" in args:
     own = home / f"usage{Path(os.environ['CLAUDE_CONFIG_DIR']).name}.jsonl"
     sys.exit(subprocess.call(["cat", str(own if own.exists() else home / "usage.jsonl")]))
+if args[:1] == ["app-server"]:
+    limits = home / "codex-used"
+    used = int(limits.read_text()) if limits.exists() else 0
+    for line in sys.stdin:
+        if json.loads(line).get("id") == 1:
+            print(json.dumps({"id": 1, "result": {"ordinaryUsageAllowed": used < 100, "rateLimits": {
+                "primary": {"usedPercent": used}, "secondary": None, "credits": {"hasCredits": True}}}}), flush=True)
+    sys.exit()
 if args[:2] == ["auth", "status"]:
     signed_in = not (Path(os.environ["CLAUDE_CONFIG_DIR"]) / "signed-out").exists()
     print(json.dumps({"loggedIn": signed_in, "subscriptionType": "max"}, indent=2))

@@ -8,16 +8,12 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 from datetime import datetime
 from pathlib import Path
 
 from profiles import PROFILES, WORK, name_of
 from terminals import AGENTS, claude_transcript, get as hc_get, lost_agent
-
-# Weekly Claude Code use at which sessions switch to Codex (Phillip, 15 Dec 2026).
-SWITCH_PERCENT = 98
-
+from usage import PICK_ORDER, WEEK_FULL, codex_room, has_room, recent_usage
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 # The Claude models and tiers that lib/common.sh codex_model() maps to the default Codex model.
@@ -168,6 +164,7 @@ class Takeover:
         self.handoffs = self.directory / "takeover-handoffs"
         self.local_env = Path(os.environ["HERDR_LOCAL_ENV"])
         self.state = json.loads(read_text(self.state_path) or "{}")
+        self.rooms = []  # The Claude logins with room. Only automatic() reads them.
 
     def save(self):
         write_atomic(self.state_path, json.dumps(self.state) + "\n")
@@ -181,7 +178,8 @@ class Takeover:
             updated = config + ("" if not config or config.endswith("\n") else "\n") + assignment + "\n"
         if updated != config:
             write_atomic(self.local_env, updated)
-        if read_text(self.directory / "agent") != agent + "\n":
+        # An orchestrator that waits on Codex keeps its agent. move() writes the file when it goes back.
+        if self.name not in self.state.get("fallback_workers", []) and read_text(self.directory / "agent") != agent + "\n":
             write_atomic(self.directory / "agent", agent + "\n")
 
     def log(self, event, terminal=None, agent=None):
@@ -292,7 +290,7 @@ Use git and the PR to check current work before you act.
         name = term["name"]
         args = [
             "--name", name, "--cwd", term["cwd"], "--on", "local", "--agent", target,
-            "--profile", profile_of(term), "--parent", parent, "--handoff", str(handoff), "--space", labels.get("herdr.space", f"w-{name}"),
+            "--profile", self.login_for(term) if target == "claude" else profile_of(term), "--parent", parent, "--handoff", str(handoff), "--space", labels.get("herdr.space", f"w-{name}"),
             "--tab", labels.get("herdr.tab", f"w-{name}-main"),
         ]
         argv = term.get("argv") or []
@@ -374,55 +372,64 @@ Use git and the PR to check current work before you act.
             self.save()
 
     def automatic(self):
+        """Use the plans in the order team, ultra, ChatGPT (Phillip, 28 Dec 2026).
+
+        Sessions switch to Codex when the week of both Claude logins is full and the ChatGPT plan has room.
+        They switch back when a login has room. A full 5-hour window alone moves only a session that stopped.
+        """
         self.apply_selection()
         self.complete()
-        reading = run(str(BIN / "herdr-claude-usage"), optional=True)
-        usage = json.loads(reading) if reading else None
+        usage = {profile: recent_usage(profile) for profile in PICK_ORDER}
+        self.rooms = [profile for profile in PICK_ORDER if usage[profile] and has_room(usage[profile])]
+        known = all(usage.values())
         previous = self.state.get("agent", os.environ["HERDR_AGENT"])
-        last_reset = self.state.get("resets_at")
-        reason = None
-        if usage:
-            reset = usage["resets_at"]
-            reset_passed = last_reset is not None and (
-                time.time() >= last_reset or (reset is not None and reset > last_reset)
-            )
-            if usage["used_percentage"] >= SWITCH_PERCENT:
-                if reset is None or reset <= time.time():
-                    return
-                if previous != "codex" or "agent" not in self.state:
-                    reason = f"weekly usage reached {SWITCH_PERCENT}%"
-                agent = "codex"
-            elif previous == "codex" and (last_reset is None or reset_passed):
-                agent, reason = "claude", "weekly usage reset"
-            else:
-                agent = previous
-                if previous == "codex":
-                    reset = last_reset
 
-            if reason:
-                moving = self.candidates("claude" if agent == "codex" else "codex")
-                if agent == "codex":  # The reading is the limit of ultra. A team worker has its own limit.
-                    moving = (term for term in moving if profile_of(term) == "ultra")
-                self.queue(moving, agent)
-                self.state["switch_reason"] = reason
-                self.state.pop("fallback_workers", None)
-            elif previous == "claude" and self.state.get("fallback_workers") and (
-                reset_passed or usage["used_percentage"] == 0
-            ):
-                names = self.state.pop("fallback_workers")
-                self.queue((term for term in self.candidates("codex") if term["name"] in names), "claude")
-            if (agent, reset) != (self.state.get("agent"), last_reset) or reason:
-                self.state.update(agent=agent, resets_at=reset)
-                self.save()
-            self.apply_selection()
+        if self.rooms:
+            self.state.pop("told_full", None)
+            waiting = self.state.pop("fallback_workers", [])
+            moving = [term for term in self.candidates("codex") if previous == "codex" or term["name"] in waiting]
+            # The orchestrator runs on ultra only.
+            stay = [term["name"] for term in moving if term["name"] == self.name and "ultra" not in self.rooms]
+            self.queue((term for term in moving if term["name"] not in stay), "claude")
+            if stay:
+                self.state["fallback_workers"] = stay
+            if previous == "codex":
+                self.select("claude", f"{' and '.join(self.rooms)} has room")
+        elif known:
+            week_full = all(reading["used_percentage"] >= WEEK_FULL for reading in usage.values())
+            moving = [] if previous == "codex" else [
+                term for term in self.candidates("claude") if week_full or stopped_at_limit(term)]
+            if week_full or moving:
+                room, fact = codex_room()
+                if not room:
+                    self.tell_full(fact)
+                elif moving:
+                    self.state.pop("told_full", None)
+                    self.queue(moving, "codex", fallback=not week_full)
+                    if week_full:
+                        self.state.pop("fallback_workers", None)
+                        self.select("codex", "team and ultra are full")
+        self.save()
+        self.apply_selection()
+        self.complete()
 
-        # Retain the per-session fallback when Claude prints a hard stop.
-        if not self.state.get("pending"):
-            self.queue((term for term in self.candidates("claude") if stopped_at_limit(term)),
-                       "codex", fallback=True)
-        if self.state.get("pending"):
-            self.save()
-            self.complete()
+    def select(self, agent, reason):
+        self.state.update(agent=agent, switch_reason=reason)
+
+    def tell_full(self, fact):
+        """Tell the orchestrator once that no plan has room. Nothing moves."""
+        if self.state.get("told_full"):
+            return
+        text = f"All plans are full: team, ultra, and ChatGPT ({fact}). No session moves, and no new worker starts."
+        if names := [term["name"] for term in self.candidates("codex")]:
+            text += f" These Codex sessions can use paid credits, so stop them: {', '.join(names)}."
+        if run("hc", "send", self.name, text, timeout=15, optional=True):
+            self.state["told_full"] = True
+            self.log("all plans are full")
+
+    def login_for(self, term):
+        """The login for a worker that goes back to Claude Code: the first with room, else its own."""
+        return next((profile for profile in PICK_ORDER if profile in self.rooms), profile_of(term))
 
 
 def main():
@@ -432,7 +439,7 @@ def main():
     parser.add_argument("--to", choices=AGENTS, default="codex", help="agent for a manual takeover (default: codex)")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--all", action="store_true", help="move the orchestrator and every work worker")
-    group.add_argument("--auto", action="store_true", help="apply the weekly plan limit and hard-stop fallback")
+    group.add_argument("--auto", action="store_true", help="use the plans in the order team, ultra, ChatGPT")
     group.add_argument("--check", metavar="NAME", help="test the screen for a Claude usage-limit notice")
     parser.add_argument("names", metavar="NAME", nargs="*", help="worker or orchestrator name")
     args = parser.parse_args()
@@ -458,6 +465,10 @@ def main():
                 controller.complete()
                 source = "claude" if args.to == "codex" else "codex"
                 eligible = list(controller.candidates(source))
+                if args.to == "codex":
+                    room, fact = codex_room()
+                    if not room:
+                        raise TakeoverError(f"no switch, because Codex would use paid credits. {fact}")
                 if args.names:
                     by_name = {key: term for term in eligible for key in (term["address"], term["name"])}
                     if missing := next((name for name in args.names if name not in by_name), None):
