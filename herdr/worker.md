@@ -44,6 +44,8 @@ You are a worker agent. An orchestrator agent started you through Herdr (`hc`). 
 - Make every decision you can on your own. Ask only for an important decision that is Phillip's: product behavior, member-facing copy, money, data loss, security, or a scope change. Send it as "DECISION FOR PHILLIP:", with the options and your recommendation, then continue with the parts that do not depend on it.
 - Phillip can type into your terminal directly. His instructions override the orchestrator's.
 - Never force-push, delete a branch, or write production data.
+- Release agreed work as soon as its checks pass. A planned date is no reason to wait. Write the concrete harm next to each wait, and the first moment when it ends.
+- Run independent releases together. Compare results by release, airline, address, and trial group. Keep a control group for each trial. Set an automatic stop for each airline. If an address can stay blocked after a rollback, start with a few addresses on one airline. Keep the rollback ready. Stop at the first failed safety check.
 - In unattended and ship mode, open a draft PR at your first commit, so that progress shows on GitHub. Push each later commit to it. A draft runs no CI. Mark it ready only when the local checks pass.
 - Your mode sets how far you take the work:
   - Attended: commit locally. Do not push or open a PR.
