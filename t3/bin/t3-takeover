@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Move T3 workers to another login when theirs is full.
+
+  t3-takeover NAME --to ultra|team|chatgpt   move one worker now. It must not be in a turn
+  t3-takeover --auto                         what the timer runs every 5 minutes
+  t3-takeover --dry-run                      print what --auto does now, and change nothing
+
+--auto moves each worker that failed while its login is full: to team, then ultra, then ChatGPT, when that login has
+room. It moves a worker from ChatGPT back when a Claude login has room and the worker is quiet. It never moves the
+orchestrator (t3-orchestrator does that) or a thread that Phillip started by hand. If no login has room, T3 Code
+continues the worker after the reset.
+
+A move keeps the thread, its name, and its folder. It starts a new session, because a conversation must not go from
+one organization to the other. The new session reads the brief, the handoff, and the Git state.
+"""
+
+import argparse
+import json
+import sqlite3
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path.home() / ".t3/setup"))
+from threads import ORCHESTRATOR, active, limits, local_env, orchestrator, show, t3  # noqa: E402
+
+INSTANCES = {"ultra": "claudeAgent", "team": "claude_team", "chatgpt": "codex"}
+STATE_FILE = ORCHESTRATOR / "t3-takeover.json"  # {thread: its Claude model and effort} for each worker on ChatGPT.
+QUIET = 5 * 60
+
+
+def login_of(thread):
+    return next((name for name, instance in INSTANCES.items() if instance == thread["providerInstanceId"]), None)
+
+
+class Room:
+    """The limits. It reads each one at most once, and only when it is needed."""
+
+    def __init__(self):
+        self.login, self.usage = limits()
+        self.known = {}
+
+    def read(self, name):
+        if name not in self.known:
+            self.known[name] = self.usage.codex_room() if name == "chatgpt" \
+                else self.usage.recent_usage(name, self.login.READING_SECONDS)
+        return self.known[name]
+
+    def has(self, name):
+        reading = self.read(name)
+        return reading[0] if name == "chatgpt" else bool(reading and self.usage.has_room(reading))
+
+    def full(self, name):
+        """True only when the limit was read and it is full."""
+        reading = self.read(name)
+        if name == "chatgpt":
+            return not reading[0] and "(full)" in reading[1]
+        return bool(reading and self.login.is_full(reading, time.time()))
+
+
+def age(thread):
+    return time.time() - datetime.fromisoformat(thread["updatedAt"].replace("Z", "+00:00")).timestamp()
+
+
+def plan(threads, room, moved):
+    """Return (moves as (thread, target, reason), running ChatGPT workers when that plan is full)."""
+    moves, paid = [], []
+    for thread in threads:
+        name = login_of(thread)
+        if not name or thread["waitingForInput"]:
+            continue
+        busy = thread["status"] in ("running", "waiting", "queued")
+        if name == "chatgpt" and busy and room.full(name):
+            paid.append(thread)
+        elif thread["status"] == "failed" and room.full(name):
+            target = next((other for other in ("team", "ultra", "chatgpt") if other != name and room.has(other)), None)
+            if target:
+                moves.append((thread, target, f"{name} is full"))
+        elif name == "chatgpt" and thread["threadId"] in moved and not busy and age(thread) >= QUIET:
+            target = next((other for other in ("team", "ultra") if room.has(other)), None)
+            if target:
+                moves.append((thread, target, f"{target} has room again"))
+    return moves, paid
+
+
+def model_for(thread, target, moved):
+    """Return (model, effort) on the target login."""
+    current = json.loads(t3("thread", "configure", thread["threadId"], "--json"))
+    options = {option["id"]: option["value"] for option in current.get("options") or []}
+    effort = options.get("effort") or options.get("reasoningEffort") or "high"
+    model = thread["model"]
+    if target == "chatgpt" and model.startswith("claude-"):
+        moved[thread["threadId"]] = {"model": model, "effort": effort}
+        small = "sonnet" in model or "haiku" in model
+        return ("gpt-6.2-sol" if small else local_env("HERDR_CODEX_WORKER_MODEL", "gpt-6.3-astra")), effort
+    if target != "chatgpt" and not model.startswith("claude-"):
+        old = moved.pop(thread["threadId"], {"model": "claude-opus-5-6", "effort": effort})
+        return old["model"], old["effort"]
+    return model, effort
+
+
+def move(thread, target, reason, moved):
+    model, effort = model_for(thread, target, moved)
+    name, source = thread["title"], login_of(thread)
+    option = "reasoningEffort" if target == "chatgpt" else "effort"
+    secret = " Do not open old transcripts or older messages of this thread, because admins of the Team organization " \
+        "can possibly read this session." if target == "team" else \
+        f" To read what happened before, run `t3 thread show {thread['threadId']} --messages 30`."
+    rules = " First read ~/.t3/setup/session.md. The part \"Worker\" applies to you." if target == "chatgpt" else ""
+    t3("thread", "configure", thread["threadId"], "--provider", INSTANCES[target], "--model", model,
+       "--option", f"{option}={effort}")
+    t3("thread", "send", thread["threadId"], "--fresh",
+       f"You are the worker `{name}`. You continue the work of the session before you, which ran on the login {source}. "
+       f"You are on {target} now, because {reason}.{rules}\n\n"
+       f"Parent thread: {orchestrator()}. Report with t3_thread_send to that thread.\n"
+       f"Read your brief: {ORCHESTRATOR}/briefs/{name}.md. Then read .context/handoff.md and "
+       f"~/.herdr/reports/{name}.md if they exist, `git status`, and `git log -5`. The mode of your brief and the "
+       f"ledger still applies.{secret} Check what is already done before you do a step again. If no step is open, "
+       "end your turn without a report.")
+    print(f"moved {name} from {source} to {target}: {reason}")
+    return f"[T3 watch] The worker {name} moved from {source} to {target}, because {reason}. It continues from its " \
+        "brief and handoff. Update the ledger."
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("name", nargs="?")
+    parser.add_argument("--to", choices=INSTANCES)
+    parser.add_argument("--auto", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    if bool(args.name) != bool(args.to) or bool(args.name) == bool(args.auto or args.dry_run):
+        parser.error("pass NAME with --to, or --auto, or --dry-run")
+    me = orchestrator()
+    if not me:
+        sys.exit("t3-takeover: there is no orchestrator thread. Run t3-orchestrator.")
+    try:
+        moved = json.loads(STATE_FILE.read_text()) if STATE_FILE.is_file() else {}
+        threads = [thread for thread in active() if thread["threadId"] != me]
+        if args.name:
+            found = [thread for thread in threads if thread["title"] == args.name]
+            if len(found) != 1:
+                sys.exit(f"t3-takeover: {len(found)} active threads have the name {args.name}")
+            if show(found[0]["threadId"])["status"] == "running":
+                sys.exit(f"t3-takeover: {args.name} is in a turn. Interrupt it first, or wait")
+            if args.to == "chatgpt" and not Room().has("chatgpt"):
+                sys.exit("t3-takeover: the ChatGPT plan has no room, and paid credits are not allowed")
+            moves, paid = [(found[0], args.to, "the orchestrator asked for it")], []
+        else:
+            workers = [thread for thread in threads if thread["createdBy"] != "user"]
+            moves, paid = plan(workers, Room(), moved)
+        messages = []
+        for thread, target, reason in moves:
+            if args.dry_run:
+                print(f"would move {thread['title']} to {target}: {reason}")
+            else:
+                messages.append(move(thread, target, reason, moved))
+                STATE_FILE.write_text(json.dumps(moved, indent=2) + "\n")
+        told = moved.get("paid", [])
+        moved["paid"] = [thread["threadId"] for thread in paid]
+        new = [thread["title"] for thread in paid if thread["threadId"] not in told]
+        if new:
+            messages.append(f"[T3 watch] The ChatGPT plan is full, so Codex can use paid credits. Interrupt now: {', '.join(new)}.")
+        if args.dry_run:
+            print("\n".join(messages) or "nothing more to do")
+            return
+        STATE_FILE.write_text(json.dumps(moved, indent=2) + "\n")
+        for text in messages if args.auto else []:
+            t3("thread", "send", me, text)
+    except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
+        sys.exit(f"t3-takeover: {error} {getattr(error, 'stderr', '') or ''}".strip())
+
+
+if __name__ == "__main__":
+    main()

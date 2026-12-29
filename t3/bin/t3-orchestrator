@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Start and look after the orchestrator thread in T3 Code.
+
+  t3-orchestrator                          start it, or print it when it already exists
+  t3-orchestrator --watch                  what the timer runs every 5 minutes: report stuck workers, move the login
+  t3-orchestrator --dry-run                print what --watch does now, and change nothing
+  t3-orchestrator --to ultra|team|chatgpt  move it to that login after its handoff
+
+The limits and the order of the logins are those of herdr-orchestrator-login: ultra, then team, then ChatGPT, and
+back when a login has room. A move keeps the thread, so its id, timers, and workers stay. It starts a new session from
+a handoff, because the conversation of ultra must not go to the Team organization.
+"""
+
+import argparse
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path.home() / ".t3/setup"))
+from threads import ORCHESTRATOR, THREAD_FILE, active, active_on, limits, projects, wrote_since_its_run, show, t3  # noqa: E402
+
+LOGINS = {
+    "ultra": ("claudeAgent", "claude-opus-5-6", "effort"),
+    "team": ("claude_team", "claude-opus-5-6", "effort"),
+    "chatgpt": ("codex", "gpt-6.2-sol", "reasoningEffort"),
+}
+STATE_FILE = ORCHESTRATOR / "t3-state.json"
+HANDOFF = ORCHESTRATOR / "t3-login-handoff.md"
+FAILED = ("failed", "interrupted", "cancelled")
+SILENT = 10 * 60     # A worker that ended its turn this long ago without a message is reported.
+QUIET = 5 * 60       # It is idle for this long before it goes back to a better login.
+LAST_WAIT = 15 * 60  # Then a move no longer waits for the handoff.
+START = "Your session started. Load the skill t3-orchestrator. Read ledger.md, or only its end when it is long. " \
+    "Compare timers.md with your scheduled tasks."
+
+
+def options(name):
+    instance, model, effort = LOGINS[name]
+    return ["--provider", instance, "--model", model, "--option", f"{effort}=medium"]
+
+
+def decide(name, ultra, team, chatgpt, stopped, now, login, usage):
+    """Return (the login to move to or None, True when the move does not wait for quiet, the reason)."""
+    if name == "chatgpt":
+        for better, reading in (("ultra", ultra), ("team", team)):
+            if reading and usage.has_room(reading):
+                return better, False, f"{better} has room again"
+        return None, False, "no Claude login has room"
+    target, due, reason = login.decide(name, ultra, team, stopped, now)
+    if target:
+        return target, due, reason
+    mine, other = (ultra, team) if name == "ultra" else (team, ultra)
+    full = (mine and login.is_full(mine, now)) or (stopped and not (mine and usage.has_room(mine)))
+    # An unknown limit of the other login is not proof that it is full.
+    if full and other and not usage.has_room(other) and chatgpt():
+        return "chatgpt", True, "both Claude logins are full"
+    return None, False, reason
+
+
+def load():
+    return json.loads(STATE_FILE.read_text()) if STATE_FILE.is_file() else {}
+
+
+def save(state):
+    new = STATE_FILE.with_suffix(".new")
+    new.write_text(json.dumps(state, indent=2) + "\n")
+    new.replace(STATE_FILE)
+
+
+def start(name):
+    if THREAD_FILE.is_file():
+        thread = show(THREAD_FILE.read_text().strip())
+        print(f"{thread['title']} already exists: {thread['link']}")
+        return
+    if str(ORCHESTRATOR) not in projects():
+        sys.exit(f"t3-orchestrator: add the project first: t3 project add --title Orchestrator {ORCHESTRATOR}")
+    thread = t3("thread", "start", str(ORCHESTRATOR), START + rules_for(name), "--title", "Orchestrator", *options(name)).split()[-1]
+    THREAD_FILE.write_text(thread + "\n")
+    print(f"started {show(thread)['link']}")
+
+
+def report_workers(me, state, dry):
+    """Tell the orchestrator once about each worker that failed or waits for an answer."""
+    known, now = state.get("reported", []), []
+    here = active()
+    for thread in [*here, *active_on("laptop")]:
+        if thread["threadId"] == me or thread["createdBy"] == "user":
+            continue
+        waits = thread["waitingForInput"]
+        if not waits and thread["status"] not in FAILED:
+            continue
+        key = f"{thread['threadId']} {thread['latestRunId']} {'waits' if waits else thread['status']}"
+        now.append(key)
+        if key in known:
+            continue
+        what = "waits for an answer" if waits else f"has the status {thread['status']}"
+        text = f"[T3 watch] The worker {thread['title']} ({thread['threadId']}) {what}. Read it and act by the triage table."
+        print(text)
+        if not dry:
+            t3("thread", "send", me, text)
+    state["reported"] = now
+    silent, first = {}, "silent" not in state
+    for thread in here:
+        updated = datetime.fromisoformat(thread["updatedAt"].replace("Z", "+00:00")).timestamp()
+        if (thread["threadId"] != me and thread["createdBy"] != "user" and thread["status"] == "completed"
+                and time.time() - updated > SILENT and not wrote_since_its_run(thread, me)):
+            silent[thread["threadId"]] = thread["latestRunId"]
+    new = [thread["title"] for thread in here if thread["threadId"] in silent
+           and state.get("silent", {}).get(thread["threadId"]) != silent[thread["threadId"]]]
+    if new and not first:
+        text = f"[T3 watch] These workers ended a turn and did not write to you: {', '.join(new)}. Read the last message " \
+            "of each. Handle it as a report. A worker that waits for others needs nothing."
+        print(text)
+        if not dry:
+            t3("thread", "send", me, text)
+    state["silent"] = silent
+    if not dry:
+        save(state)  # A later error must not repeat the reports.
+
+
+def ask_for_handoff(me, target, reason):
+    private = " Admins of the Team organization can possibly read this file, so leave out what is private to Phillip and " \
+        "does not concern the work." if target == "team" else ""
+    t3("thread", "send", me, f"Automatic message from t3-orchestrator, not from Phillip. You move to the login {target}, "
+       f"because {reason}. The next session does not have this conversation. Write {HANDOFF} now, in at most 80 lines: "
+       "Phillip's latest requests and wishes that the ledger does not hold, each open question to him word for word, and "
+       f"your next steps.{private} Start no new work. Then end the turn.")
+
+
+def rules_for(name):
+    """Claude gets these rules from its settings. Codex must read them."""
+    if name != "chatgpt":
+        return ""
+    memory = Path.home() / ".claude-work/projects" / re.sub(r"[^A-Za-z0-9]", "-", str(ORCHESTRATOR)) / "memory"
+    return " First read ~/.t3/setup/session.md. The part \"Orchestrator\" applies to you. Then read " \
+        f"{memory}/MEMORY.md and each file that it lists."
+
+
+def move(me, target, reason, state):
+    # If the fresh start fails after the change of the login, the next run repeats it. A message in between must not
+    # continue the conversation of ultra on Team, so the fresh start comes before every other message.
+    state["moving"] = {"target": target, "reason": reason}
+    save(state)
+    t3("thread", "configure", me, *options(target))
+    read = f" Then read {HANDOFF}, and continue from it." if HANDOFF.is_file() else ""
+    t3("thread", "send", me, "--fresh", f"You moved to the login {target}, because {reason}. {START}{read}{rules_for(target)}")
+    for key in ("moving", "asked", "forced"):
+        state.pop(key, None)
+    save(state)
+    print(f"moved to {target}: {reason}")
+
+
+def watch(dry, forced=None):
+    if not THREAD_FILE.is_file():
+        sys.exit("t3-orchestrator: there is no orchestrator thread. Run t3-orchestrator.")
+    login, usage = limits()
+    me, state, now = THREAD_FILE.read_text().strip(), load(), time.time()
+    if (moving := state.get("moving")) and not dry:
+        return move(me, moving["target"], moving["reason"], state)
+    thread = show(me)
+    name = next((key for key, value in LOGINS.items() if value[0] == thread["providerInstanceId"]), "ultra")
+    stopped = thread["status"] == "failed"  # Not when Phillip pressed Stop.
+    # A move that Phillip asked for goes on in the runs of the timer.
+    if forced:
+        state["forced"] = forced  # The timer completes the move when this run cannot.
+    if forced := state.get("forced"):
+        target, due, reason = (None if forced == name else forced), True, "Phillip asked for it"
+    else:
+        ultra, team = (usage.recent_usage(key, login.READING_SECONDS) for key in ("ultra", "team"))
+        target, due, reason = decide(name, ultra, team, lambda: usage.codex_room()[0], stopped, now, login, usage)
+    print(f"on {name}, {thread['status']}: {'move to ' + target if target else 'stay'}: {reason}")
+    # A stopped session that moves loses a new message. The next run reports to the new session.
+    if dry or not (stopped and target):
+        report_workers(me, state, dry)
+    if dry:
+        return
+    thread = show(me)  # A report can start a turn.
+    asked = state.get("asked")
+    # An old handoff must not mislead the next session.
+    written = bool(asked) and HANDOFF.is_file() and HANDOFF.stat().st_mtime >= asked["at"]
+    moves = False
+    if not target:
+        state.pop("asked", None)
+        state.pop("forced", None)
+    elif stopped:
+        moves = True  # A session that stopped at its limit cannot write a handoff.
+    elif not asked or asked["target"] != target:
+        updated = datetime.fromisoformat(thread["updatedAt"].replace("Z", "+00:00")).timestamp()
+        if thread["status"] != "running" and (due or now - updated >= QUIET):
+            state["asked"] = {"target": target, "at": now}
+            save(state)
+            ask_for_handoff(me, target, reason)
+    elif thread["status"] != "running":
+        moves = written or now - asked["at"] > LAST_WAIT
+    if moves:
+        if not written:
+            HANDOFF.unlink(missing_ok=True)
+        move(me, target, reason, state)
+    save(state)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--login", choices=LOGINS, default="ultra", help="the login of the first start")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--watch", action="store_true")
+    action.add_argument("--dry-run", action="store_true")
+    action.add_argument("--to", choices=LOGINS)
+    args = parser.parse_args()
+    os.chdir(ORCHESTRATOR)
+    try:
+        if args.watch or args.dry_run or args.to:
+            watch(args.dry_run, args.to)
+        else:
+            start(args.login)
+    except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
+        sys.exit(f"t3-orchestrator: {error} {getattr(error, 'stderr', '') or ''}".strip())
+
+
+if __name__ == "__main__":
+    main()

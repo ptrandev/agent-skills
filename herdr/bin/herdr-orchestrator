@@ -41,6 +41,13 @@ if [ "$mode" = save ]; then
   exit 0
 fi
 
+# t3/README.md: T3 Code runs the orchestrator now. A second one would work from the same ledger and timers.
+if [ -s "$dir/t3-thread" ]; then
+  echo "herdr-orchestrator: T3 Code runs the orchestrator, so nothing starts here. See \"Go back to Herdr\" in t3/README.md" >&2
+  [ "$mode" = ensure ] && exit 0
+  exit 1
+fi
+
 if [ -z "$agent" ] && [ -s "$dir/agent" ]; then
   agent=$(cat "$dir/agent")
 fi

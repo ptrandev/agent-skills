@@ -1,0 +1,95 @@
+"""A temporary home folder for the t3 scripts, with stand-ins for t3 and the herdr-* commands."""
+
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+T3 = Path(__file__).resolve().parents[1]
+HERDR = T3.parent / "herdr"
+
+# It answers from t3-threads.json, adds each call to t3-calls, and fails for a command that t3-fails names.
+T3_STUB = """#!/usr/bin/env python3
+import json, pathlib, sys
+home, args = pathlib.Path(__file__).resolve().parents[1], sys.argv[1:]
+with (home / "t3-calls").open("a") as calls:
+    calls.write(json.dumps(args) + "\\n")
+fails, store = home / "t3-fails", home / "t3-threads.json"
+if fails.exists() and args[1] in fails.read_text().split():
+    sys.exit("T3 Code is not running")
+threads = json.loads(store.read_text())
+if args[1] == "list":
+    print(json.dumps([thread for thread in threads if thread["projectId"] == args[args.index("--project") + 1]]))
+elif args[1] == "show":
+    print(json.dumps({"thread": next(thread for thread in threads if thread["threadId"] == args[2])}))
+elif args[1] == "start":
+    threads.append({**threads[0], "threadId": "new", "title": "Orchestrator", "link": "link-new"})
+    store.write_text(json.dumps(threads))
+    print("Started thread new")
+"""
+
+
+class ScratchHome(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="t3-")
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name).resolve() / "home"
+        self.stubs = self.home / "stub-bin"
+        self.stubs.mkdir(parents=True)
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith(("HC_", "HERDR_", "T3", "XDG_", "CLAUDE", "CODEX", "GIT_"))}
+        self.env.update(HOME=str(self.home), PATH=f"{self.stubs}:{self.env['PATH']}",
+                        GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null")
+
+        (self.home / ".t3/setup").mkdir(parents=True)
+        shutil.copyfile(T3 / "lib/threads.py", self.home / ".t3/setup/threads.py")
+
+    def write(self, path, text, mode=0o644):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        path.chmod(mode)
+        return path
+
+    def stub(self, name, body):
+        self.write(self.stubs / name, f"#!/usr/bin/env bash\n{body}\n", 0o755)
+
+    def projects(self, *rows):
+        """Create the database of T3 Code. A row is (project id, folder, the time of its deletion or None)."""
+        state = self.home / ".t3/userdata/statev2.sqlite"
+        state.parent.mkdir(parents=True)
+        db = sqlite3.connect(state)
+        db.execute("create table projection_projects (project_id, workspace_root, deleted_at)")
+        db.executemany("insert into projection_projects values (?, ?, ?)",
+                       [(name, str(folder), deleted) for name, folder, deleted in rows])
+        db.execute("create table orchestration_v2_projection_messages (thread_id, created_at, payload_json)")
+        db.execute("create table orchestration_v2_projection_runs (run_id, requested_at)")
+        db.commit()
+        db.close()
+
+    def stub_t3(self):
+        self.write(self.stubs / "t3", T3_STUB, 0o755)
+        self.threads()
+
+    def threads(self, *threads):
+        """Set the threads of the stand-in for t3. Each one gives only the fields that matter to the test."""
+        self.write(self.home / "t3-threads.json", json.dumps([
+            {"projectId": "p-shop", "title": thread["threadId"], "status": "idle", "settled": False,
+             "createdBy": "agent", "waitingForInput": False, "latestRunId": "run-1", "updatedAt": "2026-01-01T00:00:00Z", "worktreePath": None,
+             "link": f"link-{thread['threadId']}", **thread} for thread in threads]))
+
+    def t3_calls(self, *kinds):
+        """Return the calls of t3 since the last look, but only those of the given kinds."""
+        path = self.home / "t3-calls"
+        calls = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        path.unlink(missing_ok=True)
+        return [call[2:] for call in calls if call[1] in kinds]
+
+    def run_script(self, *command, exit_code=0):
+        result = subprocess.run([str(part) for part in command], env=self.env, cwd=self.home,
+                                stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, exit_code, result.stdout + result.stderr)
+        return result

@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Remove a worktree with herdr-wt-archive, but never one that an active T3 thread uses.
+
+  t3-wt-archive PATH [--force]
+  t3-wt-archive --list          print each worktree that an active thread uses
+
+A thread is active until it is settled. If T3 Code does not answer, nothing is removed.
+"""
+
+import os
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path.home() / ".t3/setup"))
+from threads import active, show  # noqa: E402
+
+
+def in_use():
+    """Return {worktree: title} for the active threads."""
+    threads = [show(entry["threadId"]) for entry in active()]
+    return {os.path.realpath(thread["worktreePath"]): thread["title"] for thread in threads if thread["worktreePath"]}
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        sys.exit(__doc__)
+    try:
+        used = in_use()
+    except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
+        sys.exit(f"t3-wt-archive: T3 Code does not answer, so nothing is removed: {error}")
+    if args == ["--list"]:
+        for folder, title in sorted(used.items()):
+            print(f"{folder}\t{title}")
+        return
+    path = os.path.realpath(args[0])
+    if path in used:
+        sys.exit(f"t3-wt-archive: the active thread '{used[path]}' uses {path}. Settle it first, when its work is finished.")
+    os.execvp("herdr-wt-archive", ["herdr-wt-archive", *args])
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Send a message to a T3 thread by its name: t3-tell NAME TEXT
+
+The name `orchestrator` is the orchestrator thread. Every other name is the title of an active thread,
+here or on the laptop.
+The old Herdr address of a moved session, for example t1ab, also works.
+Exit code 3: there is no such thread, so the caller can look in Herdr.
+"""
+
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path.home() / ".t3/setup"))
+from threads import active, active_on, moved, orchestrator, steer  # noqa: E402
+
+
+def main():
+    here = sys.argv[1:2] == ["--here"]  # From the other machine, for a thread of this one.
+    if len(sys.argv) != 3 + here:
+        sys.exit(__doc__)
+    name, text = sys.argv[1 + here:]
+    me = orchestrator()
+    if not me and not here:
+        sys.exit(3)
+    try:
+        name = moved().get(name, name)
+        if name == "orchestrator":
+            found, text = [me], f"[Herdr relay] {text}"
+        else:
+            found = [thread["threadId"] for thread in active() if thread["title"] == name]
+        if not found and not here and any(thread["title"] == name for thread in active_on("laptop")):
+            sys.exit(subprocess.run(["hc", "exec", "--on", "laptop", "--timeout", "60", "--", "sh", "-c",
+                                     'PATH=$HOME/.local/bin:$PATH exec t3-tell --here "$1" "$2"', "sh", name, text]).returncode)
+        if not found:
+            sys.exit(3)
+        if len(found) > 1:
+            sys.exit(f"t3-tell: {len(found)} active threads have the name {name}. Use t3 thread send with the thread id.")
+        steer(found[0], text)
+        print("Sent.")
+    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
+        sys.exit(f"t3-tell: T3 Code did not take the message: {error}")
+
+
+if __name__ == "__main__":
+    main()

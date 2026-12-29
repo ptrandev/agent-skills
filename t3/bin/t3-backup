@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Back up the threads, timers, and settings of this T3 Code to ~/.herdr/backups/t3, and to the other machine.
+
+  t3-backup
+
+It keeps the last 7 days here, and the last 3 days on the other machine. No login or secret is in the backup. When the
+other machine does not answer, the backup here still counts. The orchestrator gets a message when the backup here fails.
+"""
+
+import gzip
+import hashlib
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path.home() / ".t3/setup"))
+from threads import HOME, STATE  # noqa: E402
+
+FOLDER = HOME / ".herdr/backups/t3"
+KEEP_HERE, KEEP_THERE = 7, 3
+PART = 6_000_000  # hc takes at most 8 MB at once.
+
+
+def save():
+    """Write today's copy. Return its path."""
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    FOLDER.chmod(0o700)
+    day = time.strftime("%Y-%m-%d")
+    plain, packed = FOLDER / "new.sqlite", FOLDER / f"t3-{day}.sqlite.gz"
+    plain.unlink(missing_ok=True)
+    try:
+        source = sqlite3.connect(f"file:{STATE}?mode=ro", uri=True)
+        target = sqlite3.connect(plain)
+        source.backup(target)
+        source.close()
+        answer = target.execute("pragma quick_check").fetchone()[0]
+        target.close()
+        if answer != "ok":
+            raise OSError(f"the copy is damaged: {answer}")
+        part = packed.with_suffix(".part")
+        with plain.open("rb") as read, gzip.open(part, "wb", 6) as write:
+            shutil.copyfileobj(read, write)
+        part.chmod(0o600)
+        part.replace(packed)
+    finally:
+        plain.unlink(missing_ok=True)
+    settings = STATE.with_name("settings.json")
+    if settings.is_file():
+        shutil.copy2(settings, FOLDER / f"settings-{day}.json")
+    for pattern in ("t3-*.sqlite.gz", "settings-*.json"):
+        for old in sorted(FOLDER.glob(pattern))[:-KEEP_HERE]:
+            old.unlink()
+    return packed
+
+
+def send(packed, machine):
+    """Copy the file to the other machine in parts, and compare the checksum there. Return (done, the reason)."""
+    folder = f"$HOME/.herdr/backups/t3-{os.uname().nodename.split('.')[0].lower()}"
+    digest = hashlib.sha256(packed.read_bytes()).hexdigest()
+
+    def there(script, data=b""):
+        result = subprocess.run(["hc", "exec", "--on", machine, "--timeout", "120", "-i", "--", "sh", "-c",
+                                 f'set -e; umask 077; mkdir -p "{folder}"; cd "{folder}"; {script}'],
+                                input=data, capture_output=True, timeout=150)
+        if result.returncode:
+            raise OSError((result.stderr or result.stdout).decode(errors="replace").strip()[-300:])
+
+    try:
+        there("rm -f new.part")
+        with packed.open("rb") as file:
+            while part := file.read(PART):
+                there("cat >>new.part", part)
+        there(f"""sum=$( (sha256sum new.part 2>/dev/null || shasum -a 256 new.part) | cut -d' ' -f1)
+[ "$sum" = {digest} ] || {{ rm new.part; echo "the checksum differs" >&2; exit 1; }}
+mv new.part {packed.name}
+ls t3-*.sqlite.gz | sort -r | tail -n +{KEEP_THERE + 1} | while read -r old; do rm "$old"; done""")
+    except (OSError, subprocess.SubprocessError) as error:
+        return False, str(error)
+    return True, ""
+
+
+def main():
+    if len(sys.argv) != 1:
+        sys.exit(__doc__)
+    try:
+        packed = save()
+    except (OSError, sqlite3.Error) as error:
+        subprocess.run([HOME / ".local/bin/t3-tell", "orchestrator",
+                        f"Automatic message from t3-backup, not from Phillip: the backup of T3 Code failed: {error}"])
+        sys.exit(f"t3-backup: {error}")
+    print(f"saved {packed} ({packed.stat().st_size / 1e6:.0f} MB)")
+    machine = os.environ.get("HERDR_PEER")
+    if machine:
+        sent, reason = send(packed, machine)
+        print(f"copied to {machine}" if sent else f"not copied to {machine}: {reason}")
+
+
+if __name__ == "__main__":
+    main()

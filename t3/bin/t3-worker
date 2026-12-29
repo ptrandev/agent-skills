@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Prepare a T3 Code worker, and print the arguments of t3_thread_launch as JSON.
+
+  t3-worker --name NAME [--repo REPO --branch BRANCH] --model M --effort E [options]
+
+It reads the brief from ~/.herdr/orchestrator/briefs/<name>.md, creates the worktree with herdr-wt-new, and
+picks the login. It starts nothing: the orchestrator passes the JSON to t3_thread_launch. The rules for the
+login, the effort, and the modes are those of herdr-worker.
+
+--on auto asks herdr-place for the machine. For another machine, this script copies the brief there, runs itself there,
+and adds the environmentId of that machine to the JSON.
+"""
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import shlex
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+from shutil import which
+
+HOME = Path.home()
+BRIEFS = HOME / ".herdr/orchestrator/briefs"
+REPORTS = HOME / ".herdr/reports"
+STATE = Path(os.environ.get("T3CODE_HOME", HOME / ".t3")) / "userdata/statev2.sqlite"
+sys.path.insert(0, str(HOME / ".t3/setup"))
+from threads import active, local_env  # noqa: E402
+
+INSTANCES = {"ultra": "claudeAgent", "team": "claude_team"}
+MODELS = {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6"}
+CODEX = {"opus": "gpt-6.3-astra", "sonnet": "gpt-6.2-sol"}
+MODES = {
+    "attended": "Mode: attended. Commit locally. Do not push or open a PR. When the work is ready, report that it is ready to push.",
+    "unattended": "Mode: unattended. Phillip is away. You may commit, push this branch, and open a draft PR with gh pr create --draft. Never mark it ready, never merge.",
+    "ship": "Mode: ship. You own this task to production: push, PR, CI, ready, merge, deploy, read-only production check, Linear. Report once when it is live, or when you need a decision.",
+}
+
+
+def die(text):
+    sys.exit(f"t3-worker: {text}")
+
+
+def project_id(folder):
+    with sqlite3.connect(f"file:{STATE}?mode=ro", uri=True) as db:
+        row = db.execute("select project_id from projection_projects where workspace_root = ? and deleted_at is null",
+                         (str(folder),)).fetchone()
+    return row[0] if row else die(f"T3 Code has no project for {folder}. Run: t3 project add {folder}")
+
+
+def pick_login(agent, profile, chrome):
+    if chrome:
+        if agent == "codex" or profile == "team":
+            die("--chrome needs the ultra login, because the Chrome extension is signed in to that account")
+        profile = "ultra"
+    if agent == "codex":
+        room = subprocess.run(["herdr-claude-usage", "--codex-room"], capture_output=True, text=True)
+        if room.returncode:
+            die(f"not started: {(room.stdout or room.stderr).strip()}")
+        return "codex", "chatgpt"
+    if profile == "auto":
+        pick = subprocess.run(["herdr-claude-usage", "--pick"], capture_output=True, text=True)
+        profile = pick.stdout.strip()
+        if pick.returncode == 3 and not chrome:
+            print(f"t3-worker: no Claude login has room, so it tries ChatGPT. {pick.stderr.strip()}", file=sys.stderr)
+            return pick_login("codex", profile, chrome)
+        if pick.returncode or not profile:
+            die(f"not started: no work login has room. {pick.stderr.strip()}")
+    return INSTANCES[profile], profile
+
+
+def on_another_machine(machine, args, brief):
+    """Run this script on the other machine. Return its JSON, with the id of its T3 Code."""
+    links = json.loads(subprocess.run(["t3", "environment", "list", "--json"], capture_output=True, text=True,
+                                      check=True).stdout)
+    link = next((entry for entry in links if entry["label"].lower() == machine), None)
+    if not link or link["status"] != "reachable":
+        die(f"the T3 Code on {machine} is not linked or does not answer. See t3 environment list")
+    command = ["--name", args.name, "--model", args.model, "--effort", args.effort, "--agent", args.agent,
+               "--profile", args.profile, "--parent", args.parent, "--parent-environment", own_environment()]
+    for flag in ("repo", "branch", "cwd", "why"):
+        if value := getattr(args, flag):
+            command += [f"--{flag}", value]
+    command += [f"--{args.mode}"] * bool(args.mode) + ["--chrome"] * args.chrome
+    there = f"mkdir -p ~/.herdr/orchestrator/briefs && cat > ~/.herdr/orchestrator/briefs/{args.name}.md && " \
+        f"PATH=$HOME/.local/bin:$PATH exec ~/.local/bin/t3-worker {shlex.join(command)}"
+    made = subprocess.run(["hc", "exec", "--on", machine, "--timeout", "600", "-i", "--", "sh", "-c", there],
+                          input=brief.read_text(), stdout=subprocess.PIPE, text=True)
+    if made.returncode:
+        die(f"it failed on {machine}")
+    return {"environmentId": link["environmentId"], **json.loads(made.stdout)}
+
+
+def own_environment():
+    return (STATE.parent / "environment-id").read_text().strip()
+
+
+def codex_model(model):
+    """HERDR_CODEX_WORKER_MODEL replaces the Codex model of a tier above sonnet, as in herdr-worker."""
+    return local_env("HERDR_CODEX_WORKER_MODEL", CODEX["opus"]) if model == "opus" else CODEX.get(model, model)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--name", required=True)
+    parser.add_argument("--repo")
+    parser.add_argument("--branch")
+    parser.add_argument("--cwd", help="an existing worktree or folder, in place of --repo and --branch")
+    parser.add_argument("--hidden", action="store_true", help="for the commands of the orchestrator skill. It does nothing here")
+    parser.add_argument("--agent", choices=("claude", "codex"),
+                        help="default: HERDR_AGENT in local.env, or claude")
+    parser.add_argument("--profile", choices=("auto", *INSTANCES),
+                        help="default: HERDR_WORKER_PROFILE in local.env, or auto")
+    parser.add_argument("--chrome", action="store_true", help="the task needs Claude in Chrome, so use ultra")
+    parser.add_argument("--model", required=True, help="opus, sonnet, or a full model id")
+    parser.add_argument("--effort", required=True, choices=("low", "medium", "high", "xhigh"))
+    parser.add_argument("--why", help="needed for xhigh: what a worker on high tried, and why it failed")
+    parser.add_argument("--parent", default=os.environ.get("T3CODE_THREAD_ID"), help="default: this thread")
+    parser.add_argument("--parent-environment", help="the T3 Code of the parent, when it is on another machine")
+    parser.add_argument("--on", default="local", help="local, auto, or the name of a machine")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--unattended", action="store_const", const="unattended", dest="mode")
+    mode.add_argument("--ship", action="store_const", const="ship", dest="mode")
+    args = parser.parse_args()
+
+    args.agent = args.agent or local_env("HERDR_AGENT", "claude")
+    profile = local_env("HERDR_WORKER_PROFILE", "auto")
+    args.profile = args.profile or {"work": "ultra"}.get(profile, profile)
+    if args.agent not in ("claude", "codex") or args.profile not in ("auto", *INSTANCES):
+        die(f"T3 Code has no agent {args.agent} with the login {args.profile}. See HERDR_AGENT and HERDR_WORKER_PROFILE")
+
+    if not re.fullmatch(r"[a-z0-9_-]{1,32}", args.name):
+        die("--name must be 1 to 32 characters of a-z 0-9 - _")
+    if bool(args.repo) != bool(args.branch):
+        die("pass --repo and --branch together")
+    if args.cwd and args.repo:
+        die("pass --cwd, or --repo and --branch")
+    if args.effort == "xhigh" and not (args.why and "opus" in args.model):
+        die("--effort xhigh needs --model opus and --why")
+    if not args.parent:
+        die("run this in the orchestrator thread, or pass --parent")
+    brief = BRIEFS / f"{args.name}.md"
+    if not brief.is_file():
+        die(f"write the brief first: {brief}")
+
+    machine = args.on
+    if machine == "auto":
+        machine = subprocess.run(["herdr-place"], capture_output=True, text=True, check=True).stdout.strip()
+    if machine != "local":
+        print(json.dumps(on_another_machine(machine, args, brief), indent=2))
+        return
+
+    with contextlib.suppress(OSError, sqlite3.Error, subprocess.SubprocessError):
+        if any(thread["title"] == args.name for thread in active()):
+            die(f"an active thread has the name {args.name}. Settle it first, or pick another name")
+
+    # Every check that can fail comes before the worktree, so a refusal leaves nothing behind.
+    instance, login = pick_login(args.agent, args.profile, args.chrome)
+    args.agent = "codex" if login == "chatgpt" else "claude"
+    if args.cwd:
+        folder = os.path.realpath(os.path.expanduser(args.cwd))
+        if not os.path.isdir(folder):
+            die(f"there is no folder {folder}")
+        git = subprocess.run(["git", "-C", folder, "rev-parse", "--path-format=absolute", "--show-toplevel",
+                              "--git-common-dir"], capture_output=True, text=True)
+        top, common = git.stdout.split("\n")[:2] if git.returncode == 0 else (None, None)
+        args.repo = Path(common).parent.name if common else None
+        project = project_id(Path(common).parent if common else REPORTS)
+    else:
+        project = project_id(Path(local_env("HERDR_GIT_ROOT", str(HOME / "Git"))) / args.repo if args.repo else REPORTS)
+    if args.cwd:
+        workspace = {"type": "root"}
+        if common and top != str(Path(common).parent):
+            branch = subprocess.run(["git", "-C", top, "branch", "--show-current"], capture_output=True, text=True)
+            workspace = {"type": "existing_worktree", "worktreePath": top, "branch": branch.stdout.strip()}
+    elif args.repo:
+        made = subprocess.run(["herdr-wt-new", args.repo, args.branch], stdout=subprocess.PIPE, text=True)
+        sys.stderr.write(made.stdout)
+        if made.returncode:
+            die("herdr-wt-new failed")
+        folder = made.stdout.strip().splitlines()[-1]
+        workspace = {"type": "existing_worktree", "worktreePath": folder, "branch": args.branch}
+    else:
+        folder = str(REPORTS / args.name)
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        workspace = {"type": "root"}
+
+    if login == "team":
+        # The work logins share one memory, as in herdr-worker. A failure here must not stop the worker.
+        profiles = Path(which("herdr-claude-usage")).resolve().parents[1] / "lib/profiles.py"
+        subprocess.run([sys.executable, profiles, "memory", HOME / ".claude-team", folder if args.repo else REPORTS],
+                       stdout=sys.stderr)
+
+    codex = args.agent == "codex"
+    lines = [
+        f"You are the worker `{args.name}`. Read your brief first, then do it: {brief}",
+        "",
+        f"Parent thread: {args.parent}. Report with t3_thread_send to that thread"
+        + (f", and pass environmentId {args.parent_environment}. The orchestrator is on another machine."
+           if args.parent_environment else "."),
+        MODES[args.mode or "attended"],
+        f"Your folder: {folder}",
+    ]
+    if codex:
+        lines.append(f"Before you act, read {HOME}/.t3/setup/session.md. The part \"Worker\" applies to you.")
+    if args.effort == "xhigh":
+        lines.append(f"Effort: xhigh, for the one question of this task, because: {args.why}")
+    print(f"t3-worker: {args.name} uses the login {login}", file=sys.stderr)
+    print(json.dumps({
+        "projectId": project,
+        "title": args.name,
+        "modelSelection": {
+            "instanceId": instance,
+            "model": codex_model(args.model) if codex else MODELS.get(args.model, args.model),
+            "options": [{"id": "reasoningEffort" if codex else "effort", "value": args.effort}],
+        },
+        "runtimeMode": "full-access",
+        "workspaceStrategy": workspace,
+        "message": "\n".join(lines),
+        "notifyOnCompletion": True,
+    }, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -41,6 +41,8 @@ specialized flags and exact behavior.
 To set up a whole machine with the Herdr orchestrator, give [`herdr/SETUP.md`](herdr/SETUP.md) to an
 agent. The steps below install only the skills.
 
+To run the same setup in T3 Code, see [`t3/README.md`](t3/README.md).
+
 Bootstrap a fresh clone with generated repository-local and user-level symlinks:
 
 ```bash

@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Move a Claude Code session from a Herdr terminal into T3 Code, with its conversation.
+
+  t3-from-herdr NAME [--message TEXT] [--orchestrator] [--effort low|medium|high|xhigh|max]
+  t3-from-herdr NAME --dry-run
+
+The session must be between two turns. Its terminal ends, because two programs must not write one conversation. Its
+folder, branch, login, and model stay. The thread gets the name of the terminal. With --orchestrator, the thread becomes
+the orchestrator. Background tasks end with the terminal, so a session that had some gets a message to start them again.
+Without a task and without --message, it stays quiet. If a step fails, the script prints the command that continues the session in a terminal.
+"""
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+from shutil import which
+
+sys.path.insert(0, str(Path.home() / ".t3/setup"))
+sys.path.insert(0, str(Path(which("herdr-claude-usage") or "/").resolve().parents[1] / "lib"))
+from threads import HOME, MOVED_FILE, THREAD_FILE, call, moved, projects, t3  # noqa: E402
+
+from terminals import claude_transcript, get  # noqa: E402
+
+INSTANCES = {".claude": "claudeAgent", ".claude-work": "claudeAgent", ".claude-team": "claude_team"}
+QUIET = 30  # Seconds after the end of a turn, so that a turn that follows at once is not cut off.
+RESTART = "Your session moved from Herdr to T3 Code. Your name, folder, branch, and conversation stay. Read \"Worker from " \
+    "Herdr\" in ~/.t3/setup/session.md. These background tasks ended with the old terminal. Start again each one that you " \
+    "still need, then end your turn: "
+MODELS = {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6", "haiku": "claude-haiku-5-5"}
+
+
+def project_of(folder):
+    """The main checkout of a worktree, else the folder itself."""
+    git = subprocess.run(["git", "-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                         capture_output=True, text=True)
+    common = Path(git.stdout.strip()) if git.returncode == 0 else None
+    return str(common.parent) if common and common.name == ".git" else folder
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("name")
+    parser.add_argument("--message")
+    parser.add_argument("--effort")
+    parser.add_argument("--orchestrator", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+
+    terminal = get(args.name)
+    status = terminal.get("status") or {}
+    if terminal.get("state") != "live" or status.get("app") != "claude-code":
+        sys.exit(f"t3-from-herdr: {args.name} does not run Claude Code")
+    if status["state"] not in ("idle", "done"):
+        sys.exit(f"t3-from-herdr: {args.name} is {status['state']}. Wait until its turn ends.")
+    if not args.orchestrator and time.time() - terminal["status_ms"] / 1000 < QUIET:
+        sys.exit(f"t3-from-herdr: {args.name} ended its turn a moment ago. Try again in a minute.")
+    transcript = claude_transcript(terminal)
+    if not transcript:
+        sys.exit(f"t3-from-herdr: the conversation of {args.name} cannot be found")
+    folder = transcript.parents[2]
+    instance = INSTANCES.get(folder.name)
+    if not instance:
+        sys.exit(f"t3-from-herdr: T3 Code has no login for {folder}")
+    labels = terminal.get("labels") or {}
+    tasks = [record.get("title") or record.get("label") or "a background task"
+             for record in (terminal.get("records") or {}).values() if record.get("state") == "working"]
+    message = args.message or (RESTART + "; ".join(tasks) if tasks else None)
+    model = MODELS.get(labels.get("herdr.claude-model", "opus"), labels.get("herdr.claude-model"))
+    effort = args.effort or labels.get("herdr.claude-effort", "medium")
+    cwd = terminal["cwd"]
+    root = project_of(cwd)
+    thread = f"import:{instance}:{transcript.stem}"
+    print(f"{args.name}: {instance} {model} {effort}, {transcript.stat().st_size / 1e6:.0f} MB, project {root}, {thread}")
+    if args.dry_run:
+        return
+
+    back = f"cd {cwd} && CLAUDE_CONFIG_DIR={folder} claude --resume {transcript.stem}"
+    try:
+        if root not in projects():
+            t3("project", "add", "--title", Path(root).name, root)
+        subprocess.run(["hc", "kill", args.name], check=True, capture_output=True, timeout=60)
+        for _ in range(60):
+            if get(args.name).get("state") != "live":
+                break
+            time.sleep(0.5)
+        else:
+            raise OSError("the terminal did not end")
+        if folder.name == ".claude":
+            # A plain `claude` used the same account in another folder. T3 Code has only the folder of ultra.
+            target = HOME / ".claude-work/projects" / transcript.parent.name
+            target.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(transcript, target / transcript.name)
+            if (extra := transcript.with_suffix("")).is_dir():
+                shutil.copytree(extra, target / extra.name, dirs_exist_ok=True)
+        result = call(["agentSessions.scan", {}],
+                      ["agentSessions.import", {"projectId": projects()[root], "expectedWorkspaceRoot": root}])[1]
+        print(f"imported {result['importedCount']}, skipped {result['skippedCount']}")
+        call(["orchestration.dispatchCommand", {"type": "thread.metadata.update", "commandId": str(uuid.uuid4()),
+                                                "threadId": thread, "title": args.name}])
+        t3("thread", "unsettle", thread)
+        t3("thread", "configure", thread, "--provider", instance, "--model", model, "--option", f"effort={effort}")
+        if args.orchestrator:
+            THREAD_FILE.write_text(thread + "\n")
+        MOVED_FILE.write_text(json.dumps({**moved(), terminal["address"].split("/")[-1]: args.name}, indent=2) + "\n")
+        if message:
+            t3("thread", "send", thread, message)
+        subprocess.run(["hc", "rm", args.name], capture_output=True, timeout=60)
+        print(json.loads(t3("thread", "show", thread, "--messages", "0", "--json"))["thread"]["link"])
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"t3-from-herdr: {error} {getattr(error, 'stderr', '') or ''}\nContinue it in a terminal: {back}")
+
+
+if __name__ == "__main__":
+    os.chdir(HOME)
+    main()

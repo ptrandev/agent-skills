@@ -1,0 +1,111 @@
+"""t3/install: the settings of T3 Code, the rules, and the scripts."""
+
+import json
+
+from scratch import T3, ScratchHome
+
+
+class Install(ScratchHome):
+    def setUp(self):
+        super().setUp()
+        self.path = self.home / ".t3/userdata/settings.json"
+        self.backup = self.path.with_name("settings.json.before-herdr-setup")
+
+    def install(self, role="desktop"):
+        return self.run_script(T3 / "install", role).stdout
+
+    def settings(self):
+        return json.loads(self.path.read_text())
+
+    def test_first_install_without_a_settings_file(self):
+        self.install()
+        settings = self.settings()
+        self.assertEqual(settings["environmentName"], "Desktop")
+        self.assertEqual(settings["defaultModelSelection"]["instanceId"], "claude_team")
+        self.assertEqual(settings["fallbackModelSelection"]["instanceId"], "claudeAgent")
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(self.backup.exists())
+        for source in (T3 / "bin").iterdir():
+            script = self.home / ".local/bin" / source.name
+            self.assertEqual(script.read_bytes(), source.read_bytes())
+            self.assertTrue(script.stat().st_mode & 0o100)
+        for source in ("cleanup.md", "lib/threads.py"):
+            self.assertEqual((self.home / ".t3/setup" / source.split("/")[-1]).read_bytes(), (T3 / source).read_bytes())
+        for agent in (".claude", ".agents"):
+            skill = self.home / ".herdr/orchestrator" / agent / "skills/t3-orchestrator/SKILL.md"
+            self.assertEqual(skill.read_text(), (T3 / "orchestrator-skill.md").read_text())
+
+    def test_systemd_units_only_on_the_desktop(self):
+        units = self.home / ".config/systemd/user"
+        self.install("laptop")
+        self.assertFalse(units.exists())
+        self.install("desktop")
+        self.assertEqual({unit.name: unit.read_bytes() for unit in units.iterdir()},
+                         {unit.name: unit.read_bytes() for unit in (T3 / "systemd").iterdir()})
+
+    def test_unknown_settings_stay_and_the_old_file_is_kept(self):
+        old = json.dumps({
+            "theme": "mine", "environmentName": "old",
+            "providerInstances": {"other": {"driver": "x"},
+                                  "claude_team": {"accent": "red", "config": {"homePath": "/old", "extra": 1}}},
+            "defaultProjectScripts": [{"id": "own", "command": "true"}, {"id": "herdr-setup", "command": "old"}],
+        })
+        self.write(self.path, old)
+        self.install()
+        settings = self.settings()
+        self.assertEqual(self.backup.read_text(), old)
+        self.assertEqual(settings["theme"], "mine")
+        self.assertEqual(settings["environmentName"], "Desktop")
+        self.assertEqual(settings["providerInstances"]["other"], {"driver": "x"})
+        team = settings["providerInstances"]["claude_team"]
+        self.assertEqual((team["accent"], team["config"]["extra"]), ("red", 1))
+        self.assertEqual(team["config"]["homePath"], str(self.home / ".claude-team"))
+        scripts = {script["id"]: script["command"] for script in settings["defaultProjectScripts"]}
+        self.assertEqual(scripts, {"own": "true", "herdr-setup": str(self.home / ".local/bin/t3-worktree-setup")})
+
+    def test_a_later_change_keeps_the_original_copy(self):
+        self.write(self.path, '{"theme": "mine"}')
+        self.install()
+        self.install("laptop")
+        self.assertEqual(self.settings()["environmentName"], "Laptop")
+        self.assertEqual(self.backup.read_text(), '{"theme": "mine"}')
+
+    def test_second_run_changes_nothing(self):
+        self.write(self.home / ".config/herdr-core/local.env", 'HERDR_BROWSER="Desk"\n')
+        self.write(self.path, '{"theme": "mine"}')
+        self.install()
+        before = {path: path.read_bytes() for path in self.home.rglob("*") if path.is_file()}
+        self.assertEqual(self.install(), "settings: no change\n")
+        self.assertEqual({path: path.read_bytes() for path in self.home.rglob("*") if path.is_file()}, before)
+
+    def test_codex_home(self):
+        def codex_home():
+            return self.settings()["providerInstances"]["codex"]["config"]["homePath"]
+        self.install("laptop")
+        self.assertEqual(codex_home(), str(self.home / ".codex"))
+        (self.home / ".codex-work").mkdir()
+        self.install("laptop")
+        self.assertEqual(codex_home(), str(self.home / ".codex-work"))
+        self.assertEqual(self.settings()["environmentName"], "Laptop")
+
+    def test_browser_line(self):
+        rules = self.home / ".t3/setup/session.md"
+        self.install()
+        self.assertEqual(rules.read_text(), (T3 / "session.md").read_text())
+        self.write(self.home / ".config/herdr-core/local.env", 'HERDR_BROWSER="Desk Chrome"\n')
+        self.install()
+        self.assertEqual(rules.read_text().count('the one named "Desk Chrome"'), 1)
+
+    def test_chrome_only_on_ultra(self):
+        self.install()
+        instances = self.settings()["providerInstances"]
+        self.assertEqual([name for name, instance in instances.items() if "--chrome" in json.dumps(instance)],
+                         ["claudeAgent"])
+        self.assertEqual(instances["claudeAgent"]["config"]["homePath"], str(self.home / ".claude-work"))
+        for name in ("claudeAgent", "claude_team"):
+            self.assertIn(f"--append-system-prompt-file {self.home}/.t3/setup/session.md",
+                          instances[name]["config"]["launchArgs"])
+
+    def test_wrong_role_writes_nothing(self):
+        self.run_script(T3 / "install", "phone", exit_code=1)
+        self.assertFalse((self.home / ".t3/userdata").exists())
