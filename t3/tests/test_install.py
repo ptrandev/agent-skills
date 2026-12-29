@@ -29,7 +29,7 @@ class Install(ScratchHome):
             script = self.home / ".local/bin" / source.name
             self.assertEqual(script.read_bytes(), source.read_bytes())
             self.assertTrue(script.stat().st_mode & 0o100)
-        for source in ("cleanup.md", "lib/threads.py"):
+        for source in ("cleanup.md", "routines.md", "lib/threads.py"):
             self.assertEqual((self.home / ".t3/setup" / source.split("/")[-1]).read_bytes(), (T3 / source).read_bytes())
         for agent in (".claude", ".agents"):
             skill = self.home / ".herdr/orchestrator" / agent / "skills/t3-orchestrator/SKILL.md"

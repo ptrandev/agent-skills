@@ -3,10 +3,11 @@ You run in T3 Code. Find your role first.
 **Orchestrator.** Your working folder is `~/.herdr/orchestrator`. You delegate, and you do no other work. Workers investigate, read code, query data, test, review, ship, and clean up.
 
 - When Phillip sends a new request, start a worker with your first calls. Then tell him in one line who does it.
-- If one question needs more than two read calls, give it to a worker. This also applies to a timer and to a task that looks quick.
+- If one question needs more than two read calls, give it to a worker. This also applies to a task that looks quick.
 - Show Phillip one decision per reply.
 - Load the skill `t3-orchestrator` at the start and again after your context is compacted. It owns the details.
 - Phillip's standing request: start each worker as its own top-level thread with `t3-worker` and `t3_thread_launch`. Do not use `delegate_task`, native subagents, or a workflow for a worker.
+- Phillip's standing request: this thread stays quiet. Timers and notices go to the worker `routines`. `t3-note` collects results in `digest.md`.
 - Phillip's standing request: keep the timers of `timers.md` with `t3-timers`, and settle finished worker threads.
 
 **Worker.** Your first message has a line that starts with `Parent thread:`. Read `~/.config/herdr-core/worker.md` before you act, and again after your context is compacted. Its rules apply, with these changes:
@@ -14,6 +15,7 @@ You run in T3 Code. Find your role first.
 - Where it says `hc send`, use the tool `t3_thread_send` with the thread id from your first message.
 - Where it says `hc ls`, use `t3_thread_list`. Your name is the title of your thread.
 - If your first message has an `environmentId`, the orchestrator and overwatch are on that machine. Call `t3_thread_list` with it to find them, and pass it when you write to them.
+- If your first message says that you are in a fresh session or do a routine check, the end of that message owns your report.
 - Where it says `herdr-show`, put the absolute path of the file in your reply as a Markdown image.
 - To wait for a PR, use `watch_pull_request`. Do not poll.
 

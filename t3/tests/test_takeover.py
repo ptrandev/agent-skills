@@ -69,10 +69,10 @@ esac""")
 
     def test_to_chatgpt_and_back(self):
         self.workers(("fix", "team", {}))
-        configure, send, tell = self.run_it("--auto")
+        configure, send = self.run_it("--auto")
         self.assertEqual(configure[2:], ["--provider", "codex", "--model", "gpt-6.3-astra", "--option", "reasoningEffort=medium"])
         self.assertEqual(send[1:3], ["fix", "--fresh"])
-        self.assertEqual(tell[1], "me")
+        self.assertIn("fix: moved from team to chatgpt", (self.folder / "digest.md").read_text())  # No message for a move.
         self.usage(FULL, ROOM, ROOM)
         self.workers(("fix", "chatgpt", {"status": "completed", "model": "gpt-6.3-astra"}),
                      ("codex-on-purpose", "chatgpt", {"status": "completed"}))

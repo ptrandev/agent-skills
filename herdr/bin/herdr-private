@@ -101,7 +101,7 @@ def parts():
     named = lambda root, *names: [root / name for name in names if (root / name).is_file()]
     files = {
         "memory": walk(place["memory"], ["*.md"], 1),
-        "orchestrator": [*named(ORCHESTRATOR, "ledger.md", "ledger-history.md", "timers.md", "support-tracker.md"),
+        "orchestrator": [*named(ORCHESTRATOR, "ledger.md", "ledger-history.md", "timers.md", "digest.md", "support-tracker.md"),
                          *walk(ORCHESTRATOR / "briefs", ["*.md", "*.sh"], 2)],
         "reports": walk(place["reports"], ["*.md"], 3, MAX_REPORT),
         "rubric": named(place["rubric"], "RUBRIC.private.md"),

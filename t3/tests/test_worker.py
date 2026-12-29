@@ -51,11 +51,18 @@ esac""")
             "runtimeMode": "full-access",
             "workspaceStrategy": {"type": "existing_worktree", "worktreePath": str(self.worktree),
                                   "branch": "ptrandev/fix"},
-            "notifyOnCompletion": True,
+            "notifyOnCompletion": False,
         })
         self.assertEqual(self.made.read_text(), "shop ptrandev/fix\n")
         for part in (str(self.brief), "Parent thread: thread-1.", "Mode: unattended.", f"Your folder: {self.worktree}"):
             self.assertIn(part, message)
+
+    def test_routine_check_writes_to_the_digest(self):
+        self.write(self.home / ".herdr/orchestrator/t3-thread", "boss\n")
+        message = self.launch("--routine")["message"]
+        self.assertIn('Parent thread: boss. This is a routine check, so the part "Routine checks"', message)
+        self.assertNotIn("Report with t3_thread_send", message)
+        self.assertIn("Report with t3_thread_send", self.launch()["message"])
 
     def test_worker_without_a_repo(self):
         launch = self.launch(repo=False)

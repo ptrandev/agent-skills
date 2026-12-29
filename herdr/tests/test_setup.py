@@ -142,7 +142,7 @@ class SetupTest(unittest.TestCase):
 
 
 class TimersFileTest(unittest.TestCase):
-    HEAD = "| name | when | repeat | prompt |\n|---|---|---|---|\n"
+    HEAD = "| name | when | repeat | to | prompt |\n|---|---|---|---|---|\n"
 
     def test_documented_example_is_valid(self):
         text = (REPO / "skills/orchestrator/references/timers.md").read_text()
@@ -150,16 +150,16 @@ class TimersFileTest(unittest.TestCase):
 
     def test_wrong_rows(self):
         for row, problem in {
-            "| a | 2026-12-31 | no | go |": "YYYY-MM-DD",
-            "| a | 5 4 * * | yes | go |": "5 cron",
-            "| a | 5 4 * * * | daily | go |": "yes or no",
-            "| a | 5 4 * * * | yes |": "4 cells",
-            "- daily 10:23: check": "4 cells",
+            "| a | 2026-12-31 | no | routines | go |": "YYYY-MM-DD",
+            "| a | 5 4 * * | yes | routines | go |": "5 cron",
+            "| a | 5 4 * * * | daily | routines | go |": "yes or no",
+            "| a | 5 4 * * * | yes | go |": "5 cells",
+            "- daily 10:23: check": "5 cells",
         }.items():
             with self.subTest(row=row):
                 [found] = doctor.timer_problems(self.HEAD + row)
                 self.assertIn(problem, found)
-        self.assertIn("twice", doctor.timer_problems(self.HEAD + "| a | 5 4 * * * | yes | go |\n" * 2)[0])
+        self.assertIn("twice", doctor.timer_problems(self.HEAD + "| a | 5 4 * * * | yes | routines | go |\n" * 2)[0])
         self.assertIn("header", doctor.timer_problems("- daily 10:23: check")[0])
 
 

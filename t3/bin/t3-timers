@@ -4,34 +4,46 @@
   t3-timers            create, change, and delete tasks until they match the file
   t3-timers --check    print the differences, and change nothing
 
-T3 Code has no cron, so one row can become more than one task. A one-time row in the past that never ran is printed
-as overdue. The rows stay as they are: the orchestrator deletes a one-time row after it did the prompt.
+T3 Code has no cron, so one row can become more than one task. The column `to` names the thread that gets the prompt.
+A worker gets it in a fresh session, so its context stays small. If its thread is gone, the worker `routines` gets it.
+This script starts `routines` when no thread has that name.
+
+Each run of a worker leaves a line in the digest (t3-note). If that line is missing 90 minutes after the time of the
+timer, the orchestrator gets one message, because silence must not hide a broken check. A one-time row of a worker
+goes away after its line is there. The orchestrator deletes its own one-time rows.
 """
 
+import fcntl
+import json
 import re
 import sqlite3
 import subprocess
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
-from threads import ORCHESTRATOR, call, orchestrator, show  # noqa: E402
+from threads import HOME, ORCHESTRATOR, ROUTINES, active, call, for_worker, noted, orchestrator, show, t3  # noqa: E402
 
 PREFIX = "herdr-timer:"
+TIMERS, STATE_FILE = ORCHESTRATOR / "timers.md", ORCHESTRATOR / "t3-timers.json"
+HEAD = "| name | when | repeat | to | prompt |"
 LATE, CATCH_UP = timedelta(minutes=15), timedelta(hours=12)
+NO_RESULT = timedelta(minutes=90)  # A run can wait for the turn before it.
 MOST_TASKS = 24  # For one row. A row with more times is a mistake, or it needs an interval.
 
 
 def rows(text):
-    """Return (name, when, prompt) for each row of the table."""
+    """Return (name, when, to, prompt) for each row of the table."""
+    if HEAD not in text.splitlines():
+        raise ValueError(f"timers.md needs the header line {HEAD}")
     found = []
     for line in text.splitlines():
         cells = [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", line)]
-        if len(cells) < 6 or cells[1] in ("", "name") or set(cells[1]) <= set("-: "):
+        if len(cells) < 7 or cells[1] in ("", "name") or set(cells[1]) <= set("-: "):
             continue
-        found.append((cells[1], cells[2], "|".join(cells[4:-1])))
-    names = [name for name, _, _ in found]
+        found.append((cells[1], cells[2], cells[4], "|".join(cells[5:-1])))
+    names = [row[0] for row in found]
     if double := {name for name in names if names.count(name) > 1}:
         raise ValueError(f"two rows have the same name: {', '.join(sorted(double))}")
     return found
@@ -130,12 +142,17 @@ def local(text):
     return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone().replace(tzinfo=None)
 
 
-def plan(text, tasks, now):
-    """Return (tasks to save, ids to delete, overdue names)."""
+def plan(text, tasks, now, threads, me):
+    """Return (tasks to save, ids to delete, overdue names). `threads` is {title: thread id} of the standing workers."""
     known = {task["id"]: task for task in tasks if task["id"].startswith(PREFIX)}
     wanted, save, overdue = set(), [], []
-    for name, when, prompt in rows(text):
+    for name, when, to, prompt in rows(text):
         found = schedules(when, now)
+        thread, text_of_task = me, f"[Timer {name}] {prompt}"
+        if to != "orchestrator":
+            to = to if to in threads else ROUTINES
+            thread = threads[to]
+            text_of_task = for_worker(to, text_of_task)
         for schedule in found:
             key = f"{PREFIX}{name}:{suffix(schedule)}"
             wanted.add(key)
@@ -144,12 +161,76 @@ def plan(text, tasks, now):
                 if not old or not old["lastRunAt"]:
                     overdue.append(name)
                 continue
-            title = name if len(found) == 1 else f"{name} {suffix(schedule)}"
-            text_of_task = f"[Timer {name}] {prompt}"
-            if not old or (old["title"], old["prompt"], old["enabled"]) != (title, text_of_task, True) \
+            new = {"title": name if len(found) == 1 else f"{name} {suffix(schedule)}", "prompt": text_of_task,
+                   "threadId": thread, "threadMode": "continue" if thread == me else "fresh_session", "enabled": True}
+            if not old or any(old[field] != value for field, value in new.items()) \
                     or not same_schedule(old["schedule"], schedule):
-                save.append({"id": key, "title": title, "prompt": text_of_task, "schedule": schedule})
+                save.append({"id": key, "schedule": schedule, **new})
     return save, sorted(set(known) - wanted), overdue
+
+
+def last_due(task, now):
+    """The last time that this task had to run, in local time, or None."""
+    schedule = task["schedule"]
+    if schedule["type"] == "once":
+        due = local(schedule["runAt"])
+        return due if due <= now else None
+    if schedule["type"] != "fixed_time":
+        return local(task["lastRunAt"]) if task["lastRunAt"] else None
+    hour, minute = map(int, schedule["timeOfDay"].split(":"))
+    moments = [(now - timedelta(days=back)).replace(hour=hour, minute=minute, second=0, microsecond=0) for back in range(8)]
+    days = schedule.get("weekdays") or range(7)
+    return next((moment for moment in moments if moment <= now and (moment.weekday() + 1) % 7 in days), None)
+
+
+def without_result(tasks, watched, now):
+    """The tasks of workers that left no line in the digest after their last time, as {id: that time}.
+
+    `watched` is {id: the local time since which a worker owns this task}. An older run belongs to another owner.
+    """
+    found = {}
+    for task in tasks:
+        due = last_due(task, now) if task["id"] in watched else None
+        if not due or due < datetime.fromisoformat(watched[task["id"]]):
+            continue
+        ran = local(task["lastRunAt"]) if task["lastRunAt"] else due
+        row = task["id"].removeprefix(PREFIX).rpartition(":")[0]
+        if now - max(due, ran) > NO_RESULT and not noted(row, utc(due)):
+            found[task["id"]] = due.isoformat()
+    return found
+
+
+def utc(moment):
+    return f"{moment.astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+
+
+def finished(text, watched, now):
+    """The names of the one-time rows of workers whose result is in the digest."""
+    return [name for name, when, to, _ in rows(text)
+            if to != "orchestrator" and re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", when)
+            and any(key.startswith(f"{PREFIX}{name}:") for key in watched)
+            and datetime.fromisoformat(when) <= now and noted(name, utc(datetime.fromisoformat(when)))]
+
+
+def remove_rows(names):
+    lines = TIMERS.read_text().splitlines(keepends=True)
+    new = TIMERS.with_suffix(".new")
+    new.write_text("".join(line for line in lines if not any(line.startswith(f"| {name} |") for name in names)))
+    new.replace(TIMERS)
+
+
+def standing(check):
+    """Return {title: thread id} of the active threads. It starts the worker `routines` when that one is missing."""
+    threads = {thread["title"]: thread["threadId"] for thread in reversed(active())}
+    if ROUTINES not in threads:
+        print("start the worker routines")
+        if check:
+            return {**threads, ROUTINES: "new"}
+        folder = HOME / ".herdr/reports"
+        threads[ROUTINES] = t3("thread", "start", str(folder), for_worker(ROUTINES, "You are new. Read the rules, then end your turn."),
+                               "--title", ROUTINES, "--provider", "claude_team", "--model", "claude-sonnet-5-6",
+                               "--option", "effort=medium").split()[-1]
+    return threads
 
 
 def main():
@@ -160,33 +241,72 @@ def main():
     if not me:
         sys.exit("t3-timers: there is no orchestrator thread. Run t3-orchestrator.")
     try:
-        text = (ORCHESTRATOR / "timers.md").read_text()
-        tasks = call(["scheduledTasks.subscribe", {}])[0]["tasks"]
-        save, delete, overdue = plan(text, tasks, datetime.now())
-        for task in save:
-            print(f"save {task['title']}: {task['schedule']}")
-        for key in delete:
-            print(f"delete {key.removeprefix(PREFIX)}")
-        for name in overdue:
-            print(f"overdue {name}")
-        late = [task for task in missed(tasks, datetime.now()) if task["id"] not in delete]
-        for task in late:
-            print(f"missed {task['title']}, so it runs now")
-        if late and not check:
-            call(*[["scheduledTasks.runNow", {"id": task["id"]}] for task in late])
-        if check or not (save or delete):
-            print("differences found" if save or delete else "timers: no change")
-            return
-        thread = show(me)
-        common = {"enabled": True, "projectId": thread["projectId"], "threadId": me, "threadMode": "continue",
-                  "sendMode": "queue", "workspaceStrategy": {"type": "root"}, "runtimeMode": "full-access",
-                  "interactionMode": "default",
-                  "modelSelection": {"instanceId": thread["providerInstanceId"], "model": thread["model"]}}
-        call(*[["scheduledTasks.upsert", {**common, **task}] for task in save],
-             *[["scheduledTasks.delete", {"id": key}] for key in delete])
-        print(f"timers: {len(save)} saved, {len(delete)} deleted")
+        with STATE_FILE.with_suffix(".lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # The timer of systemd and a run by hand must not start two workers.
+            update(me, check)
     except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
         sys.exit(f"t3-timers: {error}")
+
+
+def update(me, check):
+    now = datetime.now()
+    state = json.loads(STATE_FILE.read_text()) if STATE_FILE.is_file() else {"watched": {}, "reported": {}}
+    done = finished(TIMERS.read_text(), state["watched"], now)
+    for name in done:
+        print(f"done {name}, so its row goes away")
+    if done and not check:
+        remove_rows(done)
+    text = TIMERS.read_text()
+    tasks = call(["scheduledTasks.subscribe", {}])[0]["tasks"]
+    save, delete, overdue = plan(text, tasks, now, standing(check), me)
+    for task in save:
+        print(f"save {task['title']}: {task['schedule']}")
+    for key in delete:
+        print(f"delete {key.removeprefix(PREFIX)}")
+    for name in overdue:
+        print(f"overdue {name}")
+    late = [task for task in missed(tasks, now) if task["id"] not in delete]
+    for task in late:
+        print(f"missed {task['title']}, so it runs now")
+    broken = without_result(tasks, state["watched"], now)
+    new = [key for key, due in broken.items() if state["reported"].get(key) != due]
+    for key in new:
+        print(f"no result from {key.removeprefix(PREFIX)}")
+    if check:
+        print("differences found" if save or delete else "timers: no change")
+        return
+    if late:
+        call(*[["scheduledTasks.runNow", {"id": task["id"]}] for task in late])
+    if new:
+        names = ", ".join(f"{key.removeprefix(PREFIX).rpartition(':')[0]} ({broken[key][:16]})" for key in new)
+        t3("thread", "send", me, f"[T3 watch] These timers left no result in the digest within 90 minutes: {names}. The check "
+           "possibly did not run. Look at the last message of the thread that `to` names in timers.md, then run the check again.")
+    state["reported"] = broken
+    save_state(state)  # A later error must not repeat the message.
+    if save or delete:
+        common = {"sendMode": "queue", "workspaceStrategy": {"type": "root"}, "runtimeMode": "full-access",
+                  "interactionMode": "default"}
+        shown = {thread: show(thread) for thread in {task["threadId"] for task in save}}
+        call(*[["scheduledTasks.upsert", {**common, **task, "projectId": shown[task["threadId"]]["projectId"], "modelSelection": {
+                 "instanceId": shown[task["threadId"]]["providerInstanceId"], "model": shown[task["threadId"]]["model"]}}]
+               for task in save],
+             *[["scheduledTasks.delete", {"id": key}] for key in delete])
+        print(f"timers: {len(save)} saved, {len(delete)} deleted")
+    else:
+        print("timers: no change")
+    for task in save:
+        state["watched"].pop(task["id"], None)
+        if task["threadId"] != me:
+            state["watched"][task["id"]] = now.isoformat()
+    for key in delete:
+        state["watched"].pop(key, None)
+    save_state(state)
+
+
+def save_state(state):
+    new = STATE_FILE.with_suffix(".new")
+    new.write_text(json.dumps(state, indent=2) + "\n")
+    new.replace(STATE_FILE)
 
 
 if __name__ == "__main__":

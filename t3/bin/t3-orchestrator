@@ -23,7 +23,8 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
-from threads import ORCHESTRATOR, THREAD_FILE, active, active_on, limits, projects, wrote_since_its_run, show, t3  # noqa: E402
+from threads import (ORCHESTRATOR, ROUTINES, THREAD_FILE, active, active_on, limits, projects, show, t3,  # noqa: E402
+                     tell_routines, wrote_since_its_run)
 
 LOGINS = {
     "ultra": ("claudeAgent", "claude-opus-5-6", "effort"),
@@ -86,39 +87,48 @@ def start(name):
 
 
 def report_workers(me, state, dry):
-    """Tell the orchestrator once about each worker that failed or waits for an answer."""
+    """Report each event of a worker once. A question goes to the orchestrator, and the rest to the worker `routines`."""
     known, now = state.get("reported", []), []
     here = active()
+    routines = [thread["threadId"] for thread in here if thread["title"] == ROUTINES]
+
+    def ours(thread):
+        return thread["threadId"] != me and (thread["createdBy"] != "user" or thread["threadId"] in routines)
+
+    def tell(text, orchestrator):
+        print(text)
+        if dry:
+            return
+        if orchestrator:
+            t3("thread", "send", me, text)
+        else:
+            tell_routines(here, text)
+
     for thread in [*here, *active_on("laptop")]:
-        if thread["threadId"] == me or thread["createdBy"] == "user":
-            continue
         waits = thread["waitingForInput"]
-        if not waits and thread["status"] not in FAILED:
+        if not ours(thread) or (not waits and thread["status"] not in FAILED):
             continue
         key = f"{thread['threadId']} {thread['latestRunId']} {'waits' if waits else thread['status']}"
         now.append(key)
         if key in known:
             continue
         what = "waits for an answer" if waits else f"has the status {thread['status']}"
-        text = f"[T3 watch] The worker {thread['title']} ({thread['threadId']}) {what}. Read it and act by the triage table."
-        print(text)
-        if not dry:
-            t3("thread", "send", me, text)
+        act = "Read it and act by the triage table." if waits else "Do \"A worker failed\" in routines.md."
+        tell(f"[T3 watch] The worker {thread['title']} ({thread['threadId']}) {what}. {act}",
+             waits or thread["threadId"] in routines)
     state["reported"] = now
     silent, first = {}, "silent" not in state
     for thread in here:
         updated = datetime.fromisoformat(thread["updatedAt"].replace("Z", "+00:00")).timestamp()
-        if (thread["threadId"] != me and thread["createdBy"] != "user" and thread["status"] == "completed"
-                and time.time() - updated > SILENT and not wrote_since_its_run(thread, me)):
+        # t3-timers looks after the worker `routines`: each timer must leave a line in the digest.
+        if (ours(thread) and thread["threadId"] not in routines and thread["status"] == "completed"
+                and time.time() - updated > SILENT and not wrote_since_its_run(thread, me, *routines)):
             silent[thread["threadId"]] = thread["latestRunId"]
-    new = [thread["title"] for thread in here if thread["threadId"] in silent
+    new = [f"{thread['title']} ({thread['threadId']})" for thread in here if thread["threadId"] in silent
            and state.get("silent", {}).get(thread["threadId"]) != silent[thread["threadId"]]]
     if new and not first:
-        text = f"[T3 watch] These workers ended a turn and did not write to you: {', '.join(new)}. Read the last message " \
-            "of each. Handle it as a report. A worker that waits for others needs nothing."
-        print(text)
-        if not dry:
-            t3("thread", "send", me, text)
+        tell(f"[T3 watch] These workers ended a turn without a report: {', '.join(new)}. "
+             "Do \"A worker ended without a report\" in routines.md.", False)
     state["silent"] = silent
     if not dry:
         save(state)  # A later error must not repeat the reports.

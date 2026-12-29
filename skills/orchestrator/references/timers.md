@@ -4,10 +4,10 @@
 is the record that survives an end of the session.
 
 ```
-| name | when | repeat | prompt |
-|---|---|---|---|
-| cleanup | 41 */3 * * * | yes | Timed check cleanup: give briefs/cleanup.md to a worker. Do not run the check yourself. |
-| card-check-1 | 2026-12-31 08:32 | no | Timed check card-check-1: give briefs/card-check-1.md to a worker. Do not run the check yourself. |
+| name | when | repeat | to | prompt |
+|---|---|---|---|---|
+| cleanup | 41 */3 * * * | yes | routines | Timed check cleanup: give briefs/cleanup.md to a worker. Do not run the check yourself. |
+| card-check-1 | 2026-12-31 08:32 | no | routines | Timed check card-check-1: give briefs/card-check-1.md to a worker. Do not run the check yourself. |
 ```
 
 | Column | Rule |
@@ -15,6 +15,7 @@ is the record that survives an end of the session.
 | `name` | Unique. 1 to 32 characters of `a-z`, `0-9`, and `-`. |
 | `when` | Local time of the machine. Five cron fields for a repeating timer. `YYYY-MM-DD HH:MM` for a timer that fires once. |
 | `repeat` | `yes` or `no`. |
+| `to` | The thread in T3 Code that gets the prompt: `routines`, the title of another standing worker, or `orchestrator`. In Herdr, each timer comes to you, and you give its prompt to a worker. |
 | `prompt` | The full text for the timer. It must make sense without this conversation. Never use the character `\|` in it. |
 
 ## Change a timer

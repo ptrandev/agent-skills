@@ -1,14 +1,18 @@
 import importlib.machinery
 import importlib.util
+import json
 import os
 import sys
+import tempfile
 import time
 import unittest
 from datetime import datetime
+from pathlib import Path
+from unittest import mock
 
 from scratch import T3
 
-HEAD = "# Timers\n\n| name | when | repeat | prompt |\n|---|---|---|---|\n"
+HEAD = "# Timers\n\n| name | when | repeat | to | prompt |\n|---|---|---|---|---|\n"
 
 
 def load():
@@ -62,15 +66,34 @@ class Timers(unittest.TestCase):
             with self.subTest(when), self.assertRaises(ValueError):
                 self.convert(when)
 
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.folder = Path(directory.name)
+        threads = sys.modules["threads"]
+        for owner, name, value in ((threads, "THREAD_FILE", self.folder / "t3-thread"), (threads, "DIGEST", self.folder / "digest.md"),
+                                   (self.timers, "TIMERS", self.folder / "timers.md"), (self.timers, "STATE_FILE", self.folder / "t3-timers.json")):
+            patch = mock.patch.object(owner, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        threads.THREAD_FILE.write_text("me\n")
+
+    def digest(self, *lines):
+        (self.folder / "digest.md").write_text("".join(f"- {line}\n" for line in lines))
+
+    def plan(self, text, tasks):
+        return self.timers.plan(text, tasks, self.now, {"routines": "r", "watch": "w"}, "me")
+
     def task(self, saved, **more):
         return {**saved, "enabled": True, "lastRunAt": None, **more}
 
     def test_plan(self):
-        text = HEAD + "| a | 23 10 * * * | yes | Do a \\| b. |\n| b | 2026-12-31 08:32 | no | Do b. |\n" \
-            "| late | 2026-12-28 19:00 | no | Do late. |\n"
-        save, delete, overdue = self.timers.plan(text, [], self.now)
+        text = HEAD + "| a | 23 10 * * * | yes | orchestrator | Do a \\| b. |\n| b | 2026-12-31 08:32 | no | orchestrator | Do b. |\n" \
+            "| late | 2026-12-28 19:00 | no | orchestrator | Do late. |\n"
+        save, delete, overdue = self.plan(text, [])
         self.assertEqual([task["title"] for task in save], ["a", "b"])
         self.assertEqual(save[0]["prompt"], "[Timer a] Do a | b.")
+        self.assertEqual((save[0]["threadId"], save[0]["threadMode"]), ("me", "continue"))
         self.assertEqual((delete, overdue), ([], ["late"]))
 
         tasks = [self.task(task) for task in save]
@@ -78,12 +101,88 @@ class Timers(unittest.TestCase):
         mine = {"id": "scheduled-task:mine", "title": "by hand"}
         gone = self.task({**save[0], "id": "herdr-timer:gone:1023"})
         ran = self.task({"id": "herdr-timer:late:202612281900", "title": "late"}, lastRunAt="2026-12-29T00:00:00Z")
-        self.assertEqual(self.timers.plan(text, [*tasks, mine, gone, ran], self.now),
-                         ([], ["herdr-timer:gone:1023"], []))
+        self.assertEqual(self.plan(text, [*tasks, mine, gone, ran]), ([], ["herdr-timer:gone:1023"], []))
 
         tasks[0]["enabled"] = False
-        changed = self.timers.plan(text.replace("Do b.", "Do c."), tasks, self.now)[0]
+        changed = self.plan(text.replace("Do b.", "Do c."), tasks)[0]
         self.assertEqual([task["title"] for task in changed], ["a", "b"])
+
+    def test_owner_of_a_row(self):
+        text = HEAD + "| a | 23 10 * * * | yes | routines | Do a. |\n| b | 24 10 * * * | yes | watch | Do b. |\n" \
+            "| c | 25 10 * * * | yes | gone | Do c. |\n"
+        save = self.plan(text, [])[0]
+        self.assertEqual([(task["threadId"], task["threadMode"]) for task in save],
+                         [("r", "fresh_session"), ("w", "fresh_session"), ("r", "fresh_session")])
+        self.assertTrue(save[1]["prompt"].startswith("[Timer b] Do b.\n"))
+        self.assertIn("You are the worker `watch`", save[1]["prompt"])
+        self.assertIn("\nParent thread: me.", save[1]["prompt"])
+        tasks = [self.task(task) for task in save]
+        self.assertEqual(self.plan(text, tasks)[0], [])
+        tasks[1]["threadId"] = "the thread before a replacement"
+        self.assertEqual([task["title"] for task in self.plan(text, tasks)[0]], ["b"])
+
+    def test_old_table_without_owners(self):
+        with self.assertRaisesRegex(ValueError, "header line"):
+            self.timers.rows("| name | when | repeat | prompt |\n|---|---|---|---|\n| a | 1 1 * * * | yes | x |\n")
+
+    def test_without_result(self):
+        def found(schedule, last, watched="2026-12-28T06:00:00"):
+            task = {"id": "herdr-timer:a:1", "lastRunAt": last, "schedule": schedule}
+            return bool(self.timers.without_result([task], {"herdr-timer:a:1": watched} if watched else {}, self.now))
+        evening = {"type": "fixed_time", "timeOfDay": "18:00"}  # Now is 20:00, which is 01:00Z.
+        ran = "2026-12-28T23:00:05Z"
+        self.digest("2026-12-28T15:00:00Z a: from the run before", "2026-12-28T23:10:00Z ab: another timer")
+        for name, expected, *case in (
+            ("no line", True, evening, ran),
+            ("T3 Code never ran it", True, evening, None),
+            ("made after its time", False, evening, None, "2026-12-28T19:00:00"),
+            ("a timer of the orchestrator", False, evening, ran, None),
+            ("still in time", False, {"type": "fixed_time", "timeOfDay": "18:45"}, None),
+            ("it ran late", False, evening, "2026-12-29T00:30:00Z"),
+            ("one time", True, {"type": "once", "runAt": "2026-12-28T23:00:00.000Z"}, ran),
+            ("one time, later", False, {"type": "once", "runAt": "2026-12-29T23:00:00.000Z"}, None),
+            ("another weekday", False, {**evening, "weekdays": [2]}, None),
+        ):
+            with self.subTest(name):
+                self.assertEqual(found(*case), expected)
+        self.digest("2026-12-28T23:10:00Z a [for Phillip]: good")
+        self.assertFalse(found(evening, ran))
+
+    def test_update(self):
+        """A broken check gives one message, and a one-time row goes away after its result."""
+        (self.folder / "timers.md").write_text(
+            HEAD + "| a | 0 18 * * * | yes | routines | Do a. |\n| b | 2026-12-28 18:00 | no | routines | Do b. |\n")
+        ids = {"a": "herdr-timer:a:1800", "b": "herdr-timer:b:202612281800"}
+        (self.folder / "t3-timers.json").write_text(json.dumps(
+            {"watched": dict.fromkeys(ids.values(), "2026-12-28T06:00:00"), "reported": {}}))
+        prompt = sys.modules["threads"].for_worker("routines", "[Timer a] Do a.")
+        ran = {"lastRunAt": "2026-12-28T23:00:05Z", "createdAt": "2026-12-20T12:00:00Z", "enabled": True, "title": "a",
+               "prompt": prompt, "threadId": "r", "threadMode": "fresh_session"}
+        tasks = [{**ran, "id": ids["a"], "schedule": {"type": "fixed_time", "timeOfDay": "18:00"}},
+                 {**ran, "id": ids["b"], "schedule": {"type": "once", "runAt": "2026-12-28T23:00:00.000Z"}}]
+        self.digest("2026-12-28T23:10:00Z b: good")
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, zone=None):
+                return self.now
+        calls, sent = [], []
+
+        def call(*requests):
+            calls.extend(requests)
+            return [{"tasks": tasks}]
+        with mock.patch.multiple(self.timers, call=call, t3=lambda *args: sent.append(args), datetime=Clock,
+                                 standing=lambda check: {"routines": "r"}), mock.patch("builtins.print"):
+            self.timers.update("me", True)
+            self.assertEqual(sent, [])
+            self.assertIn("| b |", (self.folder / "timers.md").read_text())
+            self.timers.update("me", False)
+            self.timers.update("me", False)
+        ((*_, thread, text),) = sent
+        self.assertEqual(thread, "me")
+        self.assertIn("within 90 minutes: a (2026-12-28T18:00)", text)
+        self.assertNotIn("| b |", (self.folder / "timers.md").read_text())
+        self.assertIn(["scheduledTasks.delete", {"id": ids["b"]}], calls)
 
     def test_missed(self):
         def task(row, moment, last=None, created="2026-12-20T12:00:00Z", **schedule):
@@ -104,4 +203,4 @@ class Timers(unittest.TestCase):
 
     def test_two_rows_with_one_name(self):
         with self.assertRaises(ValueError):
-            self.timers.rows(HEAD + "| a | 1 1 * * * | yes | x |\n" * 2)
+            self.timers.rows(HEAD + "| a | 1 1 * * * | yes | routines | x |\n" * 2)

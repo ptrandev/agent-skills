@@ -185,7 +185,7 @@ class Orchestrator(ScratchHome):
         failed, waits = {"threadId": "w1", "status": "failed"}, {"threadId": "w2", "waitingForInput": True}
         self.me(failed, waits, {"threadId": "w3"}, {"threadId": "w4", "status": "failed", "settled": True})
         calls = self.watch()
-        self.assertEqual([call[0] for call in calls], ["me", "me"])
+        self.assertEqual([call[0] for call in calls], ["me", "me"])  # There is no worker `routines`.
         self.assertIn("The worker w1 (w1) has the status failed", calls[0][1])
         self.assertIn("The worker w2 (w2) waits for an answer", calls[1][1])
         self.assertEqual(self.watch(), [])
@@ -220,7 +220,7 @@ class Orchestrator(ScratchHome):
         workers("r2", datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"))
         self.assertEqual(self.watch(), [])  # Too early.
         workers("r2")
-        self.assertIn("did not write to you: w1", self.watch()[0][-1])
+        self.assertIn("ended a turn without a report: w1 (w1)", self.watch()[0][-1])
         self.assertEqual(self.watch(), [])
 
     def test_a_worker_that_wrote_is_not_silent(self):
@@ -230,6 +230,29 @@ class Orchestrator(ScratchHome):
         self.state.write_text(json.dumps({"silent": {}}))
         self.message("done", sender="w1")
         self.assertEqual(self.watch(), [])
+
+    def test_a_line_in_the_digest_is_a_report(self):
+        old = datetime.fromtimestamp(time.time() - 900, timezone.utc).isoformat().replace("+00:00", "Z")
+        self.me({"threadId": "w1", "projectId": "p-shop", "status": "completed", "latestRunId": "r2", "updatedAt": old})
+        self.state.write_text(json.dumps({"silent": {}}))
+        self.message("other", sender="other")
+        self.write(self.folder / "digest.md", "- 2026-01-01T05:00:00Z w1: from an older run\n")
+        self.assertEqual(len(self.watch()), 1)
+        self.state.write_text(json.dumps({"silent": {}}))
+        self.write(self.folder / "digest.md", "- 2026-01-03T05:00:00Z w1 [for Phillip]: done\n")
+        self.assertEqual(self.watch(), [])
+
+    def test_only_a_question_goes_past_routines(self):
+        routines = {"threadId": "r", "title": "routines", "projectId": "p-shop", "createdBy": "user"}
+        self.me(routines, {"threadId": "w1", "status": "failed"}, {"threadId": "w2", "waitingForInput": True})
+        failed, waits = self.watch()
+        self.assertEqual(failed[:2], ["r", "--fresh"])
+        self.assertIn("The worker w1", failed[2])
+        self.assertIn("\nParent thread: me.", failed[2])
+        self.assertEqual(waits[0], "me")
+        self.me({**routines, "status": "failed"})
+        (broken,) = self.watch()  # Nobody else looks after `routines`.
+        self.assertEqual(broken[0], "me")
 
     def test_ignores_own_and_user_threads(self):
         self.me({"threadId": "mine", "createdBy": "user", "status": "failed", "waitingForInput": True}, status="failed")

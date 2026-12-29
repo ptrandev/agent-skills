@@ -24,7 +24,9 @@ The setup has two machines:
 | `bin/t3-orchestrator` | Starts the orchestrator thread. With `--watch`, it reports stuck workers and moves the orchestrator to another login. |
 | `bin/t3-takeover` | Moves a worker to another login when its own is full. |
 | `bin/t3-backup` | Backs up the threads, timers, and settings of T3 Code once a day. |
-| `bin/t3-timers` | Makes the scheduled tasks of the orchestrator equal to `timers.md`. |
+| `routines.md` | The rules for the worker `routines` and each other standing worker that a timer starts. |
+| `bin/t3-timers` | Makes the scheduled tasks equal to `timers.md`, starts the worker `routines`, and reports a timer without a result. |
+| `bin/t3-note` | Writes one line to the digest. With `--send`, it sends the results for Phillip at 9:00 and 18:00. |
 | `bin/t3-from-herdr` | Moves one live Claude Code session from a Herdr terminal into T3 Code, with its conversation. |
 | `bin/t3-tell` | Sends a message to a thread by its name. |
 | `bin/t3-hc` | Stands in front of `hc`, so that `hc send <name>` also reaches T3 threads. |
@@ -32,7 +34,7 @@ The setup has two machines:
 | `bin/t3-worktree-setup` | Copies the ignored env files into a worktree that T3 Code creates, and runs the setup hook of the repo. |
 | `cleanup.md` | The changes to the Herdr cleanup procedure. The cleanup worker reads it. |
 | `lib/` | The connection of the scripts in `bin/` to T3 Code. `rpc.mjs` needs Node 22 or later. |
-| `systemd/` | Two timers. One runs `t3-timers`, `t3-takeover --auto`, and `t3-orchestrator --watch` every five minutes. The other runs `t3-backup` once a day. `install` copies it on the desktop only. |
+| `systemd/` | Two timers. One runs `t3-timers`, `t3-note --send`, `t3-takeover --auto`, and `t3-orchestrator --watch` every five minutes. The other runs `t3-backup` once a day. `install` copies it on the desktop only. |
 | `tests/` | The tests. They use temporary home folders and stand-in commands. |
 
 ## Logins
@@ -66,8 +68,8 @@ moves at once.
 - To move by hand, run `t3-orchestrator --to team`. The timer completes the move after the handoff. If Claude Ultra
   has room, the timer later moves the orchestrator back.
 
-The watch also tells the orchestrator once about each worker that failed or waits for an answer. It ignores threads that
-you started by hand.
+The watch also reports each worker once that waits for an answer, failed, or ended without a report. Only the first kind goes
+to the orchestrator. The worker `routines` gets the others. The watch ignores threads that you started by hand.
 
 `t3-takeover --auto` moves the workers. When a worker failed and its login is full, it moves to Claude Team, then Claude
 Ultra, then ChatGPT, in the first one with room. A worker that moved to ChatGPT comes back when a Claude login has room.
@@ -152,6 +154,21 @@ time of a row. To see the differences without a change, run `t3-timers --check`.
 
 T3 Code skips a daily run that it missed by more than ten minutes. `t3-timers` runs it then, up to 12 hours late. Of one
 row, it runs only the newest missed time. A one-time run that never ran shows as `overdue`.
+
+## Quiet orchestrator thread
+
+The orchestrator reads a very long context at each message, so routine work does not go there. The column `to` of
+`timers.md` names the thread that gets a timer. The default is the worker `routines`: Claude Sonnet, medium effort, a fresh
+session for each message. It does a small check itself, and it starts a worker for a larger one.
+
+Each result is one line in `~/.herdr/orchestrator/digest.md`. A line that is marked for Phillip goes to the orchestrator
+in a summary at 9:00 and 18:00.
+
+Three messages show a fault, so that silence does not hide a broken check:
+
+- If a timer of a worker leaves no line within 90 minutes, `t3-timers` tells the orchestrator once.
+- If the worker `routines` fails, `t3-orchestrator --watch` tells the orchestrator. If its thread is gone, `t3-timers` starts a new one.
+- If `t3-orchestrator.timer` stops, a daily check of `routines` finds it. Add a row for this check to `timers.md`.
 
 ## Cleanup
 

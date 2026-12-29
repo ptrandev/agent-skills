@@ -230,14 +230,15 @@ def timer_problems(text):
     """The wrong lines of an orchestrator timers.md. skills/orchestrator/references/timers.md owns the format."""
     problems, names = [], set()
     rows = [line for line in text.splitlines() if line.strip()]
-    if "| name | when | repeat | prompt |" not in rows:
-        return ["the header line `| name | when | repeat | prompt |` is missing"]
-    for line in rows[rows.index("| name | when | repeat | prompt |") + 2:]:
+    head = "| name | when | repeat | to | prompt |"
+    if head not in rows:
+        return [f"the header line `{head}` is missing"]
+    for line in rows[rows.index(head) + 2:]:
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if not line.startswith("|") or len(cells) != 4 or not all(cells):
-            problems.append(f"not a row of 4 cells: {line[:60]}")
+        if not line.startswith("|") or len(cells) != 5 or not all(cells):
+            problems.append(f"not a row of 5 cells: {line[:60]}")
             continue
-        name, when, repeat, _ = cells
+        name, when, repeat, _, _ = cells
         if name in names:
             problems.append(f"{name}: the name is used twice")
         names.add(name)

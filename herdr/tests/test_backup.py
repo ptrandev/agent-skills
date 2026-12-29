@@ -56,7 +56,7 @@ class BackupTest(unittest.TestCase):
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.remote)], check=True)
         self.home = self.new_home("old")
         self.write(".herdr/orchestrator/ledger.md", "# Ledger\nAnna called from 404-822-7763\n\n## Log\n")
-        self.write(".herdr/orchestrator/timers.md", "| name | when | repeat | prompt |\n|---|---|---|---|\n| a | 5 4 * * * | yes | go |\n")
+        self.write(".herdr/orchestrator/timers.md", "| name | when | repeat | to | prompt |\n|---|---|---|---|---|\n| a | 5 4 * * * | yes | routines | go |\n")
         self.write(".herdr/orchestrator/briefs/a.md", "brief\n")
         self.write(".herdr/reports/a.md", "a report\n")
         self.write(self.memory(self.home), "remember\n")

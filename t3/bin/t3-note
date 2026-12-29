@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Write one line to the digest, the file of what happened without a message to the orchestrator.
+
+  t3-note NAME TEXT                 NAME is the name of the timer or of the worker
+  t3-note NAME TEXT --for-phillip   a result that Phillip asked for: the next summary carries it
+  t3-note --send                    what the timer runs every 5 minutes: send the summary at 9:00 and 18:00, if it has a line
+
+The digest is ~/.herdr/orchestrator/digest.md on the desktop. On another machine, the command goes there.
+t3-timers reads it too: a timer without a line in the digest counts as a broken check.
+"""
+
+import argparse
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path.home() / ".t3/setup"))
+from threads import DIGEST, MARK, digest, note, orchestrator, t3  # noqa: E402
+
+SENT = DIGEST.with_name("digest-sent")
+HOURS = (9, 18)
+
+
+def last_time(now):
+    """The last time of a summary before `now`, in local time."""
+    return max(moment for day in (0, 1) for hour in HOURS
+               if (moment := (now - timedelta(days=day)).replace(hour=hour, minute=0, second=0, microsecond=0)) <= now)
+
+
+def summary(entries, sent, due):
+    """Return the lines for Phillip between the last summary and this one. Both times are UTC text."""
+    return [f"- {rest.replace(MARK, '', 1)}" for when, rest in entries if sent <= when < due and MARK in rest.split(":")[0]]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("name", nargs="?")
+    parser.add_argument("text", nargs="?")
+    parser.add_argument("--for-phillip", action="store_true")
+    parser.add_argument("--send", action="store_true")
+    args = parser.parse_args()
+    if args.send == bool(args.name and args.text):
+        parser.error("pass NAME and TEXT, or --send")
+    me = orchestrator()
+    if args.send:
+        due = f"{last_time(datetime.now()).astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+        lines = summary(digest(), SENT.read_text().strip() if SENT.is_file() else "", due) if me else []
+        if lines:
+            t3("thread", "send", me, "[T3 digest] Results for Phillip since the last summary. Tell him in plain sentences, "
+               "the most important one first. Start nothing.\n\n" + "\n".join(lines))
+            SENT.write_text(f"{due}\n")
+            print(f"sent {len(lines)} lines")
+    elif me:
+        note(args.name, args.text, args.for_phillip)
+    else:
+        command = ["t3-note", args.name, args.text, *["--for-phillip"] * args.for_phillip]
+        sys.exit(subprocess.run(["hc", "exec", "--on", "desktop", "--timeout", "60", "--", "sh", "-c",
+                                 'PATH=$HOME/.local/bin:$PATH exec "$@"', "sh", *command]).returncode)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f"t3-note: {error}")

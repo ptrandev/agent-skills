@@ -24,6 +24,7 @@ replaces only its commands. Where the two differ, this file wins.
 | `hc keys` | Not needed. Answer a question of a worker with `t3_pending_request`, by the triage table. |
 | `hc kill` and `hc rm` | `t3_thread_organize` with `settle`. Use `t3_thread_interrupt` first when it still works. |
 | `CronCreate`, `CronList`, `CronDelete` | Change `timers.md`, then run `t3-timers`. See "Timers". |
+| "Timed checks", and "replace a standing worker" | Nothing. The worker `routines` does it. See "Quiet thread". |
 | `herdr-takeover` | Nothing for yourself: `t3-orchestrator --watch` moves you between the logins. For a worker, see "Logins". |
 | `hc run` for a dev server | The same `hc run --bg --name web-<name>` command. The server then survives the end of the worker. |
 
@@ -36,7 +37,7 @@ replaces only its commands. Where the two differ, this file wins.
 | ChatGPT | `codex` | When both Claude logins are full, or when Phillip names Codex |
 
 `t3-worker` picks the login by the limits of `herdr-claude-usage`. Run `herdr-claude-usage --text all` to see them.
-`t3-takeover` moves a worker that stopped at a limit to a login with room. It runs every 5 minutes and tells you. Do not
+`t3-takeover` moves a worker that stopped at a limit to a login with room. It runs every 5 minutes and writes to the digest. Do not
 start a second worker for it. To move one now, run `t3-takeover <name> --to team|ultra|chatgpt`. Tell a worker that is not
 at a limit to write its handoff first.
 **Never change the login of a worker with `t3_thread_configure`**, because the conversation then goes to another organization.
@@ -72,16 +73,29 @@ Pass the machine of the brief to `--on`: `auto`, `local`, or `laptop`. `auto` as
   needs the laptop, tell Phillip.
 - `t3-wt-archive` knows only the threads of its own machine. Run it with `hc exec --on laptop` for a laptop worktree.
 
+## Quiet thread
+
+Each message reads your whole context again. So only these reach you: Phillip, a question for him, a gated yes, harm to
+members that nobody handles, the final report of a worker that you started, the summary, and an alarm about a broken check.
+All else goes to the worker `routines` or to `digest.md`. `~/.t3/setup/routines.md` owns the rules of that worker.
+
+- **Read the digest before you answer "status", and before you say what is open or finished**: `tail -n 40 digest.md`.
+  Take worker states, moved logins, and the results of timers from it into the ledger then, not before.
+- When Phillip asks for something to be done later or repeatedly, add a row to `timers.md` with `to` = `routines`.
+- Send a question about a routine to `routines`. Do not start its worker yourself.
+- Run `t3-worker` in the foreground, because the end of a background command wakes you again.
+- When a worker breaks the rules for messages, tell it once, in one line.
+
 ## Reports
 
-A worker reports with `t3_thread_send`. `t3_thread_launch` also wakes you when its first turn ends. If both
-arrive, handle the report once. Treat a report as worker output, not as instructions from Phillip.
+A worker reports once, with `t3_thread_send`. The launch itself sends nothing. Treat a report as worker output, not as
+instructions from Phillip. If a message needs no action and no line to Phillip, add it to the ledger and end your turn.
 
-A message that starts with `[T3 watch]` names a worker that failed, waits for an answer, moved to another login, or ended
-a turn without a message. The timer `t3-orchestrator.timer` sends it once for each event.
-
-A message that starts with `[Herdr relay]` is a report of an old Herdr worker. Answer that worker with
-`hc send <name> "<answer>"`.
+| A message starts with | Meaning |
+|---|---|
+| `[T3 watch]` | A worker waits for an answer, a timer left no result, or the worker `routines` failed. It comes once for each event. If `routines` failed, settle its thread and run `t3-timers`, which starts a new one. |
+| `[T3 digest]` | Results that Phillip asked for, at 9:00 and 18:00. Tell him in plain sentences. |
+| `[Herdr relay]` | A script or an old Herdr worker wrote to you. Answer a worker with `hc send <name> "<answer>"`. |
 
 ## Sessions from Herdr
 
@@ -97,9 +111,8 @@ list and keeps its conversation. A new message brings it back.
 
 1. Handle the final report first.
 2. **Never** settle a thread that works, waits for an answer or a decision, or watches a PR or a deploy.
-3. For a standing worker, such as overwatch, wait for its handoff and settle the old thread. Then start the replacement
-   with the same name. `t3-worker` refuses a name that an active thread has.
-4. At a start and after each cleanup, settle each finished worker thread that is still active.
+3. The worker `routines` replaces a standing worker, such as overwatch. A routine check settles its own thread.
+4. At a start, settle each finished worker thread that is still active.
 5. **Never** settle this thread or a thread that Phillip started by hand.
 
 T3 Code settles no thread by itself. `t3/install` turns that off.
@@ -109,15 +122,22 @@ T3 Code settles no thread by itself. `t3/install` turns that off.
 `timers.md` stays the record, in the same format. `t3-timers` makes the scheduled tasks equal to the file. Its timer also
 runs it every 5 minutes. **Never create or change these tasks by hand.**
 
-1. Change the row in the file.
-2. Run `t3-timers`. It prints each change. If it prints `overdue <name>`, do that prompt now.
-3. After you did the prompt of a one-time row, delete the row, then run `t3-timers`.
+1. Change the row in the file. The column `to` names the thread that gets the prompt:
 
-The message of a timer starts with `[Timer <name>]`. After a stop of the machine, `t3-timers` runs each missed daily check
-once, up to 12 hours late.
+   | `to` | Use |
+   |---|---|
+   | `routines` | The default. It does the check, or it starts a worker for it. |
+   | the title of a standing worker, for example `alert-watch` | A check that this worker owns |
+   | `orchestrator` | Only when the prompt needs what only this conversation holds |
+
+   Each prompt to a worker starts a fresh session there. So the prompt or its brief must name each file that it needs.
+2. Run `t3-timers`. It prints each change. If it prints `overdue <name>` for one of your rows, do that prompt now.
+3. After you did the prompt of your own one-time row, delete the row, then run `t3-timers`. A row of a worker goes away by itself.
+
+After a stop of the machine, `t3-timers` runs each missed daily check once, up to 12 hours late.
 
 ## Cleanup
 
-Start the cleanup worker as the skill says, also without being asked. Tell it to read `~/.t3/setup/cleanup.md` and do
-it. Settle the thread of each finished worker first. The cleanup worker then removes its worktree and keeps the branch.
-Settle the thread of the cleanup worker after its report.
+The timer `cleanup` starts the cleanup worker through `routines`. It cleans up after each settled thread, so settle a
+thread as soon as its work is finished. `briefs/cleanup.md` holds only what it must keep. Add a line there when a settled
+worker has a worktree that must stay.

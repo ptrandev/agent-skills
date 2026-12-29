@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
-from threads import ORCHESTRATOR, active, limits, local_env, orchestrator, show, t3  # noqa: E402
+from threads import ORCHESTRATOR, active, limits, local_env, note, orchestrator, show, t3  # noqa: E402
 
 INSTANCES = {"ultra": "claudeAgent", "team": "claude_team", "chatgpt": "codex"}
 STATE_FILE = ORCHESTRATOR / "t3-takeover.json"  # {thread: its Claude model and effort} for each worker on ChatGPT.
@@ -120,8 +120,7 @@ def move(thread, target, reason, moved):
        f"ledger still applies.{secret} Check what is already done before you do a step again. If no step is open, "
        "end your turn without a report.")
     print(f"moved {name} from {source} to {target}: {reason}")
-    return f"[T3 watch] The worker {name} moved from {source} to {target}, because {reason}. It continues from its " \
-        "brief and handoff. Update the ledger."
+    note(name, f"moved from {source} to {target}, because {reason}. It continues from its brief and handoff.")
 
 
 def main():
@@ -156,7 +155,7 @@ def main():
             if args.dry_run:
                 print(f"would move {thread['title']} to {target}: {reason}")
             else:
-                messages.append(move(thread, target, reason, moved))
+                move(thread, target, reason, moved)
                 STATE_FILE.write_text(json.dumps(moved, indent=2) + "\n")
         told = moved.get("paid", [])
         moved["paid"] = [thread["threadId"] for thread in paid]

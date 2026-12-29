@@ -1,17 +1,23 @@
 """The threads of the local T3 Code, through its t3 command. The scripts in t3/bin share this file."""
 
+import fcntl
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from shutil import which
 
 HOME = Path.home()
 ORCHESTRATOR = HOME / ".herdr/orchestrator"
 THREAD_FILE = ORCHESTRATOR / "t3-thread"
+DIGEST = ORCHESTRATOR / "digest.md"  # t3-note owns it.
+MARK = " [for Phillip]"  # In a line of the digest that the next summary carries.
+ROUTINES = "routines"  # The title of the worker that gets the timers and the notices.
 MOVED_FILE = ORCHESTRATOR / "t3-moved.json"  # {old Herdr address: name}, for `hc send t1ab`.
 STATE = Path(os.environ.get("T3CODE_HOME", HOME / ".t3")) / "userdata/statev2.sqlite"
 
@@ -71,20 +77,63 @@ def active_on(machine):
         return []
 
 
-def wrote_since_its_run(thread, me):
-    """True when a worker sent the thread `me` a message since its latest run started."""
+def digest():
+    """Return the entries of the digest as (UTC time, "name: text")."""
+    lines = DIGEST.read_text().splitlines() if DIGEST.is_file() else []
+    return [tuple(line[2:].split(" ", 1)) for line in lines if line.startswith("- ") and " " in line[2:]]
+
+
+def note(name, text, for_phillip=False):
+    """Add a line to the digest, and drop the lines that are older than a week."""
+    if not name or re.search(r"[:\s]", name):
+        raise ValueError("the name of a timer or a worker has no space and no colon")
+    now = datetime.now(timezone.utc)
+    with DIGEST.with_name("digest.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        kept = [f"- {when} {rest}\n" for when, rest in digest() if when >= f"{now - timedelta(days=7):%Y-%m-%dT%H:%M:%SZ}"]
+        new = DIGEST.with_suffix(".new")
+        new.write_text("".join([*kept, f"- {now:%Y-%m-%dT%H:%M:%SZ} {name}{MARK * for_phillip}: {' '.join(text.split())}\n"]))
+        new.replace(DIGEST)
+
+
+def noted(name, since):
+    """True when the digest has a line of this timer or worker since the UTC time, for example 2026-12-29T02:41:00Z."""
+    return any(when >= since and re.split(r"[: ]", rest)[0] == name for when, rest in digest())
+
+
+def wrote_since_its_run(thread, *readers):
+    """True when a worker wrote to one of the threads `readers`, or to the digest, since its latest run started."""
     with sqlite3.connect(f"file:{STATE}?mode=ro", uri=True) as db:
-        return bool(db.execute(
-            """select 1 from orchestration_v2_projection_messages m, orchestration_v2_projection_runs r
-               where r.run_id = ? and m.thread_id = ? and m.created_at >= r.requested_at
-               and (json_extract(m.payload_json, '$.senderThreadId') = ?
-                    or (json_extract(m.payload_json, '$.text') like '[Herdr relay]%' || ? || '%'))
-               limit 1""", (thread["latestRunId"], me, thread["threadId"], thread["title"])).fetchone())
+        row = db.execute("select requested_at from orchestration_v2_projection_runs where run_id = ?",
+                         (thread["latestRunId"],)).fetchone()
+        if not row:
+            return False
+        return noted(thread["title"], row[0][:19]) or bool(db.execute(
+            f"""select 1 from orchestration_v2_projection_messages
+                where thread_id in ({", ".join("?" * len(readers))}) and created_at >= ?
+                and (json_extract(payload_json, '$.senderThreadId') = ?
+                     or (json_extract(payload_json, '$.text') like '[Herdr relay]%' || ? || '%'))
+                limit 1""", (*readers, row[0], thread["threadId"], thread["title"])).fetchone())
 
 
 def orchestrator():
     """Return the thread id of the orchestrator, or None when it does not run in T3 Code."""
     return THREAD_FILE.read_text().strip() if THREAD_FILE.is_file() else None
+
+
+def for_worker(name, text):
+    """A message that a script sends to a standing worker. Its session is fresh, so it needs its role."""
+    return f"{text}\n\nYou are the worker `{name}` in a fresh session. Read ~/.t3/setup/routines.md before you act.\n" \
+        f"Parent thread: {orchestrator()}. Write to it only in the cases that routines.md names."
+
+
+def tell_routines(threads, text):
+    """Give a notice to the worker `routines`. Without that worker, the orchestrator gets it."""
+    found = next((thread["threadId"] for thread in threads if thread["title"] == ROUTINES), None)
+    if found:
+        t3("thread", "send", found, "--fresh", for_worker(ROUTINES, text))
+    else:
+        t3("thread", "send", orchestrator(), text)
 
 
 def moved():

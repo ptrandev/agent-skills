@@ -28,7 +28,7 @@ BRIEFS = HOME / ".herdr/orchestrator/briefs"
 REPORTS = HOME / ".herdr/reports"
 STATE = Path(os.environ.get("T3CODE_HOME", HOME / ".t3")) / "userdata/statev2.sqlite"
 sys.path.insert(0, str(HOME / ".t3/setup"))
-from threads import active, local_env  # noqa: E402
+from threads import active, local_env, orchestrator  # noqa: E402
 
 INSTANCES = {"ultra": "claudeAgent", "team": "claude_team"}
 MODELS = {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6"}
@@ -84,7 +84,7 @@ def on_another_machine(machine, args, brief):
     for flag in ("repo", "branch", "cwd", "why"):
         if value := getattr(args, flag):
             command += [f"--{flag}", value]
-    command += [f"--{args.mode}"] * bool(args.mode) + ["--chrome"] * args.chrome
+    command += [f"--{args.mode}"] * bool(args.mode) + ["--chrome"] * args.chrome + ["--routine"] * args.routine
     there = f"mkdir -p ~/.herdr/orchestrator/briefs && cat > ~/.herdr/orchestrator/briefs/{args.name}.md && " \
         f"PATH=$HOME/.local/bin:$PATH exec ~/.local/bin/t3-worker {shlex.join(command)}"
     made = subprocess.run(["hc", "exec", "--on", machine, "--timeout", "600", "-i", "--", "sh", "-c", there],
@@ -120,6 +120,7 @@ def main():
     parser.add_argument("--why", help="needed for xhigh: what a worker on high tried, and why it failed")
     parser.add_argument("--parent", default=os.environ.get("T3CODE_THREAD_ID"), help="default: this thread")
     parser.add_argument("--parent-environment", help="the T3 Code of the parent, when it is on another machine")
+    parser.add_argument("--routine", action="store_true", help="a routine check: its result goes to the digest, not to the parent")
     parser.add_argument("--on", default="local", help="local, auto, or the name of a machine")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--unattended", action="store_const", const="unattended", dest="mode")
@@ -140,6 +141,8 @@ def main():
         die("pass --cwd, or --repo and --branch")
     if args.effort == "xhigh" and not (args.why and "opus" in args.model):
         die("--effort xhigh needs --model opus and --why")
+    if args.routine and not args.parent_environment:
+        args.parent = orchestrator()  # For a decision or harm to members, also when the worker `routines` starts it.
     if not args.parent:
         die("run this in the orchestrator thread, or pass --parent")
     brief = BRIEFS / f"{args.name}.md"
@@ -198,7 +201,9 @@ def main():
     lines = [
         f"You are the worker `{args.name}`. Read your brief first, then do it: {brief}",
         "",
-        f"Parent thread: {args.parent}. Report with t3_thread_send to that thread"
+        f"Parent thread: {args.parent}. "
+        + ("This is a routine check, so the part \"Routine checks\" of your rules applies. For its cases, write with "
+           "t3_thread_send to that thread" if args.routine else "Report with t3_thread_send to that thread")
         + (f", and pass environmentId {args.parent_environment}. The orchestrator is on another machine."
            if args.parent_environment else "."),
         MODES[args.mode or "attended"],
@@ -220,7 +225,7 @@ def main():
         "runtimeMode": "full-access",
         "workspaceStrategy": workspace,
         "message": "\n".join(lines),
-        "notifyOnCompletion": True,
+        "notifyOnCompletion": False,  # The report wakes the parent. t3-orchestrator --watch finds a worker without one.
     }, indent=2))
 
 
