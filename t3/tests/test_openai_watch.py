@@ -6,6 +6,8 @@ import json
 import sys
 import time
 import unittest
+from datetime import datetime
+from unittest.mock import patch
 
 from scratch import T3, ScratchHome
 
@@ -96,6 +98,47 @@ class Jumps(unittest.TestCase):
                "input_cache_write_tokens": 1_000_000, "output_tokens": 1_000_000}
         self.assertAlmostEqual(watch.price(row), 14.6)
         self.assertAlmostEqual(watch.price({**row, "model": "gpt-6-luna"}), 0.735)
+
+
+class Summary(unittest.TestCase):
+    def test_bill_counts_the_project_across_keys_and_resets_on_the_first(self):
+        first = int(datetime.fromisoformat("2027-01-01T00:00:00+00:00").timestamp())
+
+        def costs(path, **params):
+            self.assertEqual(path, "costs")
+            self.assertEqual(params["group_by"], ["project_id"])
+            return [{"start_time": first - offset * watch.DAY, "results": [
+                {"project_id": project, "amount": {"value": amount}}
+                for project, amount in [("prod", 90), ("dev", 1), ("dev", offset)]]}
+            for offset in (1, 0)]
+
+        line = watch.developer_summary(costs, "dev", first)
+        self.assertIn("2.00 USD yesterday, 1.00 of 200 USD", line)
+
+    @patch.object(watch.subprocess, "run")
+    @patch.object(watch, "noted")
+    def test_one_morning_note_across_both_eastern_offsets(self, noted, run):
+        for stamp in ("2027-01-02T12:07:00+00:00", "2027-07-02T11:07:00+00:00"):
+            now = int(datetime.fromisoformat(stamp).timestamp())
+            noted.side_effect = [False, True]
+            projects = [{"name": "Tests", "id": "dev"}]
+            def costs(*args, **kwargs):
+                return [{"start_time": kwargs["start_time"] + day * watch.DAY, "results": []} for day in (0, 1)]
+            for offset in (-1, 0, 1, 2, 9):
+                watch.morning_note(costs, projects, "Tests", now + offset * HOUR)
+            run.assert_called_once()
+            self.assertIn("0.00 USD yesterday", run.call_args.args[0][2])
+            self.assertEqual(run.call_args.args[0][-1], "--for-phillip")
+            run.reset_mock()
+
+    @patch.object(watch.subprocess, "run")
+    @patch.object(watch, "noted", return_value=False)
+    def test_missing_data_retries_and_never_claims_zero(self, noted, run):
+        now = int(datetime.fromisoformat("2027-01-02T12:07:00+00:00").timestamp())
+        for offset in (0, 1):
+            watch.morning_note(lambda *args, **kwargs: [], [{"name": "Tests", "id": "dev"}], "Tests", now + offset * HOUR)
+        run.assert_called_once()
+        self.assertIn("unavailable", run.call_args.args[0][2])
 
 
 class Run(ScratchHome):

@@ -6,7 +6,7 @@
 
 The usage report of OpenAI has hours, and its bill has only days. So the script prices the usage of each key itself, and
 compares the bill of yesterday with that price. The production key also counts against the member questions of the hour.
-The settings are in ~/.config/herdr-core/openai-watch.json (t3/README.md). The first run only learns what is open.
+The settings are in `~/.config/herdr-core/openai-watch.json` (t3/README.md). The first run only learns what is open.
 """
 
 import argparse
@@ -22,9 +22,10 @@ import urllib.request
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
-from threads import HOME, ORCHESTRATOR, STATE, active, tell_routines  # noqa: E402
+from threads import HOME, ORCHESTRATOR, STATE, active, noted, tell_routines  # noqa: E402
 
 CONFIG = HOME / ".config/herdr-core/openai-watch.json"
 MEMORY = ORCHESTRATOR / "openai-watch.json"
@@ -67,8 +68,40 @@ def ask(url, headers, body=None):
         time.sleep(3 * 2 ** attempt)
 
 
+def developer_summary(openai, project, today):
+    """Use the UTC bill, including all keys and products. On the first, yesterday belongs to the previous month."""
+    month = int(datetime.fromtimestamp(today, timezone.utc).replace(day=1).timestamp())
+    start = min(month, today - DAY)
+    daily = {}
+    for bucket in openai("costs", start_time=start, bucket_width="1d",
+                         group_by=["project_id"], limit=31):
+        daily[bucket["start_time"]] = sum(float(row["amount"]["value"]) for row in bucket["results"]
+                                          if row["project_id"] == project)
+    yesterday = daily[today - DAY]
+    total = sum(daily[day] for day in range(month, today + DAY, DAY))
+    return f"OpenAI developer spend (UTC): {yesterday:.2f} USD yesterday, {total:.2f} of 200 USD this month so far."
+
+
+def morning_note(openai, projects, name, now):
+    """Leave one line for 9 AM Eastern. The next hour retries a failed read or note."""
+    today = now // DAY * DAY
+    hour = datetime.fromtimestamp(now, ZoneInfo("America/New_York")).hour
+    since = datetime.fromtimestamp(today, timezone.utc).isoformat().replace("+00:00", "Z")
+    if not name or hour not in (7, 8) or noted("openai-dev", since):
+        return
+    try:
+        project, = [p["id"] for p in projects if p["name"] == name]
+        line = developer_summary(openai, project, today)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"Developer bill unavailable: {type(error).__name__}", file=sys.stderr)
+        if hour == 7:
+            return
+        line = "The OpenAI developer bill is unavailable today."
+    subprocess.run(["t3-note", "openai-dev", line, "--for-phillip"], check=True)
+
+
 def read(config, now):
-    """Return the usage as {hour: {key: {model: [usd, calls]}}}, the bill of yesterday by key, and the questions by hour."""
+    """Return hourly usage, the previous day's bill, question counts, and the OpenAI client and projects for the morning note."""
     env = dict(line.split("=", 1) for line in Path(config["env_file"]).expanduser().read_text().splitlines()
                if "=" in line and not line.startswith("#"))
     env = {name: value.strip().strip("\"'") for name, value in env.items()}
@@ -90,7 +123,8 @@ def read(config, now):
                 return rows
 
     names = {}
-    for project in openai("projects", limit=100):  # Far fewer than 100 projects and keys exist, so one page holds them.
+    projects = openai("projects", limit=100)
+    for project in projects:  # Far fewer than 100 projects and keys exist, so one page holds them.
         for key in openai(f"projects/{project['id']}/api_keys", limit=100):
             names[key["id"]] = key["name"]
 
@@ -118,7 +152,8 @@ def read(config, now):
     rows = ask(f"https://api.supabase.com/v1/projects/{project}/database/query",
                {"Authorization": f"Bearer {env['SUPABASE_ACCESS_TOKEN']}"},
                {"query": config["questions_sql"], "read_only": True})
-    return hours, bill, {int(row["hour"]): (int(row["n"]), float(row["usd"] or 0)) for row in rows}
+    questions = {int(row["hour"]): (int(row["n"]), float(row["usd"] or 0)) for row in rows}
+    return hours, bill, questions, openai, projects
 
 
 def usage_of(hours, key, start, end):
@@ -286,7 +321,7 @@ def main():
     state = {} if first else json.loads(MEMORY.read_text())
     try:
         config = json.loads(CONFIG.read_text())
-        hours, bill, questions = read(config, now)
+        hours, bill, questions, openai, projects = read(config, now)
         alarms = look(hours, bill, questions, config["production_key"], state, now)
         for name in ("failing_since", "failure", "failure_told"):
             state.pop(name, None)
@@ -308,6 +343,8 @@ def main():
     new = MEMORY.with_suffix(".new")
     new.write_text(json.dumps(state, indent=1) + "\n")
     os.replace(new, MEMORY)
+    if "failing_since" not in state:
+        morning_note(openai, projects, config.get("developer_project"), now)
 
 
 if __name__ == "__main__":

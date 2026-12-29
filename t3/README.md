@@ -191,6 +191,10 @@ The settings are in `~/.config/herdr-core/openai-watch.json`, because this repos
 `production_key` (its name at OpenAI), and `questions_sql` (rows of `hour`, `n`, and `usd` for 9 days). The script never
 prints a key.
 
+Set `developer_project` to the project name in OpenAI. The 7:07 AM Eastern read adds one line to the 9 AM summary
+through `t3-note`. The 8:07 AM read retries a failed note. The line shows the UTC bill for yesterday and the current
+month to date against 200 USD. It covers all keys in that project. The watch sets no limit on charges.
+
 To test it, run `t3-openai-watch --out <file>`. It writes the alarms to the file and sends nothing.
 
 ## Quiet orchestrator thread
