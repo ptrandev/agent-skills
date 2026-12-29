@@ -33,7 +33,7 @@ class Decide(unittest.TestCase):
         with mock.patch.dict(os.environ, HOME="/nonexistent"), \
                 mock.patch.object(sys, "path", [str(HERDR / "lib"), *sys.path]), \
                 mock.patch.object(sys, "dont_write_bytecode", True), mock.patch.dict(sys.modules):
-            for name, path in (("threads", T3 / "lib/threads.py"), ("script", T3 / "bin/t3-orchestrator")):
+            for name, path in (("threads", T3 / "lib/threads.py"), ("inbox", T3 / "lib/inbox.py"), ("script", T3 / "bin/t3-orchestrator")):
                 loader = importlib.machinery.SourceFileLoader(name, str(path))
                 module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
                 sys.modules[name] = module
@@ -113,6 +113,13 @@ class Orchestrator(ScratchHome):
         for name in ("claude", "codex", "hc", "systemctl"):
             self.stub(name, "exit 1")
         self.usage(ROOM, ROOM)
+        self.phillip_wrote(datetime.now(timezone.utc))
+
+    def phillip_wrote(self, when):
+        with sqlite3.connect(self.home / ".t3/userdata/statev2.sqlite") as db:
+            db.execute("delete from orchestration_v2_projection_messages where message_id = 'typed'")
+            db.execute("insert into orchestration_v2_projection_messages values ('typed', 'me', 'r', 'user', ?, ?)",
+                       (when.isoformat(), json.dumps({"text": "x", "createdBy": "user", "creationSource": "web"})))
 
     def usage(self, ultra, team):
         for name, usage in (("ultra", ultra), ("team", team)):
@@ -205,8 +212,9 @@ class Orchestrator(ScratchHome):
 
     def message(self, text, sender=None):
         with sqlite3.connect(self.home / ".t3/userdata/statev2.sqlite") as db:
-            db.execute("insert into orchestration_v2_projection_runs values ('r2', '2026-01-02')")
-            db.execute("insert into orchestration_v2_projection_messages values ('me', '2026-01-03', ?)",
+            db.execute("insert into orchestration_v2_projection_runs (run_id, requested_at) values ('r2', '2026-01-02')")
+            db.execute("insert into orchestration_v2_projection_messages (thread_id, created_at, payload_json) "
+                       "values ('me', '2026-01-03', ?)",
                        (json.dumps({"text": text, "senderThreadId": sender}),))
 
     def test_reports_a_silent_end_once(self):
@@ -242,17 +250,29 @@ class Orchestrator(ScratchHome):
         self.write(self.folder / "digest.md", "- 2026-01-03T05:00:00Z w1 [for Phillip]: done\n")
         self.assertEqual(self.watch(), [])
 
-    def test_only_a_question_goes_past_routines(self):
+    def test_a_better_login_waits_until_phillip_writes(self):
+        self.me(login="team")
+        self.phillip_wrote(datetime(2026, 1, 1, tzinfo=timezone.utc))
+        self.assertEqual(self.watch(), [])
+        self.usage(ROOM, FULL)  # A full login does not wait.
+        self.assertEqual(len(self.watch()), 1)
+
+    def test_only_a_broken_routines_goes_to_the_orchestrator(self):
         routines = {"threadId": "r", "title": "routines", "projectId": "p-shop", "createdBy": "user"}
         self.me(routines, {"threadId": "w1", "status": "failed"}, {"threadId": "w2", "waitingForInput": True})
         failed, waits = self.watch()
-        self.assertEqual(failed[:2], ["r", "--fresh"])
+        self.assertEqual((failed[:2], waits[:2]), (["r", "--fresh"], ["r", "--fresh"]))
         self.assertIn("The worker w1", failed[2])
         self.assertIn("\nParent thread: me.", failed[2])
-        self.assertEqual(waits[0], "me")
+        self.assertIn("A worker waits for an answer", waits[2])
         self.me({**routines, "status": "failed"})
-        (broken,) = self.watch()  # Nobody else looks after `routines`.
-        self.assertEqual(broken[0], "me")
+        self.t3_calls()
+        result = self.run_script(T3 / "bin/t3-orchestrator", "--watch")
+        settle, broken = self.t3_calls("settle", "send")
+        self.assertEqual((settle, broken[0]), (["r"], "me"), result.stdout)
+        self.me({**routines, "threadId": "r2", "status": "failed"})
+        (again,) = self.run_script(T3 / "bin/t3-orchestrator", "--watch") and self.t3_calls("settle", "send")
+        self.assertIn("the second time in an hour", again[1])
 
     def test_ignores_own_and_user_threads(self):
         self.me({"threadId": "mine", "createdBy": "user", "status": "failed", "waitingForInput": True}, status="failed")

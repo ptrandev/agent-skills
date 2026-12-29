@@ -29,11 +29,30 @@ class Install(ScratchHome):
             script = self.home / ".local/bin" / source.name
             self.assertEqual(script.read_bytes(), source.read_bytes())
             self.assertTrue(script.stat().st_mode & 0o100)
-        for source in ("cleanup.md", "routines.md", "lib/threads.py"):
+        for source in ("cleanup.md", "routines.md", "lib/threads.py", "lib/inbox.py"):
             self.assertEqual((self.home / ".t3/setup" / source.split("/")[-1]).read_bytes(), (T3 / source).read_bytes())
         for agent in (".claude", ".agents"):
             skill = self.home / ".herdr/orchestrator" / agent / "skills/t3-orchestrator/SKILL.md"
             self.assertEqual(skill.read_text(), (T3 / "orchestrator-skill.md").read_text())
+
+    def test_the_hook_of_the_inbox(self):
+        path = self.home / ".herdr/orchestrator/.claude/settings.json"
+        mine = {"hooks": [{"type": "command", "command": "true"}]}
+        self.write(path, json.dumps({"permissions": {"allow": ["x"]}, "hooks": {"SessionEnd": [mine], "UserPromptSubmit": [mine]}}))
+        self.install()
+        once = path.read_text()
+        self.install()
+        self.assertEqual(path.read_text(), once)
+        settings = json.loads(once)
+        self.assertEqual((settings["permissions"], settings["hooks"]["SessionEnd"]), ({"allow": ["x"]}, [mine]))
+        first, ours = settings["hooks"]["UserPromptSubmit"]
+        self.assertEqual(first, mine)
+        # A script that is missing or fails must not stop a message, because exit code 2 does that.
+        script = self.home / ".local/bin/t3-inbox"
+        script.write_text("#!/bin/sh\nexit 2\n")
+        self.run_script("sh", "-c", ours["hooks"][0]["command"])
+        script.unlink()
+        self.run_script("sh", "-c", ours["hooks"][0]["command"])
 
     def test_systemd_units_only_on_the_desktop(self):
         units = self.home / ".config/systemd/user"

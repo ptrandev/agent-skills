@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""The inbox of the orchestrator: the messages that came while Phillip was away.
+
+  t3-inbox            print the open entries: questions first, then results, then what runs
+  t3-inbox --done N   mark the entries up to number N as handled. They stay in inbox-handled.jsonl for 30 days
+  t3-inbox --from N   print only the open entries from number N, for the worker `routines`
+  t3-inbox --pass-on  what the timer runs every 5 minutes: tell `routines` about new entries, at most once an hour
+  t3-inbox --away     print "away" or "here"
+  t3-inbox --hook     what Claude Code runs before each message to the orchestrator
+
+A long inbox comes in parts, so that no entry is cut. Mark one part as handled, then run t3-inbox again.
+"""
+
+import argparse
+import json
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path.home() / ".t3/setup"))
+from inbox import INBOX, done, entries, hold, phillip_is_away, seconds  # noqa: E402
+from threads import ORCHESTRATOR, ROUTINES, SENT, active, digest, orchestrator, summary, tell_routines  # noqa: E402
+
+STATE_FILE = ORCHESTRATOR / "inbox-state.json"  # {"read": time of the last read, "passed": number, "passed_at": time}
+PART = 25_000  # Claude Code cuts the output of a command at 30,000 characters.
+PASS_ON = 3600
+
+
+def state():
+    return json.loads(STATE_FILE.read_text()) if STATE_FILE.is_file() else {}
+
+
+def save(**values):
+    new = STATE_FILE.with_suffix(".new")
+    new.write_text(json.dumps({**state(), **values}) + "\n")
+    new.replace(STATE_FILE)
+
+
+def utc():
+    return f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+
+
+def part_of(items):
+    """The oldest entries that fit in one output."""
+    part, size = [], 0
+    for item in items:
+        size += len(item["text"]) + 150
+        if part and size > PART:
+            break
+        part.append(item)
+    return part
+
+
+def show(items):
+    for title, asks in (("Questions and decisions", True), ("Results and notices", False)):
+        chosen = [item for item in items if item["asks"] == asks]
+        if chosen:
+            print(f"\n## {title}")
+        for item in chosen:
+            when = datetime.fromtimestamp(seconds(item["at"]))
+            thread = f" ({item['thread']})" if item["thread"] else ""
+            print(f"\n### {item['n']}. {item['from']}{thread}, {when:%-d %b %H:%M}\n{item['text'].strip()}")
+
+
+def read_all():
+    items, now = entries(), utc()
+    part = part_of(items)
+    print(f"{len(items)} open entries." + f" This part has the oldest {len(part)}." * (len(part) < len(items)))
+    show(part)
+    lines, last = digest(), SENT.read_text().strip() if SENT.is_file() else ""
+    if results := summary(lines, last, now):
+        print("\n## Results of timers and routine checks for Phillip\n\n" + "\n".join(results))
+    acts = [f"- {rest}" for when, rest in lines if items and when >= items[0]["at"] and rest.startswith("inbox")]
+    if acts:
+        print("\n## What `routines` did for these entries\n\n" + "\n".join(acts))
+    print("\n## What runs now\n")
+    try:
+        busy = [thread for thread in active() if thread["threadId"] != orchestrator()
+                and (thread["waitingForInput"] or thread["status"] not in ("idle", "completed"))]
+        print("\n".join(f"- {thread['title']}: {'waits for an answer' if thread['waitingForInput'] else thread['status']}"
+                        for thread in busy) or "Nothing.")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"T3 Code did not answer: {error}")
+    save(read=now)
+    number = max((item["n"] for item in part), default=0)
+    print(f"\nAfter you handled these entries, run: t3-inbox --done {number}")
+
+
+def pass_on():
+    """Give new entries to `routines`, so that an approved next step does not wait for Phillip."""
+    old = state()
+    new = [item for item in entries() if item["n"] > old.get("passed", 0) and item["from"] != ROUTINES]
+    if not new or time.time() - old.get("passed_at", 0) < PASS_ON or not phillip_is_away():
+        return
+    threads = active()
+    if not any(thread["title"] == ROUTINES for thread in threads):
+        return  # t3-timers starts it. Until then, a notice comes back to the orchestrator.
+    tell_routines(threads, f"[Inbox] Phillip is away, and {len(new)} new entries wait. Run `t3-inbox --from {new[0]['n']}`. "
+                           "Do \"Inbox\" in routines.md.")
+    save(passed=new[-1]["n"], passed_at=time.time())
+    print(f"gave {len(new)} entries to {ROUTINES}")
+
+
+def hook():
+    """Answer Claude Code. An error or a delay lets the message through, because a lost message of Phillip is worse."""
+    signal.alarm(12)
+    data = json.load(sys.stdin)
+    try:
+        if answer := hold(data.get("prompt") or "", data.get("session_id")):
+            print(json.dumps(answer))
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
+        with INBOX.with_name("inbox-errors.log").open("a") as log:
+            log.write(f"{utc()} {type(error).__name__}: {error}\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--done", type=int, metavar="N")
+    action.add_argument("--from", type=int, metavar="N", dest="first")
+    for name in ("--pass-on", "--away", "--hook"):
+        action.add_argument(name, action="store_true")
+    args = parser.parse_args()
+    if args.hook:
+        return hook()
+    if not orchestrator():
+        sys.exit("t3-inbox: the orchestrator does not run on this machine")
+    if args.done is not None:
+        print(f"{done(args.done)} entries handled, {len(entries())} open")
+        if read := state().get("read"):
+            SENT.write_text(f"{read}\n")  # The next summary must not repeat these results.
+    elif args.first is not None:
+        show([item for item in entries() if item["n"] >= args.first])
+    elif args.away:
+        print("away" if phillip_is_away() else "here")
+    elif args.pass_on:
+        pass_on()
+    else:
+        read_all()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
+        sys.exit(f"t3-inbox: {error}")

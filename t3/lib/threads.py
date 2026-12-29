@@ -16,6 +16,7 @@ HOME = Path.home()
 ORCHESTRATOR = HOME / ".herdr/orchestrator"
 THREAD_FILE = ORCHESTRATOR / "t3-thread"
 DIGEST = ORCHESTRATOR / "digest.md"  # t3-note owns it.
+SENT = DIGEST.with_name("digest-sent")  # The time up to which Phillip got the results.
 MARK = " [for Phillip]"  # In a line of the digest that the next summary carries.
 ROUTINES = "routines"  # The title of the worker that gets the timers and the notices.
 MOVED_FILE = ORCHESTRATOR / "t3-moved.json"  # {old Herdr address: name}, for `hc send t1ab`.
@@ -81,6 +82,11 @@ def digest():
     """Return the entries of the digest as (UTC time, "name: text")."""
     lines = DIGEST.read_text().splitlines() if DIGEST.is_file() else []
     return [tuple(line[2:].split(" ", 1)) for line in lines if line.startswith("- ") and " " in line[2:]]
+
+
+def summary(entries, sent, due):
+    """Return the lines for Phillip between the last summary and this one. Both times are UTC text."""
+    return [f"- {rest.replace(MARK, '', 1)}" for when, rest in entries if sent <= when < due and MARK in rest.split(":")[0]]
 
 
 def note(name, text, for_phillip=False):

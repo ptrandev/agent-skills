@@ -9,7 +9,8 @@ A worker gets it in a fresh session, so its context stays small. If its thread i
 This script starts `routines` when no thread has that name.
 
 Each run of a worker leaves a line in the digest (t3-note). If that line is missing 90 minutes after the time of the
-timer, the orchestrator gets one message, because silence must not hide a broken check. A one-time row of a worker
+timer, `routines` gets one message to run it again. If the line is still missing 3 hours after that time, the orchestrator
+gets one, because silence must not hide a broken check. A one-time row of a worker
 goes away after its line is there. The orchestrator deletes its own one-time rows.
 """
 
@@ -23,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
-from threads import HOME, ORCHESTRATOR, ROUTINES, active, call, for_worker, noted, orchestrator, show, t3  # noqa: E402
+from threads import HOME, ORCHESTRATOR, ROUTINES, active, call, for_worker, noted, orchestrator, show, t3, tell_routines  # noqa: E402
 
 PREFIX = "herdr-timer:"
 TIMERS, STATE_FILE = ORCHESTRATOR / "timers.md", ORCHESTRATOR / "t3-timers.json"
@@ -183,7 +184,7 @@ def last_due(task, now):
     return next((moment for moment in moments if moment <= now and (moment.weekday() + 1) % 7 in days), None)
 
 
-def without_result(tasks, watched, now):
+def without_result(tasks, watched, now, limit=NO_RESULT):
     """The tasks of workers that left no line in the digest after their last time, as {id: that time}.
 
     `watched` is {id: the local time since which a worker owns this task}. An older run belongs to another owner.
@@ -195,7 +196,7 @@ def without_result(tasks, watched, now):
             continue
         ran = local(task["lastRunAt"]) if task["lastRunAt"] else due
         row = task["id"].removeprefix(PREFIX).rpartition(":")[0]
-        if now - max(due, ran) > NO_RESULT and not noted(row, utc(due)):
+        if now - max(due, ran) > limit and not noted(row, utc(due)):
             found[task["id"]] = due.isoformat()
     return found
 
@@ -258,7 +259,8 @@ def update(me, check):
         remove_rows(done)
     text = TIMERS.read_text()
     tasks = call(["scheduledTasks.subscribe", {}])[0]["tasks"]
-    save, delete, overdue = plan(text, tasks, now, standing(check), me)
+    threads = standing(check)
+    save, delete, overdue = plan(text, tasks, now, threads, me)
     for task in save:
         print(f"save {task['title']}: {task['schedule']}")
     for key in delete:
@@ -272,16 +274,25 @@ def update(me, check):
     new = [key for key, due in broken.items() if state["reported"].get(key) != due]
     for key in new:
         print(f"no result from {key.removeprefix(PREFIX)}")
+    # `routines` runs a broken check again. When that gives no result either, the orchestrator must know.
+    still = without_result(tasks, state["watched"], now, 2 * NO_RESULT)
+    told = state.get("told", {})
     if check:
         print("differences found" if save or delete else "timers: no change")
         return
     if late:
         call(*[["scheduledTasks.runNow", {"id": task["id"]}] for task in late])
+
+    def names(keys):
+        return ", ".join(f"{key.removeprefix(PREFIX).rpartition(':')[0]} ({broken[key][:16]})" for key in keys)
     if new:
-        names = ", ".join(f"{key.removeprefix(PREFIX).rpartition(':')[0]} ({broken[key][:16]})" for key in new)
-        t3("thread", "send", me, f"[T3 watch] These timers left no result in the digest within 90 minutes: {names}. The check "
-           "possibly did not run. Look at the last message of the thread that `to` names in timers.md, then run the check again.")
-    state["reported"] = broken
+        tell_routines([{"title": title, "threadId": thread} for title, thread in threads.items()],
+                      f"[T3 watch] These timers left no result in the digest within 90 minutes: {names(new)}. "
+                      "Do \"A timer left no result\" in routines.md.")
+    if again := [key for key, due in still.items() if key not in new and told.get(key) != due]:
+        t3("thread", "send", me, f"[T3 watch] These timers left no result within 3 hours, also after a second try: {names(again)}. "
+           "Nobody does this check now. Find out why.")
+    state["reported"], state["told"] = broken, {key: due for key, due in still.items() if key not in new}
     save_state(state)  # A later error must not repeat the message.
     if save or delete:
         common = {"sendMode": "queue", "workspaceStrategy": {"type": "root"}, "runtimeMode": "full-access",

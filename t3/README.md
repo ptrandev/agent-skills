@@ -26,8 +26,9 @@ The setup has two machines:
 | `bin/t3-backup` | Backs up the threads, timers, and settings of T3 Code once a day. |
 | `routines.md` | The rules for the worker `routines` and each other standing worker that a timer starts. |
 | `bin/t3-timers` | Makes the scheduled tasks equal to `timers.md`, starts the worker `routines`, and reports a timer without a result. |
+| `bin/t3-inbox` | Holds the messages to the orchestrator while Phillip is away, and prints them when he is back. See "Inbox". |
 | `bin/t3-note` | Writes one line to the digest. With `--send`, it sends the results for Phillip at 9:00 and 18:00. |
-| `bin/t3-openai-watch` | Tells the orchestrator once about each jump in the OpenAI spend. It uses no model. See "OpenAI watch". |
+| `bin/t3-openai-watch` | Tells the worker `routines` once about each jump in the OpenAI spend. It uses no model. See "OpenAI watch". |
 | `bin/t3-from-herdr` | Moves one live Claude Code session from a Herdr terminal into T3 Code, with its conversation. |
 | `bin/t3-tell` | Sends a message to a thread by its name. |
 | `bin/t3-hc` | Stands in front of `hc`, so that `hc send <name>` also reaches T3 threads. |
@@ -35,7 +36,7 @@ The setup has two machines:
 | `bin/t3-worktree-setup` | Copies the ignored env files into a worktree that T3 Code creates, and runs the setup hook of the repo. |
 | `cleanup.md` | The changes to the Herdr cleanup procedure. The cleanup worker reads it. |
 | `lib/` | The connection of the scripts in `bin/` to T3 Code. `rpc.mjs` needs Node 22 or later. |
-| `systemd/` | Three timers. One runs `t3-timers`, `t3-note --send`, `t3-takeover --auto`, and `t3-orchestrator --watch` every five minutes. Another runs `t3-backup` once a day. The third runs `t3-openai-watch` every hour. `install` copies it on the desktop only. |
+| `systemd/` | Three timers. One runs `t3-timers`, `t3-note --send`, `t3-takeover --auto`, `t3-inbox --pass-on`, and `t3-orchestrator --watch` every five minutes. Another runs `t3-backup` once a day. The third runs `t3-openai-watch` every hour. `install` copies it on the desktop only. |
 | `tests/` | The tests. They use temporary home folders and stand-in commands. |
 
 ## Logins
@@ -78,7 +79,7 @@ The worker keeps its thread and folder. It starts a new session from its brief a
 
 - To move one worker by hand, run `t3-takeover <name> --to team`.
 - If no login has room, T3 Code continues the worker after the reset.
-- If the ChatGPT plan is full while a Codex worker runs, the orchestrator gets a message to interrupt it.
+- If the ChatGPT plan is full while a Codex worker runs, `routines` gets a message to interrupt it.
 
 ### Claude in Chrome
 
@@ -192,9 +193,35 @@ in a summary at 9:00 and 18:00.
 
 Three messages show a fault, so that silence does not hide a broken check:
 
-- If a timer of a worker leaves no line within 90 minutes, `t3-timers` tells the orchestrator once.
-- If the worker `routines` fails, `t3-orchestrator --watch` tells the orchestrator. If its thread is gone, `t3-timers` starts a new one.
+- If a timer of a worker leaves no line within 90 minutes, `t3-timers` tells `routines` to run it again. After 3 hours, it
+  tells the orchestrator.
+- If the worker `routines` fails, `t3-orchestrator --watch` settles its thread and tells the orchestrator. `t3-timers` then
+  starts a new one.
 - If `t3-orchestrator.timer` stops, a daily check of `routines` finds it. Add a row for this check to `timers.md`.
+
+## Inbox
+
+While Phillip is away, no message wakes the orchestrator. He is away when he typed nothing in its thread for 20 minutes, the
+answer to him is as old, and no turn runs. `lib/inbox.py` owns these rules.
+
+`install` adds a `UserPromptSubmit` hook to `~/.herdr/orchestrator/.claude/settings.json`. Claude Code runs it before each
+message, before any model call. The hook finds the message in the database of T3 Code, and so it knows who sent it. It
+writes the message to `inbox.jsonl` and blocks it. The message still shows in the thread, without an answer.
+
+| What | Result while he is away |
+|---|---|
+| `t3_thread_send`, `hc send`, `t3 thread send`, timers, summaries, alarms, PR notices, launch notices, ends of background commands | Held |
+| A message that starts with `EMERGENCY:` | Passes |
+| The handoff and the start of a login move | Pass, because the next session needs both. A move to a better login waits until he writes. |
+| A message that the hook does not know, or an error of the hook | Passes. `inbox-errors.log` has the error. |
+| Every message while the orchestrator runs on ChatGPT | Passes, because the hook belongs to Claude Code |
+| A message while the orchestrator waits in a question dialog | T3 Code gives it to the dialog as the answer |
+
+- `t3-inbox` prints the open entries. `t3-inbox --done <number>` marks them as handled, and keeps them for 30 days in
+  `inbox-handled.jsonl`. An entry stays open until then, also after a restart or a login move.
+- `t3-inbox --pass-on` tells `routines` about new entries at most once an hour. It does the approved next steps.
+- `t3-inbox --away` prints `away` or `here`.
+- To turn the hook off, remove its entry from the settings file. The next `install` adds it again.
 
 ## Cleanup
 

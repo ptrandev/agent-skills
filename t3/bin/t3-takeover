@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
-from threads import ORCHESTRATOR, active, limits, local_env, note, orchestrator, show, t3  # noqa: E402
+from threads import ORCHESTRATOR, active, limits, local_env, note, orchestrator, show, t3, tell_routines  # noqa: E402
 
 INSTANCES = {"ultra": "claudeAgent", "team": "claude_team", "chatgpt": "codex"}
 STATE_FILE = ORCHESTRATOR / "t3-takeover.json"  # {thread: its Claude model and effort} for each worker on ChatGPT.
@@ -161,13 +161,14 @@ def main():
         moved["paid"] = [thread["threadId"] for thread in paid]
         new = [thread["title"] for thread in paid if thread["threadId"] not in told]
         if new:
-            messages.append(f"[T3 watch] The ChatGPT plan is full, so Codex can use paid credits. Interrupt now: {', '.join(new)}.")
+            messages.append(f"[T3 watch] The ChatGPT plan is full, so Codex can use paid credits. Interrupt now: {', '.join(new)}. "
+                            'Do "Codex can use paid credits" in routines.md.')
         if args.dry_run:
             print("\n".join(messages) or "nothing more to do")
             return
         STATE_FILE.write_text(json.dumps(moved, indent=2) + "\n")
         for text in messages if args.auto else []:
-            t3("thread", "send", me, text)
+            tell_routines(active(), text)
     except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
         sys.exit(f"t3-takeover: {error} {getattr(error, 'stderr', '') or ''}".strip())
 

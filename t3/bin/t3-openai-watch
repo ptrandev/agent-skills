@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Watch what OpenAI bills, and tell the orchestrator once about each jump. It reads only, and it uses no model.
+"""Watch what OpenAI bills, and tell the worker `routines` once about each jump. It reads only, and it uses no model.
 
   t3-openai-watch              what the timer runs every hour
   t3-openai-watch --out FILE   add the alarms to FILE, send nothing, and keep the state as it is
@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
-from threads import HOME, ORCHESTRATOR, STATE  # noqa: E402
+from threads import HOME, ORCHESTRATOR, STATE, active, tell_routines  # noqa: E402
 
 CONFIG = HOME / ".config/herdr-core/openai-watch.json"
 MEMORY = ORCHESTRATOR / "openai-watch.json"
@@ -304,7 +304,7 @@ def main():
         alarms = []
     for alarm in alarms:
         # When this fails, the state stays old, so the next run sends the alarm again.
-        subprocess.run(["hc", "send", "orchestrator", f"[OpenAI watch] {alarm}"], check=True, timeout=200)
+        tell_routines(active(), f"[OpenAI watch] {alarm} Do \"The OpenAI spend jumped\" in routines.md.")
     new = MEMORY.with_suffix(".new")
     new.write_text(json.dumps(state, indent=1) + "\n")
     os.replace(new, MEMORY)

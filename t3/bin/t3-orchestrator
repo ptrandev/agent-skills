@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
+from inbox import phillip_is_away  # noqa: E402
 from threads import (ORCHESTRATOR, ROUTINES, THREAD_FILE, active, active_on, limits, projects, show, t3,  # noqa: E402
                      tell_routines, wrote_since_its_run)
 
@@ -36,6 +37,7 @@ HANDOFF = ORCHESTRATOR / "t3-login-handoff.md"
 FAILED = ("failed", "interrupted", "cancelled")
 SILENT = 10 * 60     # A worker that ended its turn this long ago without a message is reported.
 QUIET = 5 * 60       # It is idle for this long before it goes back to a better login.
+REPLACE = 3600       # The worker `routines` gets a new thread at most this often.
 LAST_WAIT = 15 * 60  # Then a move no longer waits for the handoff.
 START = "Your session started. Load the skill t3-orchestrator. Read ledger.md, or only its end when it is long. " \
     "Compare timers.md with your scheduled tasks."
@@ -87,7 +89,8 @@ def start(name):
 
 
 def report_workers(me, state, dry):
-    """Report each event of a worker once. A question goes to the orchestrator, and the rest to the worker `routines`."""
+    """Report each event of a worker once, to the worker `routines`. When `routines` itself fails, settle its thread, so
+    that t3-timers starts a new one, and tell the orchestrator."""
     known, now = state.get("reported", []), []
     here = active()
     routines = [thread["threadId"] for thread in here if thread["title"] == ROUTINES]
@@ -113,9 +116,18 @@ def report_workers(me, state, dry):
         if key in known:
             continue
         what = "waits for an answer" if waits else f"has the status {thread['status']}"
-        act = "Read it and act by the triage table." if waits else "Do \"A worker failed\" in routines.md."
-        tell(f"[T3 watch] The worker {thread['title']} ({thread['threadId']}) {what}. {act}",
-             waits or thread["threadId"] in routines)
+        text = f"[T3 watch] The worker {thread['title']} ({thread['threadId']}) {what}."
+        if thread["threadId"] not in routines:
+            part = "A worker waits for an answer" if waits else "A worker failed"
+            tell(f'{text} Do "{part}" in routines.md.', False)
+        elif time.time() - state.get("replaced", 0) < REPLACE:  # A new one has the same fault, so a third one will not help.
+            tell(f"{text} It is the second time in an hour, so the timers stand still. Find the cause.", True)
+        else:
+            if not dry:
+                t3("thread", "settle", thread["threadId"])
+                state["replaced"] = time.time()
+            tell(f"{text} Its thread is settled, and t3-timers starts a new one within 5 minutes. What it did at that moment "
+                 "is possibly not finished: read its last messages.", True)
     state["reported"] = now
     silent, first = {}, "silent" not in state
     for thread in here:
@@ -179,10 +191,13 @@ def watch(dry, forced=None):
     # A move that Phillip asked for goes on in the runs of the timer.
     if forced:
         state["forced"] = forced  # The timer completes the move when this run cannot.
+    has_room = False
     if forced := state.get("forced"):
         target, due, reason = (None if forced == name else forced), True, "Phillip asked for it"
     else:
         ultra, team = (usage.recent_usage(key, login.READING_SECONDS) for key in ("ultra", "team"))
+        mine = {"ultra": ultra, "team": team}.get(name)
+        has_room = bool(mine) and usage.has_room(mine)
         target, due, reason = decide(name, ultra, team, lambda: usage.codex_room()[0], stopped, now, login, usage)
     print(f"on {name}, {thread['status']}: {'move to ' + target if target else 'stay'}: {reason}")
     # A stopped session that moves loses a new message. The next run reports to the new session.
@@ -200,6 +215,8 @@ def watch(dry, forced=None):
         state.pop("forced", None)
     elif stopped:
         moves = True  # A session that stopped at its limit cannot write a handoff.
+    elif has_room and not due and not asked and phillip_is_away():
+        print("not now: Phillip is away, so nothing runs here, and a move costs two turns")
     elif not asked or asked["target"] != target:
         updated = datetime.fromisoformat(thread["updatedAt"].replace("Z", "+00:00")).timestamp()
         if thread["status"] != "running" and (due or now - updated >= QUIET):

@@ -46,7 +46,8 @@ class ScratchHome(unittest.TestCase):
                         GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null")
 
         (self.home / ".t3/setup").mkdir(parents=True)
-        shutil.copyfile(T3 / "lib/threads.py", self.home / ".t3/setup/threads.py")
+        for name in ("threads.py", "inbox.py"):
+            shutil.copyfile(T3 / "lib" / name, self.home / ".t3/setup" / name)
 
     def write(self, path, text, mode=0o644):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,8 +66,10 @@ class ScratchHome(unittest.TestCase):
         db.execute("create table projection_projects (project_id, workspace_root, deleted_at)")
         db.executemany("insert into projection_projects values (?, ?, ?)",
                        [(name, str(folder), deleted) for name, folder, deleted in rows])
-        db.execute("create table orchestration_v2_projection_messages (thread_id, created_at, payload_json)")
-        db.execute("create table orchestration_v2_projection_runs (run_id, requested_at)")
+        for table, columns in (("messages", "message_id, thread_id, run_id, role, created_at, payload_json"),
+                               ("runs", "run_id, thread_id, requested_at, completed_at, payload_json"),
+                               ("threads", "thread_id, title"), ("provider_threads", "thread_id, payload_json")):
+            db.execute(f"create table orchestration_v2_projection_{table} ({columns})")
         db.commit()
         db.close()
 

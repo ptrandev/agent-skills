@@ -16,9 +16,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
-from threads import DIGEST, MARK, digest, note, orchestrator, t3  # noqa: E402
+from threads import SENT, digest, note, orchestrator, summary, t3  # noqa: E402
 
-SENT = DIGEST.with_name("digest-sent")
 HOURS = (9, 18)
 
 
@@ -26,11 +25,6 @@ def last_time(now):
     """The last time of a summary before `now`, in local time."""
     return max(moment for day in (0, 1) for hour in HOURS
                if (moment := (now - timedelta(days=day)).replace(hour=hour, minute=0, second=0, microsecond=0)) <= now)
-
-
-def summary(entries, sent, due):
-    """Return the lines for Phillip between the last summary and this one. Both times are UTC text."""
-    return [f"- {rest.replace(MARK, '', 1)}" for when, rest in entries if sent <= when < due and MARK in rest.split(":")[0]]
 
 
 def main():

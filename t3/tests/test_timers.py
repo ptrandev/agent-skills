@@ -6,7 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -149,7 +149,7 @@ class Timers(unittest.TestCase):
         self.assertFalse(found(evening, ran))
 
     def test_update(self):
-        """A broken check gives one message, and a one-time row goes away after its result."""
+        """A broken check goes to `routines` once, then to the orchestrator once, and a one-time row goes away after its result."""
         (self.folder / "timers.md").write_text(
             HEAD + "| a | 0 18 * * * | yes | routines | Do a. |\n| b | 2026-12-28 18:00 | no | routines | Do b. |\n")
         ids = {"a": "herdr-timer:a:1800", "b": "herdr-timer:b:202612281800"}
@@ -176,10 +176,18 @@ class Timers(unittest.TestCase):
             self.timers.update("me", True)
             self.assertEqual(sent, [])
             self.assertIn("| b |", (self.folder / "timers.md").read_text())
-            self.timers.update("me", False)
-            self.timers.update("me", False)
+            with mock.patch.object(sys.modules["threads"], "t3", lambda *args: sent.append(args)):
+                self.timers.update("me", False)
+                self.timers.update("me", False)
+                (first,), sent[:] = sent[:], []
+                Clock.now = classmethod(lambda cls, zone=None: self.now + timedelta(minutes=90))
+                self.timers.update("me", False)
+                self.timers.update("me", False)
         ((*_, thread, text),) = sent
         self.assertEqual(thread, "me")
+        self.assertIn("also after a second try: a (2026-12-28T18:00)", text)
+        *_, thread, fresh, text = first
+        self.assertEqual((thread, fresh), ("r", "--fresh"))
         self.assertIn("within 90 minutes: a (2026-12-28T18:00)", text)
         self.assertNotIn("| b |", (self.folder / "timers.md").read_text())
         self.assertIn(["scheduledTasks.delete", {"id": ids["b"]}], calls)

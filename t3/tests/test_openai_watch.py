@@ -102,8 +102,10 @@ class Run(ScratchHome):
     def setUp(self):
         super().setUp()
         self.memory = self.write(self.home / ".herdr/orchestrator/openai-watch.json", "{}")
-        self.sent = self.home / "sent"
-        self.stub("hc", f'printf "%s\\n" "$*" >> {self.sent}')
+        self.projects(("p-shop", self.home / "Git/shop", None))
+        self.stub_t3()
+        self.threads({"threadId": "r", "title": "routines"})
+        self.write(self.home / ".herdr/orchestrator/t3-thread", "me\n")
 
     def run_watch(self, *args, **options):
         return self.run_script(T3 / "bin/t3-openai-watch", *args, **options)
@@ -111,26 +113,29 @@ class Run(ScratchHome):
     def test_a_failed_read_alarms_after_six_hours_and_once(self):
         self.memory.write_text(json.dumps({"read": int(time.time()) - 5 * HOUR}))
         self.run_watch()
-        self.assertFalse(self.sent.exists())
+        self.assertEqual(self.t3_calls("send"), [])
         self.memory.write_text(json.dumps({"read": int(time.time()) - 7 * HOUR}))
         self.run_watch()
         self.run_watch()
-        self.assertEqual(self.sent.read_text().count("cannot read since"), 1)
+        (call,) = self.t3_calls("send")
+        self.assertEqual(call[:2], ["r", "--fresh"])
+        self.assertIn("cannot read since", call[2])
 
     def test_an_alarm_that_was_not_sent_comes_again(self):
         self.memory.write_text(json.dumps({"read": int(time.time()) - 7 * HOUR}))
-        self.stub("hc", "exit 1")
+        self.write(self.home / "t3-fails", "send")
         self.run_watch(exit_code=1)
-        self.stub("hc", f'printf "%s\\n" "$*" >> {self.sent}')
+        (self.home / "t3-fails").unlink()
+        self.t3_calls()
         self.run_watch()
-        self.assertIn("cannot read since", self.sent.read_text())
+        self.assertIn("cannot read since", self.t3_calls("send")[0][2])
 
     def test_out_sends_nothing_and_keeps_the_state(self):
         old = json.dumps({"read": int(time.time()) - 7 * HOUR})
         self.memory.write_text(old)
         self.run_watch("--out", self.home / "out")
         self.assertIn("cannot read since", (self.home / "out").read_text())
-        self.assertFalse(self.sent.exists())
+        self.assertEqual(self.t3_calls("send"), [])
         self.assertEqual(self.memory.read_text(), old)
 
 
