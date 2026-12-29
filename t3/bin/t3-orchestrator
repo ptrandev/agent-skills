@@ -127,10 +127,17 @@ def ask_for_handoff(me, target, reason):
        f"your next steps.{private} Start no new work. Then end the turn.")
 
 
-def move(me, target, reason):
+def move(me, target, reason, state):
+    # If the fresh start fails after the change of the login, the next run repeats it. A message in between must not
+    # continue the conversation of ultra on Team, so the fresh start comes before every other message.
+    state["moving"] = {"target": target, "reason": reason}
+    save(state)
     t3("thread", "configure", me, *options(target))
     read = f" Then read {HANDOFF}, and continue from it." if HANDOFF.is_file() else ""
     t3("thread", "send", me, "--fresh", f"You moved to the login {target}, because {reason}. {START}{read}")
+    for key in ("moving", "asked", "forced"):
+        state.pop(key, None)
+    save(state)
     print(f"moved to {target}: {reason}")
 
 
@@ -139,11 +146,12 @@ def watch(dry, forced=None):
         sys.exit("t3-orchestrator: there is no orchestrator thread. Run t3-orchestrator.")
     login, usage = limits()
     me, state, now = THREAD_FILE.read_text().strip(), load(), time.time()
+    if (moving := state.get("moving")) and not dry:
+        return move(me, moving["target"], moving["reason"], state)
     thread = show(me)
     name = next((key for key, value in LOGINS.items() if value[0] == thread["providerInstanceId"]), "ultra")
     stopped = thread["status"] in STOPPED
     # A move that Phillip asked for goes on in the runs of the timer.
-    forced = forced or (state.get("asked") or {}).get("forced")
     if forced:
         state["forced"] = forced  # The timer completes the move when this run cannot.
     if forced := state.get("forced"):
@@ -170,7 +178,7 @@ def watch(dry, forced=None):
     elif not asked or asked["target"] != target:
         updated = datetime.fromisoformat(thread["updatedAt"].replace("Z", "+00:00")).timestamp()
         if thread["status"] != "running" and (due or now - updated >= QUIET):
-            state["asked"] = {"target": target, "at": now, "forced": forced}
+            state["asked"] = {"target": target, "at": now}
             save(state)
             ask_for_handoff(me, target, reason)
     elif thread["status"] != "running":
@@ -178,9 +186,7 @@ def watch(dry, forced=None):
     if moves:
         if not written:
             HANDOFF.unlink(missing_ok=True)
-        move(me, target, reason)
-        state.pop("asked", None)
-        state.pop("forced", None)
+        move(me, target, reason, state)
     save(state)
 
 

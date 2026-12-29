@@ -101,7 +101,7 @@ class Orchestrator(ScratchHome):
         super().setUp()
         self.folder = self.home / ".herdr/orchestrator"
         self.folder.mkdir(parents=True)
-        self.handoff, self.state = self.folder / "login-handoff.md", self.folder / "t3-state.json"
+        self.handoff, self.state = self.folder / "t3-login-handoff.md", self.folder / "t3-state.json"
         self.thread_file = self.folder / "t3-thread"
         self.projects(("p-shop", self.home / "Git/shop", None), ("p-me", self.folder, None))
         self.stub_t3()
@@ -296,6 +296,13 @@ class Orchestrator(ScratchHome):
         self.me()
         self.assertEqual(self.run_it("--to", "ultra")[1], [])
         self.assertEqual(self.watch(), [])
+
+    def test_interrupted_move_goes_on(self):
+        """The login changed, but the fresh start failed. The next run repeats the move before any other message."""
+        self.me({"threadId": "w1", "projectId": "p-shop", "createdBy": "agent", "status": "failed"}, login="team")
+        self.state.write_text(json.dumps({"moving": {"target": "team", "reason": "ultra is full"}}))
+        self.check_move(self.watch(), "claude_team", handoff=False)
+        self.assertNotIn("moving", json.loads(self.state.read_text()))
 
     def test_dry_run_changes_nothing(self):
         self.usage(NEARLY, ROOM)

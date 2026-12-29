@@ -53,7 +53,7 @@ The setup has two machines:
   also moves to Claude Team when only that login has room.
 - If it cannot read a limit, it does not count that login as full.
 
-A move keeps the thread, but it starts a new session. The orchestrator first writes `login-handoff.md`, and the new
+A move keeps the thread, but it starts a new session. The orchestrator first writes `t3-login-handoff.md`, and the new
 session reads it. After 15 minutes without that file, the move continues without it. A session that stopped at its limit
 moves at once.
 
