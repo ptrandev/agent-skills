@@ -33,67 +33,62 @@ class Decide(unittest.TestCase):
         with mock.patch.dict(os.environ, HOME="/nonexistent"), \
                 mock.patch.object(sys, "path", [str(HERDR / "lib"), *sys.path]), \
                 mock.patch.object(sys, "dont_write_bytecode", True), mock.patch.dict(sys.modules):
-            for name, path in (("threads", T3 / "lib/threads.py"), ("inbox", T3 / "lib/inbox.py"), ("script", T3 / "bin/t3-orchestrator")):
+            for name, path in (("threads", T3 / "lib/threads.py"), ("logins", T3 / "lib/logins.py"), ("inbox", T3 / "lib/inbox.py"), ("script", T3 / "bin/t3-orchestrator")):
                 loader = importlib.machinery.SourceFileLoader(name, str(path))
                 module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
                 sys.modules[name] = module
                 loader.exec_module(module)
-            import login
             import usage
-            cls.script, cls.rules = module, (login, usage)
+            cls.script, cls.logins, cls.rules = module, sys.modules["logins"], usage
 
     def check(self, cases):
-        for name, ultra, team, codex, stopped, target, due in cases:
-            with self.subTest(name=name, ultra=ultra, team=team, codex=codex, stopped=stopped):
-                found = self.script.decide(name, ultra, team, lambda: codex, stopped, 1000, *self.rules)
+        for name, team, ultra, codex, stopped, target, due in cases:
+            with self.subTest(name=name, team=team, ultra=ultra, codex=codex, stopped=stopped):
+                with mock.patch.object(self.logins, "limits", lambda: self.rules):
+                    room = self.logins.Room()
+                room.known = {"team": team, "ultra": ultra, "chatgpt": (codex, "chatgpt: read" + " (full)" * (not codex))}
+                if stopped:
+                    room.stopped[name] = time.time() + 3600
+                found = self.script.decide(name, room, stopped)
                 self.assertEqual(found[:2], (target, due), found[2])
+
+    def test_team(self):
+        soon, late = time.time() + 600, time.time() + 3600
+        self.check((
+            ("team", ROOM, ROOM, True, False, None, False),
+            ("team", reading(94), ROOM, True, False, None, False),
+            ("team", reading(95), ROOM, True, False, "ultra", True),
+            ("team", reading(95), reading(90), True, False, "chatgpt", True),  # The reserve of ultra.
+            ("team", FULL, FULL, False, False, None, False),
+            ("team", FULL, None, True, False, None, False),      # An unknown limit is no proof.
+            ("team", FULL, None, True, True, "chatgpt", True),   # A stop is, so the work goes on.
+            ("team", None, ROOM, True, False, None, False),
+            ("team", None, ROOM, True, True, "ultra", True),
+            ("team", None, None, True, True, "chatgpt", True),
+            ("team", reading(10, 95, late), ROOM, True, False, "ultra", True),
+            ("team", reading(10, 99, soon), ROOM, True, False, None, False),  # It resets soon, and it still works.
+            ("team", reading(10, 100, soon), FULL, True, True, "chatgpt", True),
+        ))
 
     def test_ultra(self):
         self.check((
-            ("ultra", ROOM, ROOM, True, False, None, False),
-            ("ultra", ROOM, FULL, True, True, None, False),     # It stopped for another reason.
-            ("ultra", NEARLY, ROOM, True, False, None, False),  # It uses the last percent of the week.
-            ("ultra", NEARLY, ROOM, True, True, "team", True),
-            ("ultra", FULL, ROOM, True, False, "team", True),
+            ("ultra", ROOM, ROOM, True, False, "team", False),
+            ("ultra", ROOM, reading(90), True, False, "team", True),
+            ("ultra", reading(85), reading(89), True, False, None, False),  # Team has room, but not clear room.
+            ("ultra", reading(94), FULL, True, False, "team", True),
             ("ultra", FULL, FULL, True, False, "chatgpt", True),
-            ("ultra", FULL, NEARLY, True, False, "chatgpt", True),
-            ("ultra", FULL, FULL, False, False, None, False),
             ("ultra", FULL, FULL, False, True, None, False),
-            ("ultra", FULL, None, True, False, None, False),
             ("ultra", None, ROOM, True, False, None, False),
-            ("ultra", None, ROOM, True, True, "team", True),
-            ("ultra", None, FULL, True, True, "chatgpt", True),
-            ("ultra", None, None, True, True, None, False),
-        ))
-
-    def test_ultra_with_a_full_5_hour_window(self):
-        self.check((
-            ("ultra", reading(10, 99, 1000 + 3600), ROOM, True, False, "team", True),
-            ("ultra", reading(10, 99, 1000 + 600), ROOM, True, False, None, False),  # It resets soon.
-        ))
-
-    def test_team(self):
-        self.check((
-            ("team", ROOM, ROOM, True, False, "ultra", False),
-            ("team", ROOM, FULL, True, True, "ultra", False),
-            ("team", NEARLY, ROOM, True, False, None, False),
-            ("team", NEARLY, FULL, True, False, "ultra", True),
-            ("team", FULL, ROOM, True, False, None, False),
-            ("team", FULL, FULL, True, False, "chatgpt", True),
-            ("team", FULL, FULL, False, False, None, False),
-            ("team", FULL, None, True, True, "chatgpt", True),
-            ("team", None, FULL, True, True, None, False),
-            ("team", None, None, True, False, None, False),
         ))
 
     def test_chatgpt(self):
         self.check((
-            ("chatgpt", ROOM, ROOM, True, False, "ultra", False),
-            ("chatgpt", FULL, ROOM, True, False, "team", False),
-            ("chatgpt", None, ROOM, True, False, "team", False),
+            ("chatgpt", ROOM, ROOM, True, False, "team", False),
+            ("chatgpt", FULL, ROOM, True, False, "ultra", False),
             ("chatgpt", NEARLY, NEARLY, True, False, None, False),
-            ("chatgpt", FULL, FULL, False, True, None, False),
             ("chatgpt", None, None, True, False, None, False),
+            ("chatgpt", FULL, ROOM, False, False, "ultra", True),
+            ("chatgpt", FULL, FULL, False, False, "team", True),  # Only ChatGPT takes paid credits.
         ))
 
 
@@ -112,6 +107,7 @@ class Orchestrator(ScratchHome):
         (self.stubs / "herdr-claude-usage").symlink_to(self.home / "herdr/bin/herdr-claude-usage")
         for name in ("claude", "codex", "hc", "systemctl"):
             self.stub(name, "exit 1")
+        self.stub_rpc()
         self.usage(ROOM, ROOM)
         self.phillip_wrote(datetime.now(timezone.utc))
 
@@ -121,19 +117,20 @@ class Orchestrator(ScratchHome):
             db.execute("insert into orchestration_v2_projection_messages values ('typed', 'me', 'r', 'user', ?, ?)",
                        (when.isoformat(), json.dumps({"text": "x", "createdBy": "user", "creationSource": "web"})))
 
-    def usage(self, ultra, team):
-        for name, usage in (("ultra", ultra), ("team", team)):
+    def usage(self, team, ultra):
+        for name, usage in (("team", team), ("ultra", ultra)):
             self.write(self.home / f".cache/herdr/claude-usage-{name}.json", json.dumps({"at": time.time(), "usage": usage}))
 
     def codex(self, used):
         answer = {"id": 1, "result": {"ordinaryUsageAllowed": True, "rateLimits": {"primary": {"usedPercent": used}}}}
         self.stub("codex", f"echo '{json.dumps(answer)}'; cat >/dev/null")
 
-    def me(self, *workers, login="ultra", status="idle", quiet=600):
+    def me(self, *workers, login="team", status="idle", quiet=600):
         self.thread_file.write_text("me\n")
         updated = datetime.fromtimestamp(time.time() - quiet, timezone.utc).isoformat().replace("+00:00", "Z")
         self.threads({"threadId": "me", "projectId": "p-me", "createdBy": "user", "status": status,
-                      "providerInstanceId": INSTANCES[login], "updatedAt": updated}, *workers)
+                      "providerInstanceId": INSTANCES[login], "updatedAt": updated},
+                     *({"providerInstanceId": "claude_team", **worker} for worker in workers))
 
     def run_it(self, *args, exit_code=0):
         """Run the script. Return its output and each change that it made with t3."""
@@ -165,7 +162,7 @@ class Orchestrator(ScratchHome):
         self.assertIn("link-new", output)
         (call,) = calls
         self.assertEqual(call[0], str(self.folder))
-        self.assertEqual(call[2:], ["--title", "Orchestrator", "--provider", "claudeAgent", "--model", "claude-opus-5-6",
+        self.assertEqual(call[2:], ["--title", "Orchestrator", "--provider", "claude_team", "--model", "claude-opus-5-6",
                                     "--option", "effort=medium"])
         output, calls = self.run_it()
         self.assertIn("already exists: link-new", output)
@@ -251,7 +248,7 @@ class Orchestrator(ScratchHome):
         self.assertEqual(self.watch(), [])
 
     def test_a_better_login_waits_until_phillip_writes(self):
-        self.me(login="team")
+        self.me(login="ultra")
         self.phillip_wrote(datetime(2026, 1, 1, tzinfo=timezone.utc))
         self.assertEqual(self.watch(), [])
         self.usage(ROOM, FULL)  # A full login does not wait.
@@ -289,13 +286,13 @@ class Orchestrator(ScratchHome):
         self.assertIn("The worker w1", report[1])
         self.assertIn("--provider", failed_move)
         (self.home / "t3-fails").unlink()
-        self.check_move(self.watch(), "claude_team", handoff=True)
+        self.check_move(self.watch(), "claudeAgent", handoff=True)
 
     def test_a_report_does_not_go_to_a_session_that_moves(self):
         self.me({"threadId": "w1", "status": "failed"}, status="failed")
         self.usage(NEARLY, ROOM)
-        self.check_move(self.watch(), "claude_team", handoff=False)
-        self.me({"threadId": "w1", "status": "failed"}, login="team", status="running")
+        self.check_move(self.watch(), "claudeAgent", handoff=False)
+        self.me({"threadId": "w1", "status": "failed"}, login="ultra", status="running")
         (call,) = self.watch()
         self.assertIn("[T3 watch] The worker w1", call[1])
 
@@ -310,13 +307,13 @@ class Orchestrator(ScratchHome):
         self.me(quiet=0)
         (question,) = self.watch()
         self.assertIn(f"Write {self.handoff} now", question[1])
-        self.assertIn("Admins of the Team organization", question[1])
+        self.assertNotIn("Admins", question[1])
         self.assertEqual(self.watch(), [])  # The old file does not count.
         self.handoff.write_text("new\n")
         self.me(status="running")
         self.assertEqual(self.watch(), [])
         self.me()
-        self.check_move(self.watch(), "claude_team", handoff=True)
+        self.check_move(self.watch(), "claudeAgent", handoff=True)
         self.assertNotIn("asked", json.loads(self.state.read_text()))
 
     def test_move_without_a_handoff_after_15_minutes(self):
@@ -328,13 +325,13 @@ class Orchestrator(ScratchHome):
         self.age_the_question(14 * 60)
         self.assertEqual(self.watch(), [])
         self.age_the_question(2 * 60)
-        self.check_move(self.watch(), "claude_team", handoff=False)
+        self.check_move(self.watch(), "claudeAgent", handoff=False)
 
     def test_stopped_session_moves_at_once(self):
         self.usage(NEARLY, ROOM)
         self.handoff.write_text("old\n")
         self.me(status="failed")
-        self.check_move(self.watch(), "claude_team", handoff=False)
+        self.check_move(self.watch(), "claudeAgent", handoff=False)
 
     def test_session_that_stops_after_its_handoff_keeps_it(self):
         self.usage(FULL, ROOM)
@@ -342,15 +339,15 @@ class Orchestrator(ScratchHome):
         self.assertEqual(len(self.watch()), 1)
         self.handoff.write_text("new\n")
         self.me(status="failed")
-        self.check_move(self.watch(), "claude_team", handoff=True)
+        self.check_move(self.watch(), "claudeAgent", handoff=True)
 
     def test_goes_back_only_when_quiet(self):
-        self.me(login="team", quiet=60)
+        self.me(login="ultra", quiet=60)
         self.assertEqual(self.watch(), [])
-        self.me(login="team")
+        self.me(login="ultra")
         (question,) = self.watch()
-        self.assertIn("You move to the login ultra", question[1])
-        self.assertNotIn("Admins", question[1])
+        self.assertIn("You move to the login team", question[1])
+        self.assertIn("Admins of the Team organization", question[1])
         self.usage(FULL, ROOM)  # The reason is gone, so it stays.
         self.assertEqual(self.watch(), [])
         self.assertNotIn("asked", json.loads(self.state.read_text()))
@@ -363,19 +360,86 @@ class Orchestrator(ScratchHome):
         self.codex(20)
         self.check_move(self.watch(), "codex", handoff=False)
 
+    def test_a_limit_takes_no_message_away(self):
+        """The reset is near, and Phillip waits for an answer. The move comes at once, and the messages go along."""
+        instance = INSTANCES["team"]
+        self.usage(reading(17, 100, time.time() + 600), FULL)
+        self.codex(20)
+        self.run_of("me", 1, "failed", instance, "Report of fix.", reset=10)
+        self.run_of("me", 2, "failed", instance, "What is open?", reset=10, minutes=2, createdBy="user", creationSource="web")
+        self.run_of("me", 3, "queued", instance, "Report of shop.", minutes=1)
+        self.me(status="failed")
+        configure, send = self.watch()
+        self.assertEqual(configure[2], "codex")
+        for part in ("Report of fix.", "From Phillip", "What is open?", "Report of shop."):
+            self.assertIn(part, send[2])
+        self.assertEqual(self.rpc_calls(), [("queued-run.cancel", "me-3")])
+
+    def test_what_phillip_typed_on_ultra_does_not_go_to_team(self):
+        self.usage(ROOM, FULL)
+        self.run_of("me", 1, "failed", "claudeAgent", "A private question", reset=60, createdBy="user", creationSource="web")
+        self.run_of("me", 2, "failed", "claudeAgent", "Report of fix.", reset=60)
+        self.me(login="ultra", status="failed")
+        text = self.watch()[1][2]
+        self.assertIn("Report of fix.", text)
+        self.assertNotIn("A private question", text)
+        self.assertIn("Phillip wrote 1 messages that got no answer", text)
+
+    def test_after_the_reset_it_continues(self):
+        for ago, calls in ((5, 0), (15, 1)):
+            self.run_of("me", ago, "failed", "claude_team", f"Report {ago}.", reset=-ago, minutes=30)
+            self.me(status="failed")
+            sent = self.watch()
+            self.assertEqual(len(sent), calls)
+            if not calls:
+                with sqlite3.connect(self.home / ".t3/userdata/statev2.sqlite") as db:
+                    db.execute("delete from orchestration_v2_projection_runs")
+        self.assertIn("Report 15.", sent[0][1])
+
+    def test_a_limit_is_no_broken_check(self):
+        """29 Dec 2026: the full login of `routines` settled its thread and woke the orchestrator, again and again."""
+        routines = {"threadId": "r", "title": "routines", "createdBy": "user", "status": "failed"}
+        for thread in ("r", "w1", "w2"):
+            self.run_of(thread, 1, "failed", "claude_team", reset=20)
+        self.run_of("w2", 2, "completed", "claude_team", "", minutes=5)  # A notice without work.
+        self.me(routines, {"threadId": "w1", "status": "failed"}, {"threadId": "w2", "status": "completed"})
+        self.state.write_text(json.dumps({"silent": {}}))
+        self.t3_calls()
+        self.run_script(T3 / "bin/t3-orchestrator", "--watch")
+        self.assertEqual(self.t3_calls("settle", "send"), [])
+
+    def test_a_stop_that_nobody_moves_is_reported(self):
+        for thread in ("w1", "w2"):
+            self.run_of(thread, 1, "failed", "claude_team", reset=200, minutes=40)
+        self.write(self.folder / "t3-takeover.json", '{"waits": {"w2": "w2-1"}}')  # It waits for a reset, as it must.
+        self.me({"threadId": "w1", "status": "failed"}, {"threadId": "w2", "status": "failed"})
+        (call,) = self.watch()
+        self.assertIn("A full login stopped the worker w1 (w1) more than 30 minutes ago", call[1])
+        self.assertEqual(self.watch(), [])
+
+    def test_no_paid_credits(self):
+        """At a full ChatGPT plan, the move does not wait for a handoff or for the end of the turn."""
+        self.usage(FULL, FULL)
+        self.codex(97)
+        self.run_of("me", 1, "running", "codex", "Report of fix.")
+        self.thread_file.write_text("me\n")
+        self.me(login="chatgpt", status="idle")
+        configure, send = self.watch()
+        self.assertEqual(configure[2], "claude_team")
+
     def test_forced_move(self):
         self.me(status="running")
-        self.assertEqual(self.run_it("--to", "team")[1], [])
+        self.assertEqual(self.run_it("--to", "ultra")[1], [])
         self.me()
         self.assertEqual(len(self.watch()), 1)
         self.handoff.write_text("new\n")
-        self.check_move(self.watch(), "claude_team", handoff=True)
-        self.me(login="team", quiet=0)
+        self.check_move(self.watch(), "claudeAgent", handoff=True)
+        self.me(login="ultra", quiet=0)
         self.assertEqual(self.watch(), [])
 
     def test_forced_move_to_the_same_login(self):
         self.me()
-        self.assertEqual(self.run_it("--to", "ultra")[1], [])
+        self.assertEqual(self.run_it("--to", "team")[1], [])
         self.assertEqual(self.watch(), [])
 
     def test_interrupted_move_goes_on(self):
@@ -397,5 +461,5 @@ class Orchestrator(ScratchHome):
         output, calls = self.run_it("--dry-run")
         self.assertEqual(calls, [])
         self.assertIn("The worker w1", output)
-        self.assertIn("on ultra, failed: move to team", output)
+        self.assertIn("on team, failed: move to ultra", output)
         self.assertEqual(files(), before)

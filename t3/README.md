@@ -22,7 +22,7 @@ The setup has two machines:
 | `orchestrator-skill.md` | The skill `t3-orchestrator`. It replaces the Herdr commands of the `orchestrator` skill with T3 tools. |
 | `bin/t3-worker` | Checks a new worker, picks its login, creates its worktree, and prints the JSON for `t3_thread_launch`. It does not start the worker. |
 | `bin/t3-orchestrator` | Starts the orchestrator thread. With `--watch`, it reports stuck workers and moves the orchestrator to another login. |
-| `bin/t3-takeover` | Moves a worker to another login when its own is full. |
+| `bin/t3-takeover` | Moves a worker to another login when its own is full, and back when there is room. See "Limits". |
 | `bin/t3-backup` | Backs up the threads, timers, and settings of T3 Code once a day. |
 | `routines.md` | The rules for the worker `routines` and each other standing worker that a timer starts. |
 | `bin/t3-timers` | Makes the scheduled tasks equal to `timers.md`, starts the worker `routines`, and reports a timer without a result. |
@@ -36,50 +36,61 @@ The setup has two machines:
 | `bin/t3-worktree-setup` | Copies the ignored env files into a worktree that T3 Code creates, and runs the setup hook of the repo. |
 | `cleanup.md` | The changes to the Herdr cleanup procedure. The cleanup worker reads it. |
 | `lib/` | The connection of the scripts in `bin/` to T3 Code. `rpc.mjs` needs Node 22 or later. |
-| `systemd/` | Three timers. One runs `t3-timers`, `t3-note --send`, `t3-takeover --auto`, `t3-inbox --pass-on`, and `t3-orchestrator --watch` every five minutes. Another runs `t3-backup` once a day. The third runs `t3-openai-watch` every hour. `install` copies it on the desktop only. |
+| `systemd/` | Three timers. One runs `t3-takeover --auto`, `t3-timers`, `t3-note --send`, `t3-inbox --pass-on`, and `t3-orchestrator --watch` every five minutes. Another runs `t3-backup` once a day. The third runs `t3-openai-watch` every hour. `install` copies it on the desktop only. |
 | `tests/` | The tests. They use temporary home folders and stand-in commands. |
 
 ## Logins
 
 | Login | Provider instance | Folder | Use |
 |---|---|---|---|
-| Claude Team | `claude_team` | `~/.claude-team` | The default for new threads, and the first choice for workers |
-| Claude Ultra | `claudeAgent` | `~/.claude-work` | The first choice for the orchestrator, the fallback for workers, and each task that needs Chrome |
-| ChatGPT | `codex` | `~/.codex-work` if it exists, else `~/.codex` | Workers with `--agent codex`, and the orchestrator when both Claude logins are full |
+| Claude Team | `claude_team` | `~/.claude-team` | The first choice for the orchestrator, each worker, and new threads |
+| Claude Ultra | `claudeAgent` | `~/.claude-work` | When Team is full, and for each task that needs Chrome or Google Calendar |
+| ChatGPT | `codex` | `~/.codex-work` if it exists, else `~/.codex` | When both Claude logins are full, and for workers with `--agent codex` |
 
-- `t3-worker` asks `herdr-claude-usage` which Claude login has room. If no login has room, it stops.
+- `t3-worker` asks `herdr-claude-usage` which Claude login has room. If none has room, it uses ChatGPT. If that plan is full too, it stops.
 - `t3-worker` refuses a Codex worker when the ChatGPT plan is full, because Codex then takes paid credits.
 - `install` never reads or copies a login. You sign in to each one yourself.
 
 ### Limits
 
-`t3-orchestrator --watch` moves the orchestrator between the logins. It uses the limit rules of Herdr:
+Everyone uses the logins in the order Claude Team, Claude Ultra, ChatGPT. `herdr/lib/usage.py` owns these numbers:
 
-- From Claude Ultra, it moves to Claude Team at 98% of the week or of the 5-hour window. A window that resets in less
-  than 30 minutes does not count.
-- If both Claude logins are full, it moves to ChatGPT. It does this only when the plan of ChatGPT has room.
-- When Claude Ultra has room again and the orchestrator is quiet for five minutes, it moves back. From ChatGPT, it
-  also moves to Claude Team when only that login has room.
-- If it cannot read a limit, it does not count that login as full.
+| Rule | Claude Team | Claude Ultra | ChatGPT |
+|---|---|---|---|
+| New work starts here, while the week is under | 95% | 90% | 95% |
+| New work starts here, while the 5-hour window is under | 90% | 90% | 95% |
+| The orchestrator leaves, when the week or the 5-hour window reaches | 95%, 95% | 90%, 95% | 95%, 95% |
+| Work comes back here, when the week and the 5-hour window are under | 85%, 70% | 80%, 70% | |
 
-A move keeps the thread, but it starts a new session. The orchestrator first writes `t3-login-handoff.md`, and the new
-session reads it. After 15 minutes without that file, the move continues without it. A session that stopped at its limit
-moves at once.
+The last 10% of the week of Claude Ultra is for tasks that only this login can do: Claude in Chrome and Google Calendar.
+Start such a worker with `--chrome` or `--profile ultra`. It keeps its login.
 
-- To see the next action without a change, run `t3-orchestrator --dry-run`.
-- To move by hand, run `t3-orchestrator --to team`. The timer completes the move after the handoff. If Claude Ultra
-  has room, the timer later moves the orchestrator back.
+A timer runs `t3-takeover --auto` for the workers and `t3-orchestrator --watch` for the orchestrator every five minutes:
 
-The watch also reports each worker once that waits for an answer, failed, or ended without a report. Only the first kind goes
-to the orchestrator. The worker `routines` gets the others. The watch ignores threads that you started by hand.
+| When | What happens |
+|---|---|
+| A limit stopped a worker | It moves to the first login with room, also when the reset is near. Its unanswered messages go along. |
+| A limit stopped a worker that needs Claude Ultra | It waits for the reset. The digest says until when. |
+| A login is over its limit for new work | The workers that `timers.md` names leave it before they stop, because each of their runs is a fresh session. Other workers stay until a limit stops them. |
+| A better login has clear room again | Each worker that was quiet for five minutes writes its handoff, then moves. A worker in a turn or with a background task waits. |
+| The ChatGPT plan is full | Each worker leaves it at once, also in a turn, because Codex then takes paid credits. With no other login free, it waits on Claude Team. |
+| All three logins are full | The orchestrator gets one message with the time of the next reset. |
+| The orchestrator reaches a limit | It writes `t3-login-handoff.md`, then moves. After 15 minutes, it moves without that file. It stays when its 5-hour window resets in less than 30 minutes. |
+| A limit stopped the orchestrator | It moves at once, with the messages that it did not answer. What you typed on another login does not go to Claude Team. You get one line about it. |
 
-`t3-takeover --auto` moves the workers. When a worker failed and its login is full, it moves to Claude Team, then Claude
-Ultra, then ChatGPT, in the first one with room. A worker that moved to ChatGPT comes back when a Claude login has room.
-The worker keeps its thread and folder. It starts a new session from its brief and handoff.
+- A move keeps the thread, its name, and its folder. It starts a new session, because the conversation of one organization
+  must not go to another.
+- A stop at a limit is not a fault, so the watch sends nothing about it. If `t3-takeover` did not move the worker within 30
+  minutes, `routines` gets one message.
+- T3 Code continues a stopped thread after the reset. If it does not do so within 10 minutes, the scripts do it.
+- `t3-takeover` also moves the workers on the laptop. The desktop decides, and the laptop does the move.
+- If a script cannot read a limit, it does not count that login as full.
 
-- To move one worker by hand, run `t3-takeover <name> --to team`.
-- If no login has room, T3 Code continues the worker after the reset.
-- If the ChatGPT plan is full while a Codex worker runs, `routines` gets a message to interrupt it.
+To see the next action without a change, run `t3-takeover --dry-run` or `t3-orchestrator --dry-run`. To move by hand, run
+`t3-takeover <name> --to ultra` or `t3-orchestrator --to ultra`. If a better login has clear room, the timer moves it back later.
+
+The watch also reports each worker once that waits for an answer, failed for another reason, or ended without a report. The
+worker `routines` gets these reports. The watch ignores threads that you started by hand.
 
 ### Claude in Chrome
 
@@ -109,7 +120,7 @@ Do these steps on the desktop:
 1. Add each clone as a project: `t3 project add ~/Git/<repo>`.
 2. Add the folder for workers without a repository: `t3 project add ~/.herdr/reports`.
 3. Add the folder of the orchestrator: `t3 project add ~/.herdr/orchestrator`.
-4. Run `t3-orchestrator`. It starts the orchestrator thread on Claude Ultra and prints its link. A second run
+4. Run `t3-orchestrator`. It starts the orchestrator thread on Claude Team and prints its link. A second run
    only prints the link.
 5. Start the timers: `systemctl --user enable --now t3-orchestrator.timer t3-backup.timer t3-openai-watch.timer`.
 

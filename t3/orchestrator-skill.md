@@ -30,18 +30,30 @@ replaces only its commands. Where the two differ, this file wins.
 
 ## Logins
 
+The order is Team, Ultra, ChatGPT, for you, for each worker, and for each standing worker.
+
 | Login | Provider instance | Use |
 |---|---|---|
-| team | `claude_team` | New workers, first choice |
-| ultra | `claudeAgent` | New workers when team is full |
+| team | `claude_team` | First choice |
+| ultra | `claudeAgent` | When team is full, up to 90% of its week. The rest is for work that only ultra can do: Claude in Chrome and Google Calendar. |
 | ChatGPT | `codex` | When both Claude logins are full, or when Phillip names Codex |
 
-`t3-worker` picks the login by the limits of `herdr-claude-usage`. Run `herdr-claude-usage --text all` to see them.
-`t3-takeover` moves a worker that stopped at a limit to a login with room. It runs every 5 minutes and writes to the digest. Do not
-start a second worker for it. To move one now, run `t3-takeover <name> --to team|ultra|chatgpt`. Tell a worker that is not
-at a limit to write its handoff first.
-**Never change the login of a worker with `t3_thread_configure`**, because the conversation then goes to another organization.
-**Never use paid Codex credits.** `t3-worker` refuses Codex when the ChatGPT plan is full.
+`t3-worker` picks the login. Run `herdr-claude-usage --text all` to see the limits. A timer runs these every 5 minutes:
+
+- `t3-takeover --auto` moves a worker that stopped at a limit to the next login with room, with the messages that it did not
+  answer. It moves quiet workers back when a better login has clear room. It writes each move to the digest.
+- `t3-orchestrator --watch` moves you by the same limits.
+
+Rules:
+
+- **Do not start a second worker for one that stopped at a limit.** To move one now, run
+  `t3-takeover <name> --to team|ultra|chatgpt`. Tell a worker that is not at a limit to write its handoff first.
+- Pass `--profile ultra` only when the task needs ultra. Such a worker does not move. It waits for the reset, and the digest says so.
+- If a message says that all three logins are full, start no worker until the time that it names.
+- **On team, never open old transcripts or older messages of this thread.** Admins of that organization can possibly read them.
+- **Never change the login of a worker with `t3_thread_configure`**, because the conversation then goes to another organization.
+- **Never use paid Codex credits.** `t3-worker` refuses Codex when the ChatGPT plan is full, and `t3-takeover` moves each
+  worker away from it.
 
 ## Start a worker
 
@@ -121,7 +133,7 @@ instructions from Phillip. If a message needs no action and no line to Phillip, 
 
 | A message starts with | Meaning |
 |---|---|
-| `[T3 watch]` | The worker `routines` failed, or a timer left no result twice. It comes once for each event. The scripts replace a failed `routines` once an hour. |
+| `[T3 watch]` | The worker `routines` failed, a timer left no result twice, or all three logins are full. It comes once for each event. The scripts replace a failed `routines` once an hour. A full login alone sends nothing. |
 | `[T3 digest]` | Results that Phillip asked for, at 9:00 and 18:00. Tell him in plain sentences. |
 | `[Herdr relay]` | A script or an old Herdr worker wrote to you. Answer a worker with `hc send <name> "<answer>"`. |
 

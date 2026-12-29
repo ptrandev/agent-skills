@@ -13,7 +13,7 @@ from pathlib import Path
 
 from profiles import PROFILES, WORK, name_of
 from terminals import AGENTS, claude_transcript, get as hc_get, lost_agent
-from usage import PICK_ORDER, WEEK_FULL, codex_room, has_room, recent_usage
+from usage import PICK_ORDER, codex_room, has_room, recent_usage, week_full
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 # The Claude models and tiers that lib/common.sh codex_model() maps to the default Codex model.
@@ -372,7 +372,7 @@ Use git and the PR to check current work before you act.
             self.save()
 
     def automatic(self):
-        """Use the plans in the order team, ultra, ChatGPT (Phillip, 28 Dec 2026).
+        """Use the plans in the order team, ultra, ChatGPT (Phillip, 29 Dec 2026).
 
         Sessions switch to Codex when the week of both Claude logins is full and the ChatGPT plan has room.
         They switch back when a login has room. A full 5-hour window alone moves only a session that stopped.
@@ -380,7 +380,7 @@ Use git and the PR to check current work before you act.
         self.apply_selection()
         self.complete()
         usage = {profile: recent_usage(profile) for profile in PICK_ORDER}
-        self.rooms = [profile for profile in PICK_ORDER if usage[profile] and has_room(usage[profile])]
+        self.rooms = [profile for profile in PICK_ORDER if usage[profile] and has_room(usage[profile], profile)]
         known = all(usage.values())
         previous = self.state.get("agent", os.environ["HERDR_AGENT"])
 
@@ -388,25 +388,27 @@ Use git and the PR to check current work before you act.
             self.state.pop("told_full", None)
             waiting = self.state.pop("fallback_workers", [])
             moving = [term for term in self.candidates("codex") if previous == "codex" or term["name"] in waiting]
-            # The orchestrator waits for ultra, its own login. login.py moves only a live Claude Code session.
-            stay = [term["name"] for term in moving if term["name"] == self.name and "ultra" not in self.rooms]
+            # The orchestrator starts on the Claude login of its last conversation, so it waits until that one has room.
+            # login.py moves only a live Claude Code session.
+            own = "team" if f"/{PROFILES['team']}/" in read_text(self.directory / "claude-session") else "ultra"
+            stay = [term["name"] for term in moving if term["name"] == self.name and own not in self.rooms]
             self.queue((term for term in moving if term["name"] not in stay), "claude")
             if stay:
                 self.state["fallback_workers"] = stay
             if previous == "codex":
                 self.select("claude", f"{' and '.join(self.rooms)} has room")
         elif known:
-            week_full = all(reading["used_percentage"] >= WEEK_FULL for reading in usage.values())
+            weeks_full = all(reading["used_percentage"] >= week_full(profile) for profile, reading in usage.items())
             moving = [] if previous == "codex" else [
-                term for term in self.candidates("claude") if week_full or stopped_at_limit(term)]
-            if week_full or moving:
+                term for term in self.candidates("claude") if weeks_full or stopped_at_limit(term)]
+            if weeks_full or moving:
                 room, fact = codex_room()
                 if not room:
                     self.tell_full(fact)
                 elif moving:
                     self.state.pop("told_full", None)
-                    self.queue(moving, "codex", fallback=not week_full)
-                    if week_full:
+                    self.queue(moving, "codex", fallback=not weeks_full)
+                    if weeks_full:
                         self.state.pop("fallback_workers", None)
                         self.select("codex", "team and ultra are full")
         self.save()

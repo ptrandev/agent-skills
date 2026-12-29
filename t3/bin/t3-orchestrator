@@ -4,11 +4,12 @@
   t3-orchestrator                          start it, or print it when it already exists
   t3-orchestrator --watch                  what the timer runs every 5 minutes: report stuck workers, move the login
   t3-orchestrator --dry-run                print what --watch does now, and change nothing
-  t3-orchestrator --to ultra|team|chatgpt  move it to that login after its handoff
+  t3-orchestrator --to team|ultra|chatgpt  move it to that login after its handoff
 
-The limits and the order of the logins are those of herdr-orchestrator-login: ultra, then team, then ChatGPT, and
-back when a login has room. A move keeps the thread, so its id, timers, and workers stay. It starts a new session from
-a handoff, because the conversation of ultra must not go to the Team organization.
+The order of the logins is team, then ultra, then ChatGPT, and back when a better login has clear room. herdr/lib/usage.py
+has the limits. A move keeps the thread, so its id, timers, and workers stay. It starts a new session from a handoff,
+because the conversation of one organization must not go to another. A session that a limit stopped cannot write one, so
+it moves at once, and the messages that it did not answer go along.
 """
 
 import argparse
@@ -24,14 +25,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
 from inbox import phillip_is_away  # noqa: E402
-from threads import (ORCHESTRATOR, ROUTINES, THREAD_FILE, active, active_on, limits, projects, show, t3,  # noqa: E402
+from logins import (BUSY, INSTANCES, ORDER, RESUME, Room, end_runs, is_over, load as takeover_state, login_of,  # noqa: E402
+                    messages_of, quoted, with_stops)
+from threads import (ORCHESTRATOR, ROUTINES, THREAD_FILE, active, active_on, projects, show, t3,  # noqa: E402
                      tell_routines, wrote_since_its_run)
 
-LOGINS = {
-    "ultra": ("claudeAgent", "claude-opus-5-6", "effort"),
-    "team": ("claude_team", "claude-opus-5-6", "effort"),
-    "chatgpt": ("codex", "gpt-6.2-sol", "reasoningEffort"),
-}
+MODELS = {"team": ("claude-opus-5-6", "effort"), "ultra": ("claude-opus-5-6", "effort"), "chatgpt": ("gpt-6.2-sol", "reasoningEffort")}
 STATE_FILE = ORCHESTRATOR / "t3-state.json"
 HANDOFF = ORCHESTRATOR / "t3-login-handoff.md"
 FAILED = ("failed", "interrupted", "cancelled")
@@ -39,31 +38,28 @@ SILENT = 10 * 60     # A worker that ended its turn this long ago without a mess
 QUIET = 5 * 60       # It is idle for this long before it goes back to a better login.
 REPLACE = 3600       # The worker `routines` gets a new thread at most this often.
 LAST_WAIT = 15 * 60  # Then a move no longer waits for the handoff.
+LIMIT_WAIT = 30 * 60  # t3-takeover moves a worker that a limit stopped. After this time, it did not, so somebody must look.
 START = "Your session started. Load the skill t3-orchestrator. Read ledger.md, or only its end when it is long. " \
     "Compare timers.md with your scheduled tasks."
 
 
 def options(name):
-    instance, model, effort = LOGINS[name]
-    return ["--provider", instance, "--model", model, "--option", f"{effort}=medium"]
+    model, effort = MODELS[name]
+    return ["--provider", INSTANCES[name], "--model", model, "--option", f"{effort}=medium"]
 
 
-def decide(name, ultra, team, chatgpt, stopped, now, login, usage):
+def decide(name, room, stopped):
     """Return (the login to move to or None, True when the move does not wait for quiet, the reason)."""
-    if name == "chatgpt":
-        for better, reading in (("ultra", ultra), ("team", team)):
-            if reading and usage.has_room(reading):
-                return better, False, f"{better} has room again"
-        return None, False, "no Claude login has room"
-    target, due, reason = login.decide(name, ultra, team, stopped, now)
-    if target:
-        return target, due, reason
-    mine, other = (ultra, team) if name == "ultra" else (team, ultra)
-    full = (mine and login.is_full(mine, now)) or (stopped and not (mine and usage.has_room(mine)))
-    # An unknown limit of the other login is not proof that it is full.
-    if full and other and not usage.has_room(other) and chatgpt():
-        return "chatgpt", True, "both Claude logins are full"
-    return None, False, reason
+    if stopped or room.must_leave(name):
+        # A stop is proof. Without one, a login whose limit cannot be read is not passed over.
+        if target := room.next(name, sure=not stopped):
+            return target, True, f"{name} is full"
+        if name == "chatgpt" and room.full(name):
+            return "team", True, "the ChatGPT plan is full, and only a Claude login stops without paid credits"
+        return None, False, f"{name} is full, and no other login has room"
+    if target := room.better(name):
+        return target, False, f"{target} has room again"
+    return None, False, f"no better login than {name} has clear room"
 
 
 def load():
@@ -92,7 +88,7 @@ def report_workers(me, state, dry):
     """Report each event of a worker once, to the worker `routines`. When `routines` itself fails, settle its thread, so
     that t3-timers starts a new one, and tell the orchestrator."""
     known, now = state.get("reported", []), []
-    here = active()
+    here, moves = with_stops(active()), takeover_state()
     routines = [thread["threadId"] for thread in here if thread["title"] == ROUTINES]
 
     def ours(thread):
@@ -108,12 +104,18 @@ def report_workers(me, state, dry):
             tell_routines(here, text)
 
     for thread in [*here, *active_on("laptop")]:
-        waits = thread["waitingForInput"]
-        if not ours(thread) or (not waits and thread["status"] not in FAILED):
+        waits, stop = thread["waitingForInput"], thread.get("stop")
+        if not ours(thread) or (not waits and not stop and thread["status"] not in FAILED):
             continue
-        key = f"{thread['threadId']} {thread['latestRunId']} {'waits' if waits else thread['status']}"
+        if stop and (thread["status"] in BUSY or thread["threadId"] in moves.get("waits", {}) or time.time() - stop["at"] < LIMIT_WAIT):
+            continue  # A full login is no fault of the worker. t3-takeover moves it, or it waits for the reset.
+        key = f"{thread['threadId']} {thread['latestRunId']} {'waits' if waits else 'limit' if stop else thread['status']}"
         now.append(key)
         if key in known:
+            continue
+        if stop and not waits:
+            tell(f"[T3 watch] A full login stopped the worker {thread['title']} ({thread['threadId']}) more than 30 minutes ago, and "
+                 "t3-takeover did not move it. Run `t3-takeover --auto` and repair its error.", thread["threadId"] in routines)
             continue
         what = "waits for an answer" if waits else f"has the status {thread['status']}"
         text = f"[T3 watch] The worker {thread['title']} ({thread['threadId']}) {what}."
@@ -133,7 +135,7 @@ def report_workers(me, state, dry):
     for thread in here:
         updated = datetime.fromisoformat(thread["updatedAt"].replace("Z", "+00:00")).timestamp()
         # t3-timers looks after the worker `routines`: each timer must leave a line in the digest.
-        if (ours(thread) and thread["threadId"] not in routines and thread["status"] == "completed"
+        if (ours(thread) and thread["threadId"] not in routines and thread["status"] == "completed" and not thread["stop"]
                 and time.time() - updated > SILENT and not wrote_since_its_run(thread, me, *routines)):
             silent[thread["threadId"]] = thread["latestRunId"]
     new = [f"{thread['title']} ({thread['threadId']})" for thread in here if thread["threadId"] in silent
@@ -164,14 +166,34 @@ def rules_for(name):
         f"{memory}/MEMORY.md and each file that it lists."
 
 
-def move(me, target, reason, state):
+def open_messages(runs, source, target):
+    """What the old session did not answer. What Phillip typed on another login does not go to the Team organization."""
+    messages = messages_of(runs)
+    hidden = [message for message in messages if message["typed"] and target == "team" != source]
+    text = quoted([message for message in messages if message not in hidden])
+    if hidden:
+        text += f"\n\nPhillip wrote {len(hidden)} messages that got no answer. They stay on the old login, because admins of the Team " \
+            "organization can possibly read this session. Tell him so in one line, and ask him to send again what he still needs."
+    return text
+
+
+def move(me, source, target, reason, state, runs):
     # If the fresh start fails after the change of the login, the next run repeats it. A message in between must not
-    # continue the conversation of ultra on Team, so the fresh start comes before every other message.
-    state["moving"] = {"target": target, "reason": reason}
-    save(state)
+    # continue the conversation of one organization on another, so the fresh start comes before every other message.
+    if "moving" not in state:
+        state["moving"] = {"source": source, "target": target, "reason": reason, "runs": runs}
+        save(state)
+    runs = state["moving"].setdefault("runs", [])
+
+    def record(run):
+        if run not in runs:
+            runs.append(run)
+        save(state)
+    end_runs(me, reason, record)
     t3("thread", "configure", me, *options(target))
     read = f" Then read {HANDOFF}, and continue from it." if HANDOFF.is_file() else ""
-    t3("thread", "send", me, "--fresh", f"You moved to the login {target}, because {reason}. {START}{read}{rules_for(target)}")
+    t3("thread", "send", me, "--fresh", f"You moved to the login {target}, because {reason}. {START}{read}{rules_for(target)}"
+       f"{open_messages(runs, source, target)}")
     for key in ("moving", "asked", "forced"):
         state.pop(key, None)
     save(state)
@@ -181,13 +203,22 @@ def move(me, target, reason, state):
 def watch(dry, forced=None):
     if not THREAD_FILE.is_file():
         sys.exit("t3-orchestrator: there is no orchestrator thread. Run t3-orchestrator.")
-    login, usage = limits()
     me, state, now = THREAD_FILE.read_text().strip(), load(), time.time()
     if (moving := state.get("moving")) and not dry:
-        return move(me, moving["target"], moving["reason"], state)
-    thread = show(me)
-    name = next((key for key, value in LOGINS.items() if value[0] == thread["providerInstanceId"]), "ultra")
-    stopped = thread["status"] == "failed"  # Not when Phillip pressed Stop.
+        return move(me, moving.get("source"), moving["target"], moving["reason"], state, [])
+    (thread,) = with_stops([show(me)])
+    name, stop, room = login_of(thread) or "team", thread["stop"], Room()
+    if stop:
+        room.proof(stop)
+    # Not when Phillip pressed Stop, or when it failed for another reason on a login with room.
+    stopped = bool(stop) and thread["status"] not in BUSY or thread["status"] == "failed" and not room.has(name)
+    if stop and stopped and is_over(stop):
+        stopped = False  # T3 Code continues it now.
+        if is_over(stop, RESUME) and room.has(name) and not dry:
+            print(f"on {name}: the limit is over, so it continues")
+            t3("thread", "send", me, "Automatic message from t3-orchestrator, not from Phillip. A full login stopped you, and it has "
+               f"room again. Continue.{open_messages(stop['runs'], name, name)}")
+            return
     # A move that Phillip asked for goes on in the runs of the timer.
     if forced:
         state["forced"] = forced  # The timer completes the move when this run cannot.
@@ -195,13 +226,13 @@ def watch(dry, forced=None):
     if forced := state.get("forced"):
         target, due, reason = (None if forced == name else forced), True, "Phillip asked for it"
     else:
-        ultra, team = (usage.recent_usage(key, login.READING_SECONDS) for key in ("ultra", "team"))
-        mine = {"ultra": ultra, "team": team}.get(name)
-        has_room = bool(mine) and usage.has_room(mine)
-        target, due, reason = decide(name, ultra, team, lambda: usage.codex_room()[0], stopped, now, login, usage)
+        has_room = name != "chatgpt" and room.has(name)
+        target, due, reason = decide(name, room, stopped)
+    # Codex takes paid credits at a full plan, so not even the turn for a handoff runs there.
+    at_once = stopped or (bool(target) and name == "chatgpt" and room.full(name))
     print(f"on {name}, {thread['status']}: {'move to ' + target if target else 'stay'}: {reason}")
     # A stopped session that moves loses a new message. The next run reports to the new session.
-    if dry or not (stopped and target):
+    if dry or not (at_once and target):
         report_workers(me, state, dry)
     if dry:
         return
@@ -213,7 +244,7 @@ def watch(dry, forced=None):
     if not target:
         state.pop("asked", None)
         state.pop("forced", None)
-    elif stopped:
+    elif at_once:
         moves = True  # A session that stopped at its limit cannot write a handoff.
     elif has_room and not due and not asked and phillip_is_away():
         print("not now: Phillip is away, so nothing runs here, and a move costs two turns")
@@ -228,17 +259,17 @@ def watch(dry, forced=None):
     if moves:
         if not written:
             HANDOFF.unlink(missing_ok=True)
-        move(me, target, reason, state)
+        move(me, name, target, reason, state, stop["runs"] if stop else [])
     save(state)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--login", choices=LOGINS, default="ultra", help="the login of the first start")
+    parser.add_argument("--login", choices=ORDER, default="team", help="the login of the first start")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--watch", action="store_true")
     action.add_argument("--dry-run", action="store_true")
-    action.add_argument("--to", choices=LOGINS)
+    action.add_argument("--to", choices=ORDER)
     args = parser.parse_args()
     os.chdir(ORCHESTRATOR)
     try:

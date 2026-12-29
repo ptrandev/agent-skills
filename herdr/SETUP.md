@@ -87,7 +87,7 @@ After login 2, do this yourself:
 2. Ask Phillip for the name and email for commits, then set them with `git config --global user.name` and `user.email`.
 3. Clone each repository in [`skills/shared/repos.md`](../skills/shared/repos.md) into `HERDR_GIT_ROOT`: `gh repo clone <owner/name>`.
 
-New workers use `team` first, then `ultra`. To change that, set `HERDR_WORKER_PROFILE` in `local.env`. [README.md](README.md) explains `auto`.
+New workers use `team` first, then `ultra`, then ChatGPT. To change that, set `HERDR_WORKER_PROFILE` in `local.env`. [README.md](README.md) explains `auto`.
 
 After login 6, write the browser names into `HERDR_BROWSER` and `HERDR_PEER_BROWSER` in `local.env`.
 
@@ -187,7 +187,7 @@ Measured in an empty Ubuntu container on 28 Dec 2026: 2 minutes for `install-too
 Check: `herdr-doctor --peer` ends with no `MISSING`, `DIFFERENT`, or `PHILLIP` line.
 Then ask the orchestrator for "status".
 
-The orchestrator moves to `team` when `ultra` is full, and back after the reset. `herdr/install desktop` turns on that timer.
+The orchestrator moves to `ultra` when `team` is full, and back after the reset. `herdr/install desktop` turns on that timer.
 Both logins must be signed in. Check: `herdr-orchestrator-login --dry-run` prints both limits and the current login.
 
 ## Who owns each rule and setting
@@ -208,5 +208,5 @@ setting or a new script. `herdr-doctor --peer` shows when the two machines have 
 | Roles, peers, browsers, and models of one machine | `~/.config/herdr-core/local.env`, from `herdr/local.env.example` |
 | Limits for heavy test runs | `herdr/bin/herdr-heavy` |
 | Use the plans in the order `team`, `ultra`, ChatGPT, and the limits for a switch | `herdr/lib/usage.py`, `herdr/lib/takeover.py` |
-| Move the orchestrator between `ultra` and `team` | `herdr/lib/login.py` |
+| Move the orchestrator between `team` and `ultra` | `herdr/lib/login.py` |
 | Token counts | `scripts/token-usage` |

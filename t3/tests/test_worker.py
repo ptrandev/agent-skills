@@ -57,6 +57,14 @@ esac""")
         for part in (str(self.brief), "Parent thread: thread-1.", "Mode: unattended.", f"Your folder: {self.worktree}"):
             self.assertIn(part, message)
 
+    def test_a_worker_that_needs_its_login_keeps_it(self):
+        pins = self.home / ".herdr/orchestrator/t3-pins.json"
+        for options, expected in ((("--profile", "ultra"), "ultra"), ((), None), (("--chrome",), "ultra"),
+                                  (("--profile", "team"), None), (("--agent", "codex"), "chatgpt")):
+            with self.subTest(options):
+                self.launch(*options)
+                self.assertEqual(json.loads(pins.read_text()).get("fix") if pins.exists() else None, expected)
+
     def test_routine_check_writes_to_the_digest(self):
         self.write(self.home / ".herdr/orchestrator/t3-thread", "boss\n")
         message = self.launch("--routine")["message"]

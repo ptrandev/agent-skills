@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 T3 = Path(__file__).resolve().parents[1]
@@ -46,7 +47,7 @@ class ScratchHome(unittest.TestCase):
                         GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null")
 
         (self.home / ".t3/setup").mkdir(parents=True)
-        for name in ("threads.py", "inbox.py"):
+        for name in ("threads.py", "logins.py", "inbox.py"):
             shutil.copyfile(T3 / "lib" / name, self.home / ".t3/setup" / name)
 
     def write(self, path, text, mode=0o644):
@@ -68,10 +69,42 @@ class ScratchHome(unittest.TestCase):
                        [(name, str(folder), deleted) for name, folder, deleted in rows])
         for table, columns in (("messages", "message_id, thread_id, run_id, role, created_at, payload_json"),
                                ("runs", "run_id, thread_id, requested_at, completed_at, payload_json"),
+                               ("turn_items", "run_id, type, payload_json"),
                                ("threads", "thread_id, title"), ("provider_threads", "thread_id, payload_json")):
             db.execute(f"create table orchestration_v2_projection_{table} ({columns})")
         db.commit()
         db.close()
+
+    def run_of(self, thread, number, status, instance, text=None, minutes=10, reset=None, session=None, **message):
+        """Add a run of a thread to the database. `reset` makes it a stop at a usage limit, with the reset in so many minutes."""
+        def when(ago):
+            return f"{datetime.now(timezone.utc) - timedelta(minutes=ago):%Y-%m-%dT%H:%M:%S.000Z}"
+        key = f"{thread}-{number}"
+        done = None if status in ("running", "queued") else when(minutes)
+        run = {"status": status, "providerInstanceId": instance, "userMessageId": f"m-{key}", "completedAt": done,
+               "providerThreadId": session or f"session-{key}"}
+        items = [("user_message", {})] + [("assistant_message", {})] * (status == "completed" and text != "")
+        if reset is not None:
+            items.append(("error", {"failure": {"class": "usage_limit", "resetAt": when(-reset)}}))
+        with sqlite3.connect(self.home / ".t3/userdata/statev2.sqlite") as db:
+            db.execute("insert into orchestration_v2_projection_runs values (?, ?, ?, ?, ?)",
+                       (key, thread, when(minutes + 1), done, json.dumps(run)))
+            db.execute("insert into orchestration_v2_projection_messages values (?, ?, ?, 'user', ?, ?)",
+                       (f"m-{key}", thread, key, when(minutes + 1),
+                        json.dumps({"text": text or f"text {number}", "createdBy": "agent", "creationSource": "mcp", **message})))
+            db.executemany("insert into orchestration_v2_projection_turn_items values (?, ?, ?)",
+                           [(key, kind, json.dumps(item)) for kind, item in items])
+        return key
+
+    def stub_rpc(self):
+        """A stand-in for the server of T3 Code. rpc_calls() returns the commands that it got."""
+        self.stub("node", f'cat >>"{self.home}/rpc"; echo >>"{self.home}/rpc"; echo \'[{{"_tag":"Success"}}]\'')
+
+    def rpc_calls(self):
+        path = self.home / "rpc"
+        calls = [json.loads(line)[0][1] for line in path.read_text().splitlines()] if path.exists() else []
+        path.unlink(missing_ok=True)
+        return [(call["type"], call["runId"]) for call in calls]
 
     def stub_t3(self):
         self.write(self.stubs / "t3", T3_STUB, 0o755)

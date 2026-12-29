@@ -72,7 +72,7 @@ def main():
     copy(HERE / "session.md", SETUP / "session.md")
     copy(HERE / "cleanup.md", SETUP / "cleanup.md")
     copy(HERE / "routines.md", SETUP / "routines.md")
-    for name in ("threads.py", "inbox.py", "rpc.mjs"):
+    for name in ("threads.py", "logins.py", "inbox.py", "rpc.mjs"):
         copy(HERE / "lib" / name, SETUP / name)
     if name := browser():
         with (SETUP / "session.md").open("a") as rules:

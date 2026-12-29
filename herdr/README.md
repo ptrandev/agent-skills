@@ -16,7 +16,7 @@ The setup has two machines:
 |---|---|
 | `bin/herdr-orchestrator` | Starts the orchestrator, or shows it when it already runs. It resumes the last live conversation. A terminal that holds only a shell gets the orchestrator back in place. |
 | `bin/herdr-worker` | Starts a Claude Code or Codex worker in its own space, on this machine or the other one. |
-| `bin/herdr-orchestrator-login` | Moves the live orchestrator from the login `ultra` to `team` at a limit, and back after the reset. |
+| `bin/herdr-orchestrator-login` | Moves the live orchestrator from the login `team` to `ultra` at a limit, and back after the reset. |
 | `bin/herdr-takeover` | Switches the desktop orchestrator and workers between Claude Code and Codex. |
 | `bin/herdr-claude-usage` | Prints the use and the reset time of one Claude login. `--text all` prints one line for each login. `--pick` picks the login of a new worker. |
 | `lib/usage.py` | Reads the limits of the Claude logins and the ChatGPT plan, and picks the login of a new worker. |
@@ -117,14 +117,15 @@ Each login has its own folder, so all three stay signed in side by side. `herdr-
 `HERDR_WORKER_PROFILE` in `local.env` is the default for new workers, and `auto` is its value when it is empty.
 
 With `auto`, a new worker starts on `team` while the week is under 95% and the 5-hour window is under 90%.
-Then it starts on `ultra`, under the same limits. If both are full, it does not start. If the limit
+Then it starts on `ultra`, while its week is under 90%, because the rest is for Claude in Chrome and Google Calendar.
+Then it starts on ChatGPT. If all three are full, it does not start. If the limit
 of a login cannot be read, that login counts as free. `herdr-worker` prints the login and the reason. A
 reading is at most 10 minutes old.
 
 | Profile | Folder | Use |
 |---|---|---|
-| `ultra`, also `work` | `~/.claude-work` | Work, and the orchestrator |
-| `team` | `~/.claude-team` | Work |
+| `team` | `~/.claude-team` | Work, and the orchestrator |
+| `ultra`, also `work` | `~/.claude-work` | Work when `team` is full, and tasks that need Chrome or Google Calendar |
 | `personal` | `~/.claude-personal` | Private tasks, only when you name it |
 
 - `herdr/install` runs `lib/profiles.py prepare`. It links the global rules and skills, and copies the settings once. It
@@ -167,14 +168,14 @@ folder of the login in the user settings. The next tab uses it. `/status` shows 
 
 ### The login of the orchestrator
 
-The orchestrator runs on `ultra`. `herdr-orchestrator-login.timer` runs `herdr-orchestrator-login --auto` every five minutes:
+The orchestrator runs on `team`. `herdr-orchestrator-login.timer` runs `herdr-orchestrator-login --auto` every five minutes:
 
 | When | What happens |
 |---|---|
-| The week of `ultra` is at 98%, and `team` has room | The orchestrator moves to `team` at the end of its turn. |
-| The 5-hour window of `ultra` is at 98%, its reset is more than 30 minutes away, and `team` has room | The same. |
-| The session shows a usage stop, and `team` has room | It moves at once, without a handoff. |
-| `ultra` has room again (under 95% and 90%), and the orchestrator was idle for 5 minutes without a background task | It moves back to `ultra`. |
+| The week of `team` is at 95%, and `ultra` has room | The orchestrator moves to `ultra` at the end of its turn. |
+| The 5-hour window of `team` is at 95%, its reset is more than 30 minutes away, and `ultra` has room | The same. |
+| The session shows a usage stop, and `ultra` has room | It moves at once, without a handoff. |
+| `team` has room again (under 85% and 70%), and the orchestrator was idle for 5 minutes without a background task | It moves back to `team`. |
 | Both are full | Nothing moves here. The rules for a takeover apply. |
 
 A move does these steps:
@@ -204,8 +205,8 @@ five minutes:
 
 | When | What happens |
 |---|---|
-| The week of `team` and of `ultra` is at 95% or more, and the ChatGPT plan is under 95% | The orchestrator and the work workers switch to Codex. Codex is the default for new workers. |
-| `team` or `ultra` has room again | The workers switch back to the first login with room. The orchestrator waits for `ultra`. |
+| The week of `team` is at 95% or more, the week of `ultra` is at 90% or more, and the ChatGPT plan is under 95% | The orchestrator and the work workers switch to Codex. Codex is the default for new workers. |
+| `team` or `ultra` has room again | The workers switch back to the first login with room. The orchestrator waits for the login of its last conversation. |
 | A session shows a hard usage stop, both logins are full, and the ChatGPT plan has room | Only that session switches to Codex. |
 | All three plans are full | Nothing moves. The orchestrator gets one message. |
 | The limit of `team` or `ultra` cannot be read, and the other one is full | Nothing moves. |

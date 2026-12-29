@@ -1,12 +1,11 @@
-"""Move the live orchestrator between the Claude logins ultra and team, in its own terminal.
+"""Move the live orchestrator between the Claude logins team and ultra, in its own terminal.
 
   herdr-orchestrator-login --auto               move when the rules below say so. The timer runs it every 5 minutes
   herdr-orchestrator-login --dry-run            print the login, the limits, and what --auto does now. Change nothing
   herdr-orchestrator-login --to team|ultra      move now, at the end of the current turn
 
-From ultra to team: the week of ultra is at 98%, or its 5-hour window is at 98% and stays so for more than
-30 minutes, or the session shows a usage stop. Team must have room.
-Back to ultra: ultra has room, and the orchestrator is quiet. If neither login has room, nothing moves.
+From team to ultra: team is full by the limits of usage.py, or the session shows a usage stop. Ultra must have room.
+Back to team: team has room, and the orchestrator is quiet. If neither login has room, nothing moves.
 
 The two logins belong to different organizations, and the admins of Team can possibly read what runs there. So
 the conversation of ultra never goes to team: team starts fresh from a handoff, the ledger, the memory, and the
@@ -35,12 +34,10 @@ from pathlib import Path
 from profiles import PROFILES, slug
 from takeover import BIN, Takeover, TakeoverError, at_limit, read_text, run, write_atomic
 from terminals import at_prompt, claude_transcript, get
-from usage import has_room, recent_usage
+from usage import has_clear_room, has_room, must_leave, recent_usage
 
-FULL = 98
-WINDOW_STAYS_FULL = 30 * 60
 READING_SECONDS = 240
-QUIET = 5 * 60  # The orchestrator is idle for this long before it goes back to ultra.
+QUIET = 5 * 60  # The orchestrator is idle for this long before it goes back to team.
 HANDOFF_WAIT = 5 * 60
 LAST_WAIT = 15 * 60  # Then a due move no longer waits for a handoff, a background task, or an unsent draft.
 START_WAIT = int(os.environ.get("HERDR_LOGIN_START_WAIT", 45))  # hc holds messages for 60 seconds after the last key.
@@ -54,27 +51,16 @@ class NotNow(Exception):
     """The move waits for the next run."""
 
 
-def is_full(usage, now):
-    reset = usage.get("session_resets_at")
-    return usage["used_percentage"] >= FULL or (
-        usage["session_percentage"] >= FULL and (reset is None or reset - now > WINDOW_STAYS_FULL))
-
-
-def decide(login, ultra, team, stopped, now):
+def decide(login, team, ultra, stopped, now):
     """Return (the login to move to or None, True when the move is due without a wait for quiet, the reason)."""
-    if login == "ultra":
-        if ultra and not is_full(ultra, now) and not (stopped and not has_room(ultra)):
-            return None, False, "ultra has room"
-        if not ultra and not stopped:
-            return None, False, "the limit of ultra cannot be read"
-        if not team or not has_room(team):
-            return None, False, "ultra is full, and team has no room" if team else "the limit of team cannot be read"
-        return "team", True, "ultra is full"
-    if ultra and has_room(ultra):
-        return "ultra", False, "ultra has room again"
-    if ultra and team and is_full(team, now) and not is_full(ultra, now):
-        return "ultra", True, "team is full"
-    return None, False, "ultra has no room yet"
+    mine, other, target = (team, ultra, "ultra") if login == "team" else (ultra, team, "team")
+    if (mine and must_leave(mine, login, now)) or (stopped and not (mine and has_room(mine, login))):
+        if other and has_room(other, target):
+            return target, True, f"{login} is full"
+        return None, False, f"{login} is full, and {target} has no room" if other else f"the limit of {target} cannot be read"
+    if login == "ultra" and team and has_clear_room(team, "team"):
+        return "team", False, "team has room again"
+    return None, False, f"{login} has room" if mine else f"the limit of {login} cannot be read"
 
 
 def input_box(screen):
@@ -173,8 +159,8 @@ class Mover:
 
     def plan(self):
         self.look()
-        self.usage = {login: recent_usage(login, READING_SECONDS) for login in ("ultra", "team")}
-        return decide(self.login, self.usage["ultra"], self.usage["team"], self.stopped, self.now)
+        self.usage = {login: recent_usage(login, READING_SECONDS) for login in ("team", "ultra")}
+        return decide(self.login, self.usage["team"], self.usage["ultra"], self.stopped, self.now)
 
     def dry_run(self):
         target, due, reason = self.plan()

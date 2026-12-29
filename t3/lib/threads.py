@@ -19,6 +19,8 @@ DIGEST = ORCHESTRATOR / "digest.md"  # t3-note owns it.
 SENT = DIGEST.with_name("digest-sent")  # The time up to which Phillip got the results.
 MARK = " [for Phillip]"  # In a line of the digest that the next summary carries.
 ROUTINES = "routines"  # The title of the worker that gets the timers and the notices.
+TIMERS = ORCHESTRATOR / "timers.md"
+HEAD = "| name | when | repeat | to | prompt |"  # The first line of its table.
 MOVED_FILE = ORCHESTRATOR / "t3-moved.json"  # {old Herdr address: name}, for `hc send t1ab`.
 STATE = Path(os.environ.get("T3CODE_HOME", HOME / ".t3")) / "userdata/statev2.sqlite"
 
@@ -31,14 +33,13 @@ def local_env(name, default=""):
 
 
 def limits():
-    """The limit rules of Herdr, as (login, usage). They stay in one place."""
+    """The limit rules of Herdr. They stay in one place."""
     command = which("herdr-claude-usage")
     if not command:
         sys.exit("herdr-claude-usage is missing. Run herdr/install first.")
     sys.path.insert(0, str(Path(command).resolve().parents[1] / "lib"))
-    import login
     import usage
-    return login, usage
+    return usage
 
 
 def t3(*args, timeout=60):
@@ -68,14 +69,31 @@ def active():
 
 
 def active_on(machine):
-    """Return the active threads that agents started on another machine, or [] when it does not answer."""
+    """Return the active threads that agents started on another machine, with their field `stop` (logins.py), or [] when
+    it does not answer."""
     try:
         result = subprocess.run(["hc", "exec", "--on", machine, "--timeout", "25", "--", "sh", "-c",
-                                 "PATH=$HOME/.local/bin:$PATH exec python3 ~/.t3/setup/threads.py"],
+                                 "PATH=$HOME/.local/bin:$PATH exec python3 ~/.t3/setup/logins.py"],
                                 capture_output=True, text=True, check=True, timeout=40)
         return [thread for thread in json.loads(result.stdout) if thread["createdBy"] == "agent"]
     except (OSError, ValueError, subprocess.SubprocessError):
         return []
+
+
+def rows(text):
+    """Return (name, when, to, prompt) for each row of the table in timers.md."""
+    if HEAD not in text.splitlines():
+        raise ValueError(f"timers.md needs the header line {HEAD}")
+    found = []
+    for line in text.splitlines():
+        cells = [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", line)]
+        if len(cells) < 7 or cells[1] in ("", "name") or set(cells[1]) <= set("-: "):
+            continue
+        found.append((cells[1], cells[2], cells[4], "|".join(cells[5:-1])))
+    names = [row[0] for row in found]
+    if double := {name for name in names if names.count(name) > 1}:
+        raise ValueError(f"two rows have the same name: {', '.join(sorted(double))}")
+    return found
 
 
 def digest():
@@ -169,6 +187,3 @@ def steer(thread, text):
         "attachments": [], "deliveryIntent": "auto", "dispatchMode": {"type": "start_immediately"},
         "createdBy": "agent", "creationSource": "server"}])
 
-
-if __name__ == "__main__":
-    print(json.dumps(active()))

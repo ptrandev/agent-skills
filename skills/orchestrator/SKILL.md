@@ -95,7 +95,7 @@ Decide each field. Ask Phillip only when the request does not settle a field and
 | branch | `ptrandev/<short-kebab-summary>`. An existing branch named by Phillip wins. |
 | mode | `ship` when Phillip approved the work to deploy and it needs no review from him. `unattended` when Phillip says "run until done", "while I'm away", "overnight", or similar. Else `attended`. |
 | agent | Omit `--agent`, so `herdr-worker` uses `$HERDR_AGENT`. Pass `--agent claude` or `--agent codex` only when Phillip names an agent. |
-| profile | Omit `--profile`. `herdr-worker` then uses the `team` login first, and `ultra` when `team` is full. It prints the login and the reason. Record that login in the ledger. Pass `--profile ultra` or `--profile team` when Phillip names one, or when the task needs a connector that only one has. If it does not start because both are full, tell Phillip. Pass `--profile personal` only when Phillip names it, because it has no work memory and no work connectors. **Never move a running worker between `team` and `ultra`.** Run `herdr-claude-usage --text all` to see the use of each. |
+| profile | Omit `--profile`. `herdr-worker` then uses the `team` login first, `ultra` when `team` is full, and ChatGPT when both are full. It prints the login and the reason. Record that login in the ledger. Pass `--profile ultra` or `--profile team` when Phillip names one, or when the task needs a connector that only one has. If it does not start because all three are full, tell Phillip. Pass `--profile personal` only when Phillip names it, because it has no work memory and no work connectors. **Never move a running worker between `team` and `ultra`.** Run `herdr-claude-usage --text all` to see the use of each. |
 | model | For Claude Code, use `opus` for code, causes, chat instructions, design, overwatch, and open-ended work. Use `sonnet` for routine work: alert watch, support triage, queue samples, timed checks with a written script, and cleanup. **If both fit equally, use `opus`.** Never start a worker on `haiku`. For Codex, pass the same tier, or the Codex model id that Phillip names. `herdr-worker` picks the Codex model for a tier. Record the Codex model in the ledger. |
 | effort | Choose the model first. Pass `--effort` each time. "Model delegation" in the global `CLAUDE.md` defines the levels. `sonnet`: `low` for a finished script that reports a number, `medium` for a scheduled check or cleanup, `high` rarely, for a long list against fixed rules. `opus`: `medium` for a small code change with a clear goal, `high` for hard code, unknown causes, chat instructions, design, overwatch, money, and member data. If a worker is stuck on `medium`, start a new one on `high` with the handoff. |
 | `xhigh` | Very rare, for one question that beats `high`. Start one new `opus` worker with `--effort xhigh --why "<reason>"` only when the handoff of a worker on `high` says what it tried and why it failed. Name it in the ledger. After that question, go back to `high`. Never use `max`. |
@@ -258,7 +258,8 @@ work workers to Codex when both Claude logins are full and the ChatGPT plan has 
 when a Claude login has room. It updates the default for new workers and records each switch in the ledger.
 **Never use paid Codex credits.**
 
-You run on `ultra`. A timer moves you to `team` when `ultra` is full and `team` has room, and back after the reset.
+You run on `team`. A timer moves you to `ultra` when `team` is full and `ultra` has room, and back after the reset.
+Work stops on `ultra` at 90% of its week. The rest is for tasks that need Claude in Chrome or Google Calendar.
 **On `team`, never open old transcripts below `~/.claude` or `~/.claude-work`.** Admins of that organization can possibly read them.
 
 | When | Action |

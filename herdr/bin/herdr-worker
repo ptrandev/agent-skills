@@ -18,8 +18,8 @@ usage: herdr-worker --name NAME --cwd DIR [options] TASK
                      (default: auto, which asks herdr-place)
   --agent A          claude or codex (default: $HERDR_AGENT, or claude)
   --profile P        the Claude login: auto, ultra, team, or personal (default: $HERDR_WORKER_PROFILE,
-                     or auto). auto takes team while it has room, then ultra. "work" is another name
-                     for ultra. Codex has one login, for work only.
+                     or auto). auto takes team while it has room, then ultra, then ChatGPT with Codex.
+                     "work" is another name for ultra. Codex has one login, for work only.
   --model M          Claude model or tier (default: $HERDR_WORKER_MODEL), or a Codex model id.
                      Codex uses gpt-6.2-sol when M is empty or a Claude model or tier. For a
                      tier above sonnet, $HERDR_CODEX_WORKER_MODEL replaces it.
@@ -83,7 +83,11 @@ if [ "$profile" = auto ]; then
     profile=$(herdr-claude-usage --pick 2>"$reason") || profile=""
     why_profile=$(cat "$reason")
     rm -f "$reason"
-    [ -n "$profile" ] || die "not started: no work login has room. $why_profile"
+    if [ -z "$profile" ]; then
+      [ "$chrome" = 0 ] || die "not started: Claude in Chrome needs a Claude login, and none has room. $why_profile"
+      echo "herdr-worker: no Claude login has room, so $name tries ChatGPT. $why_profile" >&2
+      agent=codex profile=ultra
+    fi
   fi
 fi
 [ "$profile" != work ] || profile=ultra

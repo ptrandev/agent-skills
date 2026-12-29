@@ -99,8 +99,9 @@ class Profiles(ScratchSession):
         shutil.rmtree(self.home / ".cache")
         self.assertEqual(self.start_worker("second", ORCHESTRATOR)["labels"]["herdr.profile"], "ultra")
         self.assertEqual(self.get("first")["labels"]["herdr.profile"], "team")
-        self.usage("work", 95, 0)
+        self.usage("work", 90, 0)
         self.pick("", code=3)
+        (self.home / "codex-used").write_text("95")
         self.call(str(BIN / "herdr-worker"), "--name", "third", "--cwd", str(self.worktree), "--on", "local",
                   "--parent", ORCHESTRATOR, TASK, exit_code=1)
 

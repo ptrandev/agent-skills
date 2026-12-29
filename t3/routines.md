@@ -61,7 +61,8 @@ these workers as top-level threads.
 1. Write the brief to `~/.herdr/orchestrator/briefs/<name>.md`, or use the one that the prompt names. Copy the prompt into it.
 2. Run `t3-worker --routine --name <name> --model <m> --effort <e>` with the options of the prompt. The table "model" and
    "effort" in `~/.claude/skills/orchestrator/SKILL.md` decides what the prompt leaves open.
-3. Call `t3_thread_launch` with exactly that JSON.
+3. Call `t3_thread_launch` with exactly that JSON. If the prompt has `--profile ultra` and ultra is full, launch it also. The
+   worker waits for the reset, and the digest says so. **Never** change the profile of the prompt.
 4. Write `t3-note <timer> "started the worker <name>"`. The worker writes its own result and settles its own thread.
 
 `t3-worker` refuses a name that an active thread has. If that thread still does the same check, write that to the digest.
@@ -78,7 +79,8 @@ Delete the row of a repeating timer when its prompt says that it ends.
 A `[T3 watch]` message names it.
 
 1. Read its last messages with `t3_thread_read`. If it works again, write one line to the digest and stop.
-2. If a limit stopped it, do nothing. `t3-takeover` moves it, or T3 Code continues it after the reset.
+2. If the message says that `t3-takeover` did not move it from a full login, run `t3-takeover --auto` and repair the error that
+   it prints. For every other stop at a limit, do nothing, because the script moves the worker.
 3. For another transient error, send it "Continue from your handoff." once.
 4. If it fails again, tell the orchestrator.
 
@@ -99,11 +101,6 @@ the prompt of that row now, or start its worker. If it fails again, the orchestr
 2. If a worker or a script of ours causes it without need, tell its owner to stop it.
 3. If the cause is not clear, start a worker with Opus for it.
 4. If the spend still rises and nobody can stop it, send `EMERGENCY:` to the orchestrator.
-
-## Codex can use paid credits
-
-Interrupt each thread that the message names with `t3_thread_interrupt` now. Then write one line to the digest, with
-`--for-phillip`.
 
 ## A worker ended without a report
 

@@ -24,30 +24,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
-from threads import HOME, ORCHESTRATOR, ROUTINES, active, call, for_worker, noted, orchestrator, show, t3, tell_routines  # noqa: E402
+from logins import INSTANCES, Room  # noqa: E402
+from threads import (HOME, ORCHESTRATOR, ROUTINES, TIMERS, active, call, for_worker, noted, orchestrator, rows, show, t3,  # noqa: E402
+                     tell_routines)
 
 PREFIX = "herdr-timer:"
-TIMERS, STATE_FILE = ORCHESTRATOR / "timers.md", ORCHESTRATOR / "t3-timers.json"
-HEAD = "| name | when | repeat | to | prompt |"
+STATE_FILE = ORCHESTRATOR / "t3-timers.json"
 LATE, CATCH_UP = timedelta(minutes=15), timedelta(hours=12)
 NO_RESULT = timedelta(minutes=90)  # A run can wait for the turn before it.
 MOST_TASKS = 24  # For one row. A row with more times is a mistake, or it needs an interval.
-
-
-def rows(text):
-    """Return (name, when, to, prompt) for each row of the table."""
-    if HEAD not in text.splitlines():
-        raise ValueError(f"timers.md needs the header line {HEAD}")
-    found = []
-    for line in text.splitlines():
-        cells = [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", line)]
-        if len(cells) < 7 or cells[1] in ("", "name") or set(cells[1]) <= set("-: "):
-            continue
-        found.append((cells[1], cells[2], cells[4], "|".join(cells[5:-1])))
-    names = [row[0] for row in found]
-    if double := {name for name in names if names.count(name) > 1}:
-        raise ValueError(f"two rows have the same name: {', '.join(sorted(double))}")
-    return found
 
 
 def values(field, low, high):
@@ -228,9 +213,11 @@ def standing(check):
         if check:
             return {**threads, ROUTINES: "new"}
         folder = HOME / ".herdr/reports"
+        login = Room().next(None) or "team"
+        model, effort = ("gpt-6.2-sol", "reasoningEffort") if login == "chatgpt" else ("claude-sonnet-5-6", "effort")
         threads[ROUTINES] = t3("thread", "start", str(folder), for_worker(ROUTINES, "You are new. Read the rules, then end your turn."),
-                               "--title", ROUTINES, "--provider", "claude_team", "--model", "claude-sonnet-5-6",
-                               "--option", "effort=medium").split()[-1]
+                               "--title", ROUTINES, "--provider", INSTANCES[login], "--model", model,
+                               "--option", f"{effort}=medium").split()[-1]
     return threads
 
 

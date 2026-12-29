@@ -28,10 +28,18 @@ from profiles import PROFILES, name_of
 # Match the percent and the reset field, and ignore any other field.
 WEEKLY = re.compile(r"^Current week \(all models\): ([0-9]+(?:\.[0-9]+)?)% used((?: · [^\n]*)?)$", re.MULTILINE)
 SESSION = re.compile(r"^Current session: ([0-9]+(?:\.[0-9]+)?)% used([^\n]*)$", re.MULTILINE)
-# A new worker starts on team first, then on ultra (Phillip, 28 Dec 2026). At these values a login is full.
+# Everyone uses team, then ultra, then ChatGPT (Phillip, 29 Dec 2026). At these values a login is full for new work.
 PICK_ORDER = ("team", "ultra")
 WEEK_FULL = 95
+# Only ultra has Claude in Chrome and Google Calendar. A session that must use ultra takes the rest of its week.
+ULTRA_WEEK_FULL = 90
 SESSION_FULL = 90
+# A live session leaves its login a little later, because a move costs it its conversation.
+SESSION_LEAVE = 95
+RESET_IS_NEAR = 30 * 60
+# A session goes back to a better login only with this much room, so that it does not leave again soon.
+WEEK_MARGIN = 10
+SESSION_CLEAR = 70
 CACHE = Path.home() / ".cache/herdr"
 CACHE_SECONDS = 600
 MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
@@ -135,11 +143,12 @@ def session_window(output, now):
 
 
 def recent_usage(profile, seconds=CACHE_SECONDS):
-    """The usage, at most 10 minutes old, or `seconds`. A cached reading ends at the weekly reset."""
+    """The usage, at most 10 minutes old, or `seconds`. A cached reading ends at each reset."""
     path, now = CACHE / f"claude-usage-{profile}.json", time.time()
     try:
         saved = json.loads(path.read_text())
-        if 0 <= now - saved["at"] < seconds and now < (saved["usage"]["resets_at"] or now + 1):
+        if 0 <= now - saved["at"] < seconds and all(
+                now < (saved["usage"][reset] or now + 1) for reset in ("resets_at", "session_resets_at")):
             return saved["usage"]
     except (OSError, ValueError, KeyError, TypeError):
         pass
@@ -152,8 +161,26 @@ def recent_usage(profile, seconds=CACHE_SECONDS):
     return usage
 
 
-def has_room(usage):
-    return usage["used_percentage"] < WEEK_FULL and usage["session_percentage"] < SESSION_FULL
+def week_full(profile):
+    return ULTRA_WEEK_FULL if profile == "ultra" else WEEK_FULL
+
+
+def has_room(usage, profile="ultra"):
+    """True when new work can start on this login."""
+    return usage["used_percentage"] < week_full(profile) and usage["session_percentage"] < SESSION_FULL
+
+
+def has_clear_room(usage, profile):
+    """True when a session can go back to this login."""
+    return usage["used_percentage"] < week_full(profile) - WEEK_MARGIN and usage["session_percentage"] < SESSION_CLEAR
+
+
+def must_leave(usage, profile, now):
+    """True when a live session must leave this login before the limit stops it. A session that a limit stopped does not
+    ask this: it moves at once, also when the reset is near."""
+    reset = usage.get("session_resets_at")
+    return usage["used_percentage"] >= week_full(profile) or (
+        usage["session_percentage"] >= SESSION_LEAVE and (reset is None or reset - now > RESET_IS_NEAR))
 
 
 def codex_room():
@@ -193,7 +220,7 @@ def pick():
         usage = recent_usage(profile)
         fact = f"{profile}: week {usage['used_percentage']:g}%, 5-hour window {usage['session_percentage']:g}%" \
             if usage else f"{profile}: the limit cannot be read"
-        if not usage or has_room(usage):
+        if not usage or has_room(usage, profile):
             print("; ".join([*full, fact]), file=sys.stderr)
             print(profile)
             return 0

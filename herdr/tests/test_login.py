@@ -24,32 +24,32 @@ def use(week, window=0, minutes=120):
 
 
 class RuleTest(unittest.TestCase):
-    def target(self, login, ultra, team, stopped=False):
-        return decide(login, ultra, team, stopped, NOW)[:2]
-
-    def test_ultra_to_team(self):
-        for ultra, team, stopped, expected in (
-            (use(97), use(2), False, None),
-            (use(98), use(2), False, "team"),
-            (use(98), use(95), False, None),
-            (use(98), use(2, 90), False, None),
-            (use(98), None, False, None),
-            (use(50, 98, 31), use(2), False, "team"),
-            (use(50, 98, 29), use(2), False, None),
-            (None, use(2), False, None),
-            (None, use(2), True, "team"),
-            (use(97), use(2), True, "team"),
-            (use(1), use(2), True, None),  # The notice is still on the screen after the reset.
-        ):
-            with self.subTest(ultra=ultra, team=team, stopped=stopped):
-                self.assertEqual(self.target("ultra", ultra, team, stopped), (expected, bool(expected)))
+    def target(self, login, team, ultra, stopped=False):
+        return decide(login, team, ultra, stopped, NOW)[:2]
 
     def test_team_to_ultra(self):
-        self.assertEqual(self.target("team", use(0), use(50)), ("ultra", False))
-        self.assertEqual(self.target("team", use(96), use(50)), (None, False))
-        self.assertEqual(self.target("team", use(96), use(98)), ("ultra", True))
-        self.assertEqual(self.target("team", use(99), use(99)), (None, False))
-        self.assertEqual(self.target("team", None, use(99)), (None, False))
+        for team, ultra, stopped, expected in (
+            (use(94), use(2), False, None),
+            (use(95), use(2), False, "ultra"),
+            (use(95), use(90), False, None),  # The rest of ultra is for Chrome and Google Calendar.
+            (use(95), use(2, 90), False, None),
+            (use(95), None, False, None),
+            (use(50, 95, 31), use(2), False, "ultra"),
+            (use(50, 95, 29), use(2), False, None),
+            (use(50, 100, 29), use(2), True, "ultra"),
+            (None, use(2), False, None),
+            (None, use(2), True, "ultra"),
+            (use(1), use(2), True, None),  # The notice is still on the screen after the reset.
+        ):
+            with self.subTest(team=team, ultra=ultra, stopped=stopped):
+                self.assertEqual(self.target("team", team, ultra, stopped), (expected, bool(expected)))
+
+    def test_ultra_to_team(self):
+        self.assertEqual(self.target("ultra", use(50), use(0)), ("team", False))
+        self.assertEqual(self.target("ultra", use(85), use(0)), (None, False))
+        self.assertEqual(self.target("ultra", use(94), use(90)), ("team", True))
+        self.assertEqual(self.target("ultra", use(99), use(99)), (None, False))
+        self.assertEqual(self.target("ultra", use(99), None), (None, False))
 
     def test_input_box(self):
         rule, named = "─" * 40, "─" * 30 + " orchestrator ─"
@@ -97,7 +97,7 @@ class MoveTest(ScratchSession):
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def test_full_week_moves_to_team_and_back_without_a_lost_message(self):
-        self.usage(97, 2)
+        self.usage(80, 96)
         self.assertIn("ultra has room", self.call(LOGIN, "--auto"))
         self.usage(98, 96)
         self.assertIn("team has no room", self.call(LOGIN, "--auto"))
@@ -137,14 +137,13 @@ class MoveTest(ScratchSession):
         again = self.last_start(3)
         self.assertEqual((again["profile"], again["session"]), (start["profile"], start["session"]))
 
-        self.usage(99, 40)
-        self.assertIn("no room yet", self.call(LOGIN, "--auto"))
         self.usage(1, 40)
-        self.assertIn("not quiet", self.call(LOGIN, "--auto"))
+        self.assertIn("team has room", self.call(LOGIN, "--auto"))
         self.assertIn("from team to ultra", self.call(LOGIN, "--to", "ultra"))
         back = self.last_start(4)
         self.assertEqual((back["profile"], back["session"]), (self.first["profile"], self.first["session"]))
         self.assertIn("ledger", (self.dir / "ledger.md").read_text().lower())
+        self.assertIn("team has room again, but", self.call(LOGIN, "--auto"))  # It goes back when it is quiet.
 
     def test_an_unsent_draft_waits_and_then_goes_along(self):
         self.usage(98, 2)

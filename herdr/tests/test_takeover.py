@@ -173,7 +173,7 @@ exec '{shutil.which('hc')}' "$@"
         before = self.start_worker("worker", ORCHESTRATOR, "--profile", "team")
         reset = datetime.now(timezone.utc).replace(second=0, microsecond=0) + timedelta(hours=1)
         # One Claude login with room is enough to stay.
-        for team, ultra in ((96, 94), (94, 96)):
+        for team, ultra in ((96, 89), (94, 96)):
             self.reading(team, reset, "team")
             self.reading(ultra, reset, "work")
             self.auto()

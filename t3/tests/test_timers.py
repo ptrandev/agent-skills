@@ -16,8 +16,9 @@ HEAD = "# Timers\n\n| name | when | repeat | to | prompt |\n|---|---|---|---|---
 
 
 def load():
-    # The script prefers the installed threads.py. The test takes the one of this checkout.
-    sys.modules["threads"] = module_of("threads", T3 / "lib/threads.py")
+    # The script prefers the installed files. The test takes those of this checkout.
+    for name in ("threads", "logins"):
+        sys.modules[name] = module_of(name, T3 / f"lib/{name}.py")
     return module_of("t3_timers", T3 / "bin/t3-timers")
 
 
@@ -208,6 +209,16 @@ class Timers(unittest.TestCase):
         ):
             with self.subTest(name):
                 self.assertEqual([found["title"] for found in self.timers.missed(tasks, self.now)], expected)
+
+    def test_a_new_routines_starts_on_the_login_with_room(self):
+        for login, provider in (("team", "claude_team"), ("ultra", "claudeAgent"), ("chatgpt", "codex"), (None, "claude_team")):
+            started = []
+            room = mock.Mock(**{"next.return_value": login})
+            with self.subTest(login), mock.patch.multiple(self.timers, active=lambda: [], Room=lambda: room,
+                                                          t3=lambda *args: started.append(args) or "thread new"), \
+                    mock.patch("builtins.print"):
+                self.assertEqual(self.timers.standing(False), {"routines": "new"})
+                self.assertIn(provider, started[0])
 
     def test_two_rows_with_one_name(self):
         with self.assertRaises(ValueError):
