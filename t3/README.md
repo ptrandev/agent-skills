@@ -220,6 +220,7 @@ model-gate status
 - The command finds the token in `OPENAI_API_KEY` and `FN_OPENAI_API_KEY`, and the address in `OPENAI_BASE_URL` and
   `MODEL_STUB_URL`. So `developerKey` and the local stack of pointsgpt work without a change.
 - For a local stack, add `--keep`: `model-gate run ... --usd 1 --keep -- npm run local:up`. End it with `model-gate close <id>`.
+  Without that, it ends after 7 days.
 - A run without a call for an hour gives back what it did not use. Its next call takes it again.
 - A call reserves its input and 3,000 output tokens first. A longer answer can pass the amount by its own cost.
 - The gate passes only text calls and transcriptions of OpenAI, for the models in `PRICES` at the top of the script.

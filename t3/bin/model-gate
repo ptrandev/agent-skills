@@ -33,7 +33,7 @@ from urllib.parse import urlsplit
 DAY_USD = 10      # All workers together, in one UTC day (Phillip, 29 Dec 2026).
 RUN_USD = 5       # A larger run needs a yes from Phillip.
 IDLE = 3600       # A run without a call for this long gives back what it did not use. Its next call takes it again.
-LIFE = 86400
+LIFE, KEPT_LIFE = 86400, 7 * 86400  # KEPT_LIFE is for --keep, for example a preview that waits for a review.
 WAIT = 300        # A call waits this long for the open calls of its run, when their cost can still pass the amount.
 PORT = 27900
 NAME = "model-gate"  # The container and its volume.
@@ -95,7 +95,7 @@ class Ledger:
         self.free = threading.Condition()
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.execute("""create table if not exists run (id text primary key, token text unique, worker text, reason text,
-            usd real, approved text, folder text, command text, at real, last real, closed integer default 0)""")
+            usd real, approved text, folder text, command text, at real, last real, until real, closed integer default 0)""")
         self.db.execute("""create table if not exists call (id integer primary key, run text, at real, model text, usd real,
             open integer default 1)""")
         self.db.execute("update call set open = 0")  # A stop of the gate cut these. They keep their full estimate.
@@ -135,9 +135,10 @@ class Ledger:
         with self.free:
             self.check_day(usd, approved)
             run, token, now = secrets.token_hex(3), f"sk-gate-{secrets.token_urlsafe(24)}", self.clock()
-            self.db.execute("insert into run values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+            self.db.execute("insert into run values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
                             (run, hashlib.sha256(token.encode()).hexdigest(), worker, reason, usd, approved,
-                             str(ask.get("folder"))[:300], str(ask.get("command"))[:300], now, now))
+                             str(ask.get("folder"))[:300], str(ask.get("command"))[:300], now, now,
+                             now + (KEPT_LIFE if ask.get("keep") else LIFE)))
         return {"id": run, "token": token}
 
     def take(self, token, model, estimate):
@@ -145,13 +146,13 @@ class Ledger:
         until = time.monotonic() + WAIT
         with self.free:
             while True:
-                row = self.one("select id, usd, approved, at, last, closed from run where token = ?",
+                row = self.one("select id, usd, approved, last, until, closed from run where token = ?",
                                hashlib.sha256(token.encode()).hexdigest())
                 if not row:
                     raise Refused(CLI_FIRST)
-                run, usd, approved, at, last, closed = row
+                run, usd, approved, last, until, closed = row
                 now = self.clock()
-                if closed or now - at > LIFE:
+                if closed or now > until:
                     raise Refused("The gate closed this run. Start a new one with `model-gate run`.")
                 used = self.used(run)
                 if used + estimate <= usd:
@@ -325,7 +326,7 @@ def run(args):
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command or not args.worker or not args.reason or not args.usd:
         sys.exit(f"model-gate: {CLI_FIRST}")
-    opened = ask_gate("/runs", {"worker": args.worker, "reason": args.reason, "usd": args.usd, "approved": args.approved,
+    opened = ask_gate("/runs", {"worker": args.worker, "reason": args.reason, "usd": args.usd, "approved": args.approved, "keep": args.keep,
                                 "folder": os.getcwd(), "command": " ".join(command)})
     if args.approved:
         # Phillip sees each use of his yes in the next summary.
@@ -342,7 +343,7 @@ def run(args):
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl-C reaches the command too, and then the run must still close.
     code = child.wait()
     if args.keep:
-        print(f"model-gate: run {opened['id']} stays open for 24 hours. End it with: model-gate close {opened['id']}", file=sys.stderr)
+        print(f"model-gate: run {opened['id']} stays open for 7 days. End it with: model-gate close {opened['id']}", file=sys.stderr)
     else:
         closed = ask_gate(f"/runs/{opened['id']}/close", {})
         print(f"model-gate: run {closed['id']} used {closed['used']:.2f} of {closed['usd']:g} USD in {closed['calls']} calls", file=sys.stderr)

@@ -131,6 +131,9 @@ class Budget(unittest.TestCase):
         self.now += gate.LIFE + 1
         with self.assertRaisesRegex(gate.Refused, "closed this run"):
             self.call(old, 0.1, 0.1)
+        kept = self.start(1, keep=True)
+        self.now += 6 * 86400
+        self.call(kept, 0.1, 0.1)
 
     def test_cost(self):
         usage = {"input_tokens": 1_000_000, "input_tokens_details": {"cached_tokens": 500_000, "cache_write_tokens": 100_000},
