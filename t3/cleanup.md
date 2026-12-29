@@ -13,4 +13,7 @@ You are the cleanup worker. Read `~/.claude/skills/orchestrator/references/clean
 | Sweep, step 2 | List `~/.herdr/worktrees` and `~/.t3/worktrees`. Use `t3-wt-archive`. |
 | Stop each dev server that no live worker uses | Also look at the terminals and servers of settled T3 threads. |
 
+Do both machines. `t3-wt-archive` knows only the threads of its own machine, so run it on the machine of the worktree.
+For a laptop thread, pass its `environmentId` to the `t3_thread_*` tools.
+
 Never settle a thread that Phillip started by hand, and never remove its worktree.

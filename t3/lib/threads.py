@@ -39,6 +39,17 @@ def active():
     return found
 
 
+def active_on(machine):
+    """Return the active threads that agents started on another machine, or [] when it does not answer."""
+    try:
+        result = subprocess.run(["hc", "exec", "--on", machine, "--timeout", "25", "--", "sh", "-c",
+                                 "PATH=$HOME/.local/bin:$PATH exec python3 ~/.t3/setup/threads.py"],
+                                capture_output=True, text=True, check=True, timeout=40)
+        return [thread for thread in json.loads(result.stdout) if thread["createdBy"] == "agent"]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+
+
 def orchestrator():
     """Return the thread id of the orchestrator, or None when it does not run in T3 Code."""
     return THREAD_FILE.read_text().strip() if THREAD_FILE.is_file() else None
@@ -61,3 +72,7 @@ def call(*requests):
         if answer["_tag"] != "Success":
             raise OSError(f"{tag} failed: {json.dumps(answer)[:500]}")
     return [answer.get("value") for answer in answers]
+
+
+if __name__ == "__main__":
+    print(json.dumps(active()))

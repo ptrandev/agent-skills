@@ -23,7 +23,7 @@ from pathlib import Path
 from shutil import which
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
-from threads import ORCHESTRATOR, THREAD_FILE, active, projects, show, t3  # noqa: E402
+from threads import ORCHESTRATOR, THREAD_FILE, active, active_on, projects, show, t3  # noqa: E402
 
 LOGINS = {
     "ultra": ("claudeAgent", "claude-opus-5-6", "effort"),
@@ -98,7 +98,7 @@ def start(name):
 def report_workers(me, state, dry):
     """Tell the orchestrator once about each worker that failed or waits for an answer."""
     known, now = state.get("reported", []), []
-    for thread in active():
+    for thread in [*active(), *active_on("laptop")]:
         if thread["threadId"] == me or thread["createdBy"] == "user":
             continue
         waits = thread["waitingForInput"]

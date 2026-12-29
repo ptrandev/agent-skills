@@ -47,7 +47,7 @@ interrupt and settle the old thread first.
 2. Run one command. It creates the worktree, picks the login, and prints the arguments of the launch as JSON:
 
    ```sh
-   t3-worker --name <name> --repo <repo> --branch <branch> --model <m> --effort <e> [--unattended|--ship] [--agent codex] [--profile <p>] [--chrome]
+   t3-worker --on <machine> --name <name> --repo <repo> --branch <branch> --model <m> --effort <e> [--unattended|--ship] [--agent codex] [--profile <p>] [--chrome]
    ```
 
    Pass `--chrome` when the task needs Claude in Chrome. It works only with ultra.
@@ -58,8 +58,16 @@ interrupt and settle the old thread first.
 
 **Never start a worker for a task that a live Herdr worker owns.** Look at `hc ls --table` first.
 
-Workers run on this desktop. If `t3_environment_links` lists the laptop, you can start one there with its
-`environmentId`. If it does not, tell Phillip that laptop workers need the link.
+### Machine
+
+Pass the machine of the brief to `--on`: `auto`, `local`, or `laptop`. `auto` asks `herdr-place`.
+
+- For a laptop worker, the JSON has an `environmentId`. Write it in the ledger with the thread id.
+- Pass that `environmentId` to each `t3_thread_*` call for this worker.
+- The brief and `~/.herdr/reports/<name>` of that worker are on the laptop. Read them with `hc exec --on laptop`.
+- If the command says that the laptop is not linked or does not answer, start the worker with `--on local`. If the task
+  needs the laptop, tell Phillip.
+- `t3-wt-archive` knows only the threads of its own machine. Run it with `hc exec --on laptop` for a laptop worktree.
 
 ## Reports
 

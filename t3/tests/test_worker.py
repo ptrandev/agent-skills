@@ -115,6 +115,34 @@ esac""")
         self.stub("herdr-wt-new", "exit 1")
         self.assertEqual(self.worker(exit_code=1).stdout, "")
 
+    def other_machine(self, status="reachable", place="laptop"):
+        """hc runs the command here, so that the script calls itself."""
+        self.write(self.home / ".t3/userdata/environment-id", "env-desktop\n")
+        links = json.dumps([{"label": "Laptop", "environmentId": "env-laptop", "status": status}])
+        self.stub("t3", f"echo '{links}'")
+        self.stub("herdr-place", f"echo {place}")
+        self.stub("hc", 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"')
+        self.write(self.home / ".local/bin/t3-worker", (T3 / "bin/t3-worker").read_text(), 0o755)
+
+    def test_worker_on_another_machine(self):
+        self.other_machine()
+        for option in ("laptop", "auto"):
+            with self.subTest(option):
+                launch = self.launch("--on", option, "--ship")
+                self.assertEqual((launch["environmentId"], launch["projectId"]), ("env-laptop", "p-shop"))
+                self.assertIn("Parent thread: thread-1.", launch["message"])
+                self.assertIn("pass environmentId env-desktop", launch["message"])
+                self.assertIn("Mode: ship.", launch["message"])
+        self.assertEqual(self.brief.read_text(), "Fix it.\n")
+
+    def test_auto_can_stay_here(self):
+        self.other_machine(place="local")
+        self.assertNotIn("environmentId", self.launch("--on", "auto"))
+
+    def test_other_machine_without_a_link(self):
+        self.other_machine(status="unreachable")
+        self.refuse("--on", "laptop")
+
     def test_memory_link(self):
         # The script finds lib/profiles.py next to the folder of herdr-claude-usage.
         calls = self.home / "memory-calls"

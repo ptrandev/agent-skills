@@ -9,8 +9,7 @@ The setup has two machines:
 
 - The **desktop** runs Linux in WSL. The service `t3code.service` runs T3 Code there. The orchestrator and its workers
   run on this machine.
-- The **laptop** runs the T3 Code app. The orchestrator can start a worker there only when `t3_environment_links`
-  lists the laptop.
+- The **laptop** runs the T3 Code app. The orchestrator can start a worker there with `t3-worker --on laptop`.
 
 `t3/install` does not install T3 Code or create `t3code.service`.
 
@@ -107,6 +106,18 @@ run it again. A second run without a change in the sources changes nothing.
 
 `install` keeps each setting that it does not own. Before its first change of `~/.t3/userdata/settings.json`, it copies the file to
 `settings.json.before-herdr-setup` in the same folder. Later runs keep that copy.
+
+## Link the machines
+
+A laptop worker needs a link in both directions, because it reports to the orchestrator. Each link gives the agents of
+one machine full access to T3 Code on the other. Do these steps once for each direction:
+
+1. On the machine that gives access, run `t3 pair`. The code works for five minutes.
+2. On the other machine, run
+   `t3 environment link http://<name>.<tailnet>.ts.net:3773 --pairing-code <code> --access full-access`.
+3. Run `t3 environment list`. It must show `reachable`.
+
+A link expires after 30 days. The list shows the date. To end a link, run `t3 environment unlink <id>`.
 
 ## Move from Herdr
 

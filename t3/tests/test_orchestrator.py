@@ -193,6 +193,15 @@ class Orchestrator(ScratchHome):
         self.assertIn("w1", call[1])
         self.assertEqual(self.watch(), [])
 
+    def test_reports_a_laptop_worker(self):
+        thread = {"threadId": "far", "title": "far", "status": "failed", "latestRunId": "r1", "waitingForInput": False}
+        self.stub("hc", f"echo '{json.dumps([{**thread, 'createdBy': 'agent'}, {**thread, 'threadId': 'x', 'createdBy': 'system'}])}'")
+        self.me()
+        calls = self.watch()
+        self.assertEqual(len(calls), 1)
+        self.assertIn("(far)", calls[0][-1])
+        self.assertEqual(self.watch(), [])
+
     def test_ignores_own_and_user_threads(self):
         self.me({"threadId": "mine", "createdBy": "user", "status": "failed", "waitingForInput": True}, status="failed")
         self.assertEqual(self.watch(), [])
