@@ -97,6 +97,7 @@ class Jumps(unittest.TestCase):
         row = {"model": "gpt-6.2-sol-2026", "input_tokens": 3_000_000, "input_cached_tokens": 1_000_000,
                "input_cache_write_tokens": 1_000_000, "output_tokens": 1_000_000}
         self.assertAlmostEqual(watch.price(row), 14.6)
+        self.assertAlmostEqual(watch.price({**row, "model": "gpt-6-sol"}), 14.7)
         self.assertAlmostEqual(watch.price({**row, "model": "gpt-6-luna"}), 0.735)
 
 

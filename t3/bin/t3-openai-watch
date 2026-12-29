@@ -33,8 +33,9 @@ RUN_LOG = HOME / ".pointsgpt/model-key-runs.jsonl"
 HOUR, DAY = 3600, 86400
 
 # USD for 1M tokens: input, input from the cache, input written to the cache, output. The most specific name comes first.
-PRICES = (("gpt-6-luna", (0.10, 0.01, 0.125, 0.50)), ("gpt-6.1-terra", (1, 0.05, 1.25, 5)))
-OTHER = (2, 0.10, 2.50, 10)  # The Sol models, and each model that has no line. The bill of the day shows a wrong guess.
+PRICES = (("gpt-6-luna", (0.10, 0.01, 0.125, 0.50)), ("gpt-6.1-terra", (1, 0.05, 1.25, 5)),
+          ("gpt-6-sol", (2, 0.20, 2.50, 10)))
+OTHER = (2, 0.10, 2.50, 10)  # The other Sol models, and each model that has no line. The bill of the day shows a wrong guess.
 
 # The limits, in USD. The replay of December 2026 set them.
 KEY_3H, KEY_DAY = 15, 40            # Each key except production.
