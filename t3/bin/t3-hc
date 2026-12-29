@@ -1,0 +1,35 @@
+#!/bin/sh
+# Stands in front of hc, so that `hc send NAME TEXT` reaches a thread of T3 Code with that name.
+# Everything else goes to hc unchanged. `t3-hc on` puts it in place of ~/.local/bin/hc, and `t3-hc off` takes it away.
+link=$HOME/.local/bin/hc
+real=$HOME/.t3/setup/hc-real
+
+case ${0##*/} in
+  t3-hc)
+    case ${1:-} in
+      on)
+        [ "$(readlink "$link")" = t3-hc ] && { echo "already on"; exit 0; }
+        [ -L "$link" ] || { echo "t3-hc: $link is not a link, so it stays as it is" >&2; exit 1; }
+        target=$(readlink "$link")
+        case $target in /*) ;; *) target=$(dirname "$link")/$target ;; esac
+        ln -sfn "$target" "$real" && ln -s t3-hc "$link.new" && mv -f "$link.new" "$link" && echo "on" ;;
+      off)
+        [ "$(readlink "$link")" = t3-hc ] || { echo "already off"; exit 0; }
+        ln -sfn "$(readlink "$real")" "$link" && echo "off" ;;
+      *) echo "usage: t3-hc on|off" >&2; exit 2 ;;
+    esac
+    exit ;;
+esac
+
+if [ "${1:-}" = send ] && [ $# -ge 3 ]; then
+  case $2 in -*) exec "$real" "$@" ;; esac
+  if [ -f "$HOME/.herdr/orchestrator/t3-thread" ]; then
+    "$HOME/.local/bin/t3-tell" "${2#desktop/}" "$3"
+    code=$?
+    [ "$code" = 3 ] || exit "$code"
+  else
+    # The orchestrator is on the desktop. The hc there decides.
+    case $2 in desktop/*) exec "$real" exec --on desktop --timeout 180 -- /home/phillip/.local/bin/hc send "${2#desktop/}" "$3" ;; esac
+  fi
+fi
+exec "$real" "$@"

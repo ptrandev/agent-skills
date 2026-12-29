@@ -36,3 +36,23 @@ def active():
         found += [entry for entry in json.loads(t3("thread", "list", "--project", project, "--json"))
                   if not entry["settled"]]
     return found
+
+
+def orchestrator():
+    """Return the thread id of the orchestrator, or None when it does not run in T3 Code."""
+    return THREAD_FILE.read_text().strip() if THREAD_FILE.is_file() else None
+
+
+def call(*requests):
+    """Send [tag, payload] requests to the T3 server, for what its command cannot do. Return the values."""
+    token = t3("auth", "session", "issue", "--scope", "orchestration:read", "--scope", "orchestration:operate",
+               "--ttl", "5m", "--label", "herdr-setup", "--token-only").strip()
+    result = subprocess.run(["node", Path(__file__).with_name("rpc.mjs")], input=json.dumps(requests), text=True,
+                            capture_output=True, timeout=120, env={**os.environ, "T3_TOKEN": token})
+    if result.returncode:
+        raise OSError(f"the call to T3 Code failed: {result.stderr.strip()[-500:]}")
+    answers = json.loads(result.stdout)
+    for (tag, _), answer in zip(requests, answers):
+        if answer["_tag"] != "Success":
+            raise OSError(f"{tag} failed: {json.dumps(answer)[:500]}")
+    return [answer.get("value") for answer in answers]

@@ -1,7 +1,7 @@
 [Unit]
-Description=Report stuck T3 workers to the orchestrator, and move its login at a limit
+Description=Report stuck T3 workers to the orchestrator, move its login at a limit, and repair its timers
 After=t3code.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash -lic 'exec t3-orchestrator --watch'
+ExecStart=/bin/bash -lic 't3-timers; exec t3-orchestrator --watch'

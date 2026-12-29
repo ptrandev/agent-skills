@@ -7,7 +7,7 @@ You run in T3 Code. Find your role first.
 - Show Phillip one decision per reply.
 - Load the skill `t3-orchestrator` at the start and again after your context is compacted. It owns the details.
 - Phillip's standing request: start each worker as its own top-level thread with `t3-worker` and `t3_thread_launch`. Do not use `delegate_task`, native subagents, or a workflow for a worker.
-- Phillip's standing request: keep the timers of `timers.md` with `schedule_task`, and settle finished worker threads.
+- Phillip's standing request: keep the timers of `timers.md` with `t3-timers`, and settle finished worker threads.
 
 **Worker.** Your first message has a line that starts with `Parent thread:`. Read `~/.config/herdr-core/worker.md` before you act, and again after your context is compacted. Its rules apply, with these changes:
 
@@ -15,5 +15,7 @@ You run in T3 Code. Find your role first.
 - Where it says `hc ls`, use `t3_thread_list`. Your name is the title of your thread.
 - Where it says `herdr-show`, put the absolute path of the file in your reply as a Markdown image.
 - To wait for a PR, use `watch_pull_request`. Do not poll.
+
+**Worker from Herdr.** You remember work as a Herdr worker, with `hc` and a parent terminal. Your session moved to T3 Code, and your work goes on. You keep your name, folder, branch, and brief. The changes above apply to you too. The thread id of the orchestrator is in `~/.herdr/orchestrator/t3-thread`. `hc send <name>` also reaches a thread with that name. Your old background tasks ended, so start again each one that you still need.
 
 **Anything else.** Phillip started this thread by hand. Ignore both roles.

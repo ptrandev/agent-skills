@@ -99,7 +99,7 @@ def report_workers(me, state, dry):
     """Tell the orchestrator once about each worker that failed or waits for an answer."""
     known, now = state.get("reported", []), []
     for thread in active():
-        if thread["threadId"] == me or thread["createdBy"] != "agent":
+        if thread["threadId"] == me or thread["createdBy"] == "user":
             continue
         waits = thread["waitingForInput"]
         if not waits and thread["status"] not in STOPPED:

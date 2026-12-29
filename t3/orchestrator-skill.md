@@ -72,6 +72,12 @@ A message that starts with `[T3 watch]` names a worker that failed or waits for 
 A message that starts with `[Herdr relay]` is a report of an old Herdr worker. Answer that worker with
 `hc send <name> "<answer>"`.
 
+## Sessions from Herdr
+
+You and the workers of Herdr moved here with their conversations. A worker keeps its name as the title of its thread. So
+the `t...` numbers in the ledger are old: find a worker by its name with `t3_thread_list`. `hc ls` shows only what still
+runs in Herdr. `hc send <name>` reaches a thread with that name, so old scripts and timers still work.
+
 ## Settle threads
 
 **Settle the thread of a worker on your own, without asking, as soon as "Finish a worker" in the skill applies.**
@@ -88,23 +94,15 @@ T3 Code also settles a thread when its PR merges, and after seven days without a
 
 ## Timers
 
-`timers.md` stays the record. A scheduled task survives a restart, so you do not set the timers again at each start.
-`schedule_task` has no cron. Convert each row:
+`timers.md` stays the record, in the same format. `t3-timers` makes the scheduled tasks equal to the file. Its timer also
+runs it every 5 minutes. **Never create or change these tasks by hand.**
 
-| Row | `schedule` |
-|---|---|
-| One time | `{"type":"once","runAt":"2026-12-31T08:32:00-05:00"}` with the offset of that date |
-| Daily, or on weekdays | `{"type":"fixed_time","timeOfDay":"08:41"}`, and `"weekdays":[1]` for Monday. Sunday is 0. |
-| Several times each day | One `fixed_time` task for each time. Name them `<row>-08`, `<row>-12`, and so on. |
-| Every hour or less | `{"type":"interval","everyMs":3600000}` |
-| A range of dates | One `once` task for each date and time |
+1. Change the row in the file.
+2. Run `t3-timers`. It prints each change. If it prints `overdue <name>`, do that prompt now.
+3. After you did the prompt of a one-time row, delete the row, then run `t3-timers`.
 
-1. Change the row in the file first.
-2. Create, change, or delete the tasks of the row. Use the name of the row as the title, its prompt, and this thread.
-3. At a start, compare `list_scheduled_tasks` with the file. Repair only the differences.
-4. For a one-time row in the past, do the prompt now, then delete the row. Delete the fired `once` task too.
-
-T3 Code skips a `fixed_time` run that it missed by more than ten minutes. After a long stop, do the missed checks once.
+The message of a timer starts with `[Timer <name>]`. T3 Code skips a daily run that it missed by more than ten minutes.
+After a long stop, do the missed checks once.
 
 ## Cleanup
 

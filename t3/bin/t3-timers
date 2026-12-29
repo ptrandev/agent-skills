@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Make the scheduled tasks of the orchestrator equal to ~/.herdr/orchestrator/timers.md.
+
+  t3-timers            create, change, and delete tasks until they match the file
+  t3-timers --check    print the differences, and change nothing
+
+T3 Code has no cron, so one row can become more than one task. A one-time row in the past that never ran is printed
+as overdue. The rows stay as they are: the orchestrator deletes a one-time row after it did the prompt.
+"""
+
+import re
+import sqlite3
+import subprocess
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path.home() / ".t3/setup"))
+from threads import ORCHESTRATOR, call, orchestrator, show  # noqa: E402
+
+PREFIX = "herdr-timer:"
+MOST_TASKS = 24  # For one row. A row with more times is a mistake, or it needs an interval.
+
+
+def rows(text):
+    """Return (name, when, prompt) for each row of the table."""
+    found = []
+    for line in text.splitlines():
+        cells = [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", line)]
+        if len(cells) < 6 or cells[1] in ("", "name") or set(cells[1]) <= set("-: "):
+            continue
+        found.append((cells[1], cells[2], "|".join(cells[4:-1])))
+    names = [name for name, _, _ in found]
+    if double := {name for name in names if names.count(name) > 1}:
+        raise ValueError(f"two rows have the same name: {', '.join(sorted(double))}")
+    return found
+
+
+def values(field, low, high):
+    """Expand one cron field."""
+    result = set()
+    for part in field.split(","):
+        match = re.fullmatch(r"(\*|\d+(?:-\d+)?)(?:/(\d+))?", part)
+        if not match:
+            raise ValueError(f"cannot read the cron field {field}")
+        span, step = match.groups()
+        first, last = (low, high) if span == "*" else (int(span.split("-")[0]), int(span.split("-")[-1]))
+        if step and span.isdigit():
+            last = high
+        if not low <= first <= last <= high:
+            raise ValueError(f"the cron field {field} is out of range")
+        result.update(range(first, last + 1, int(step or 1)))
+    return sorted(result)
+
+
+def schedules(when, now):
+    """Return the T3 schedules of one row."""
+    if re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", when):
+        return [{"type": "once", "runAt": datetime.fromisoformat(when).astimezone().isoformat()}]
+    minute, hour, day, month, weekday = when.split()
+    if every := re.fullmatch(r"\*/(\d+)", minute):
+        if (hour, day, month, weekday) != ("*",) * 4:
+            raise ValueError(f"cannot convert {when}")
+        return [{"type": "interval", "everyMs": int(every[1]) * 60000}]
+    if hour == day == month == weekday == "*" and minute.isdigit():
+        return [{"type": "interval", "everyMs": 3600000}]
+    times = [(h, m) for h in values(hour, 0, 23) for m in values(minute, 0, 59)]
+    weekdays = sorted({number % 7 for number in values(weekday, 0, 7)}) if weekday != "*" else None
+    if day == month == "*":
+        found = [{"type": "fixed_time", "timeOfDay": f"{h:02}:{m:02}", **({"weekdays": weekdays} if weekdays else {})}
+                 for h, m in times]
+    elif weekdays:
+        raise ValueError(f"cannot convert {when}")
+    else:
+        days, months = values(day, 1, 31), values(month, 1, 12)
+        dates = [now.date() + timedelta(days=ahead) for ahead in range(366)]
+        moments = [datetime(date.year, date.month, date.day, h, m) for date in dates
+                   if date.day in days and date.month in months for h, m in times]
+        found = [{"type": "once", "runAt": moment.astimezone().isoformat()} for moment in moments if moment > now]
+    if len(found) > MOST_TASKS:
+        raise ValueError(f"{when} needs {len(found)} tasks")
+    return found
+
+
+def suffix(schedule):
+    if schedule["type"] == "once":
+        return re.sub(r"\D", "", schedule["runAt"][:16])
+    return schedule.get("timeOfDay", "every").replace(":", "")
+
+
+def same_schedule(a, b):
+    if a["type"] == b["type"] == "once":
+        return datetime.fromisoformat(a["runAt"].replace("Z", "+00:00")) == datetime.fromisoformat(b["runAt"])
+    return {key: value for key, value in a.items() if value is not None} == b
+
+
+def plan(text, tasks, now):
+    """Return (tasks to save, ids to delete, overdue names)."""
+    known = {task["id"]: task for task in tasks if task["id"].startswith(PREFIX)}
+    wanted, save, overdue = set(), [], []
+    for name, when, prompt in rows(text):
+        found = schedules(when, now)
+        for schedule in found:
+            key = f"{PREFIX}{name}:{suffix(schedule)}"
+            wanted.add(key)
+            old = known.get(key)
+            if schedule["type"] == "once" and datetime.fromisoformat(schedule["runAt"]) <= now.astimezone():
+                if not old or not old["lastRunAt"]:
+                    overdue.append(name)
+                continue
+            title = name if len(found) == 1 else f"{name} {suffix(schedule)}"
+            text_of_task = f"[Timer {name}] {prompt}"
+            if not old or (old["title"], old["prompt"], old["enabled"]) != (title, text_of_task, True) \
+                    or not same_schedule(old["schedule"], schedule):
+                save.append({"id": key, "title": title, "prompt": text_of_task, "schedule": schedule})
+    return save, sorted(set(known) - wanted), overdue
+
+
+def main():
+    check = sys.argv[1:] == ["--check"]
+    if sys.argv[1:] and not check:
+        sys.exit(__doc__)
+    me = orchestrator()
+    if not me:
+        sys.exit("t3-timers: there is no orchestrator thread. Run t3-orchestrator.")
+    try:
+        text = (ORCHESTRATOR / "timers.md").read_text()
+        tasks = call(["scheduledTasks.subscribe", {}])[0]["tasks"]
+        save, delete, overdue = plan(text, tasks, datetime.now())
+        for task in save:
+            print(f"save {task['title']}: {task['schedule']}")
+        for key in delete:
+            print(f"delete {key.removeprefix(PREFIX)}")
+        for name in overdue:
+            print(f"overdue {name}")
+        if check or not (save or delete):
+            print("differences found" if save or delete else "timers: no change")
+            return
+        thread = show(me)
+        common = {"enabled": True, "projectId": thread["projectId"], "threadId": me, "threadMode": "continue",
+                  "sendMode": "queue", "workspaceStrategy": {"type": "root"}, "runtimeMode": "full-access",
+                  "interactionMode": "default",
+                  "modelSelection": {"instanceId": thread["providerInstanceId"], "model": thread["model"]}}
+        call(*[["scheduledTasks.upsert", {**common, **task}] for task in save],
+             *[["scheduledTasks.delete", {"id": key}] for key in delete])
+        print(f"timers: {len(save)} saved, {len(delete)} deleted")
+    except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
+        sys.exit(f"t3-timers: {error}")
+
+
+if __name__ == "__main__":
+    main()
