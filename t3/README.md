@@ -27,6 +27,7 @@ The setup has two machines:
 | `routines.md` | The rules for the worker `routines` and each other standing worker that a timer starts. |
 | `bin/t3-timers` | Makes the scheduled tasks equal to `timers.md`, starts the worker `routines`, and reports a timer without a result. |
 | `bin/t3-note` | Writes one line to the digest. With `--send`, it sends the results for Phillip at 9:00 and 18:00. |
+| `bin/t3-openai-watch` | Tells the orchestrator once about each jump in the OpenAI spend. It uses no model. See "OpenAI watch". |
 | `bin/t3-from-herdr` | Moves one live Claude Code session from a Herdr terminal into T3 Code, with its conversation. |
 | `bin/t3-tell` | Sends a message to a thread by its name. |
 | `bin/t3-hc` | Stands in front of `hc`, so that `hc send <name>` also reaches T3 threads. |
@@ -34,7 +35,7 @@ The setup has two machines:
 | `bin/t3-worktree-setup` | Copies the ignored env files into a worktree that T3 Code creates, and runs the setup hook of the repo. |
 | `cleanup.md` | The changes to the Herdr cleanup procedure. The cleanup worker reads it. |
 | `lib/` | The connection of the scripts in `bin/` to T3 Code. `rpc.mjs` needs Node 22 or later. |
-| `systemd/` | Two timers. One runs `t3-timers`, `t3-note --send`, `t3-takeover --auto`, and `t3-orchestrator --watch` every five minutes. The other runs `t3-backup` once a day. `install` copies it on the desktop only. |
+| `systemd/` | Three timers. One runs `t3-timers`, `t3-note --send`, `t3-takeover --auto`, and `t3-orchestrator --watch` every five minutes. Another runs `t3-backup` once a day. The third runs `t3-openai-watch` every hour. `install` copies it on the desktop only. |
 | `tests/` | The tests. They use temporary home folders and stand-in commands. |
 
 ## Logins
@@ -109,7 +110,7 @@ Do these steps on the desktop:
 3. Add the folder of the orchestrator: `t3 project add ~/.herdr/orchestrator`.
 4. Run `t3-orchestrator`. It starts the orchestrator thread on Claude Ultra and prints its link. A second run
    only prints the link.
-5. Start the timers: `systemctl --user enable --now t3-orchestrator.timer t3-backup.timer`.
+5. Start the timers: `systemctl --user enable --now t3-orchestrator.timer t3-backup.timer t3-openai-watch.timer`.
 
 `install` does not start the timers. It copies the files and does not link them. After a `git pull`,
 run it again. A second run without a change in the sources changes nothing.
@@ -154,6 +155,31 @@ time of a row. To see the differences without a change, run `t3-timers --check`.
 
 T3 Code skips a daily run that it missed by more than ten minutes. `t3-timers` runs it then, up to 12 hours late. Of one
 row, it runs only the newest missed time. A one-time run that never ran shows as `overdue`.
+
+## OpenAI watch
+
+`t3-openai-watch` runs at minute 7 of each hour on the desktop. It reads the OpenAI usage by key, prices it, and sends one
+message for each jump. It only reads. It stops nothing.
+
+| Alarm | Limit |
+|---|---|
+| Each key except production | More than 15 USD in 3 hours, or more than 40 USD in 24 hours |
+| The production key | In 3 hours, 10 USD and 50% more than its member questions normally cost |
+| The production key, questions included | More than 45 USD in 3 hours, or more than 150 USD in 24 hours |
+| The bill of yesterday | 15 USD more for one key than the priced usage |
+| The watch itself | No good read for 6 hours, or no new usage in the report for 8 hours while members ask questions |
+
+- "Normally" is the mean cost of one question in the 7 days before.
+- A new jump of the same key counts as new after more than 3 hours under the limit.
+- The report of OpenAI can be hours late, and then the alarm is late too. Each run looks at the last 30 hours again.
+- The limits and the model prices are at the top of the script.
+
+The settings are in `~/.config/herdr-core/openai-watch.json`, because this repository is public. It needs `env_file` (a file with
+`SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, and `SUPABASE_ACCESS_TOKEN`), `vault_function`, `admin_key` (its name in the vault),
+`production_key` (its name at OpenAI), and `questions_sql` (rows of `hour`, `n`, and `usd` for 9 days). The script never
+prints a key.
+
+To test it, run `t3-openai-watch --out <file>`. It writes the alarms to the file and sends nothing.
 
 ## Quiet orchestrator thread
 
