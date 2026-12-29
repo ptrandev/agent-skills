@@ -63,6 +63,29 @@ class Jumps(unittest.TestCase):
             self.spend("Dev", hour, 2)
         self.assertEqual(len(self.look()), 1)
 
+    def test_a_developer_key_alarms_at_a_fast_hour_the_day_budget_and_each_doubling(self):
+        day = NOW // 86400 * 86400
+
+        def alarms(hour, usd):
+            self.hours[day + hour * HOUR].setdefault("Mine", {})["gpt-6-sol"] = [usd, 10]
+            return watch.look(self.hours, {}, self.questions, "Prod", self.state, NOW, {"Mine"})
+
+        self.assertEqual(alarms(0, 4.9), [])
+        self.assertEqual(alarms(1, 4.9), [])
+        self.hours[day]["Mine"]["gpt-6-sol"][0] = self.hours[day + HOUR]["Mine"]["gpt-6-sol"][0] = 1
+        self.assertIn("used 5 USD in one hour", alarms(2, 5.1)[0])
+        self.assertIn("budget of 10 USD", alarms(3, 3.2)[0])
+        self.assertEqual(alarms(4, 5), [])
+        self.assertIn("used 20 USD", alarms(5, 5)[0])
+        self.assertIn("used 170 USD", alarms(6, 150)[0])
+        self.assertEqual(alarms(7, 1), [])
+
+    def test_the_developer_budget_starts_again_at_midnight_utc(self):
+        day = NOW // 86400 * 86400
+        for hour in range(-4, 4):
+            self.hours[day + hour * HOUR]["Mine"] = {"gpt-6-sol": [2.4, 10]}
+        self.assertEqual(watch.look(self.hours, {}, self.questions, "Prod", self.state, NOW, {"Mine"}), [])
+
     def test_production_counts_against_its_questions(self):
         busy = self.first + 10 * HOUR
         self.questions[busy] = (400, 20.0)

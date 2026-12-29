@@ -38,7 +38,8 @@ PRICES = (("gpt-6-luna", (0.10, 0.01, 0.125, 0.50)), ("gpt-6.1-terra", (1, 0.05,
 OTHER = (2, 0.10, 2.50, 10)  # The other Sol models, and each model that has no line. The bill of the day shows a wrong guess.
 
 # The limits, in USD. The replay of December 2026 set them.
-KEY_3H, KEY_DAY = 15, 40            # Each key except production.
+KEY_3H, KEY_DAY = 15, 40            # Each other key, for example of another product.
+DEV_HOUR, DEV_DAY = 5, 10           # Each developer key: in one hour, and the budget of a UTC day (Phillip, 29 Dec 2026).
 OVER_3H, OVER_SHARE = 10, 0.5       # Production: over the normal cost of the questions, in USD and as a share of it.
 ALL_3H, ALL_DAY = 45, 150           # Production: with the questions, for a flood of them.
 UNPRICED = 15                       # The bill of a day over the priced usage.
@@ -102,7 +103,8 @@ def morning_note(openai, projects, name, now):
 
 
 def read(config, now):
-    """Return hourly usage, the previous day's bill, question counts, and the OpenAI client and projects for the morning note."""
+    """Return hourly usage, the previous day's bill, question counts, the names of the developer keys, and the OpenAI client
+    and projects for the morning note."""
     env = dict(line.split("=", 1) for line in Path(config["env_file"]).expanduser().read_text().splitlines()
                if "=" in line and not line.startswith("#"))
     env = {name: value.strip().strip("\"'") for name, value in env.items()}
@@ -123,11 +125,13 @@ def read(config, now):
             if not page:
                 return rows
 
-    names = {}
+    names, developers = {}, set()
     projects = openai("projects", limit=100)
     for project in projects:  # Far fewer than 100 projects and keys exist, so one page holds them.
         for key in openai(f"projects/{project['id']}/api_keys", limit=100):
             names[key["id"]] = key["name"]
+            if project["name"] == config.get("developer_project"):
+                developers.add(key["name"])
 
     def name(row):
         found = row.get("api_key_id")
@@ -154,7 +158,7 @@ def read(config, now):
                {"Authorization": f"Bearer {env['SUPABASE_ACCESS_TOKEN']}"},
                {"query": config["questions_sql"], "read_only": True})
     questions = {int(row["hour"]): (int(row["n"]), float(row["usd"] or 0)) for row in rows}
-    return hours, bill, questions, openai, projects
+    return hours, bill, questions, developers, openai, projects
 
 
 def usage_of(hours, key, start, end):
@@ -167,7 +171,28 @@ def usage_of(hours, key, start, end):
     return total
 
 
-def jumps(hours, questions, production, events):
+def developer_jumps(hours, developers, events):
+    """Return the new events of the developer keys, like `jumps`. Each UTC day alarms at a fast hour, over the budget of the
+    day, and each time the total doubles after that. So a run that goes on does not stay silent after its first alarm."""
+    found = []
+    for key in sorted(developers):
+        event = events.setdefault(key, {})
+        for day in sorted({hour // DAY * DAY for hour in hours}):
+            spent = {hour: sum(usd for usd, _ in keys.get(key, {}).values())
+                     for hour, keys in hours.items() if hour // DAY * DAY == day}
+            total, fast = sum(spent.values()), [hour for hour, usd in spent.items() if usd > DEV_HOUR]
+            level = 1 if fast else 0
+            while total > DEV_DAY * 2 ** max(level - 1, 0):
+                level = max(level, 1) + 1
+            if level and [day, level] > event.get("level", [0, 0]):
+                event["level"] = [day, level]
+                start = min(hour for hour, usd in spent.items() if usd)
+                found.append((key, "budget" if level > 1 else "fast", start if level > 1 else fast[0],
+                              day + DAY if level > 1 else fast[0] + HOUR, total if level > 1 else spent[fast[0]]))
+    return found
+
+
+def jumps(hours, questions, production, events, developers=()):
     """Return the new events as (key, kind, start, end, usd), and note them in `events`.
 
     `events` is {key: {"hot": last hour over a 3-hour limit, "told": hour of the last alarm}}. The hours of the report fill up
@@ -184,7 +209,7 @@ def jumps(hours, questions, production, events):
         count = sum(n for n, _ in week)
         return questions.get(hour, (0, 0))[0] * sum(usd for _, usd in week) / count if count else spent(production, hour)
 
-    for key in sorted({key for keys in hours.values() for key in keys} - {"no key"}):
+    for key in sorted({key for keys in hours.values() for key in keys} - {"no key", *developers}):
         event = events.setdefault(key, {"hot": 0, "told": 0})
         for hour in sorted(hours):
             three = range(hour - 2 * HOUR, hour + HOUR, HOUR)
@@ -278,16 +303,22 @@ def words(jump, hours, questions, production):
                f"normally cost, since {clock(start)}."
         return f"{text} Mostly {model}, {calls} calls in all: likely a background job, a local run on this key, or dearer answers."
     text = f"OpenAI spend jumped: the key {key} used {usd:.0f} USD since {clock(start)}, mostly {model}."
+    if kind == "budget":
+        text = f"OpenAI spend jumped: the developer key {key} used {usd:.0f} USD since {clock(start)}, over its budget of " \
+               f"{DEV_DAY} USD for that UTC day, mostly {model}."
+    if kind == "fast":
+        text = f"OpenAI spend jumped: the developer key {key} used {usd:.0f} USD in one hour from {clock(start)}, mostly {model}."
     if folders := runs(start, end):
         return f"{text} Likely from {', '.join(folders)} (the log of key runs)."
     names = workers(start, end)
     return f"{text} No run is in the key log. Workers at that time: {', '.join(names) or 'none'}."
 
 
-def look(hours, bill, questions, production, state, now):
+def look(hours, bill, questions, production, state, now, developers=()):
     """Return the alarms of one good read, and note them in `state`."""
     events = state.setdefault("events", {})
-    alarms = [words(jump, hours, questions, production) for jump in jumps(hours, questions, production, events)]
+    found = developer_jumps(hours, developers, events) + jumps(hours, questions, production, events, developers)
+    alarms = [words(jump, hours, questions, production) for jump in found]
     alarms += [f"OpenAI billed {over:.0f} USD more for the key {key} on {clock(start)[:-10]} than its text usage explains. "
                "Likely another product or a new price." for key, over, start in unpriced(hours, bill, events, now)]
     newest = max((hour for hour, keys in hours.items() if keys.get(production)), default=min(hours, default=now))
@@ -322,8 +353,8 @@ def main():
     state = {} if first else json.loads(MEMORY.read_text())
     try:
         config = json.loads(CONFIG.read_text())
-        hours, bill, questions, openai, projects = read(config, now)
-        alarms = look(hours, bill, questions, config["production_key"], state, now)
+        hours, bill, questions, developers, openai, projects = read(config, now)
+        alarms = look(hours, bill, questions, config["production_key"], state, now, developers)
         for name in ("failing_since", "failure", "failure_told"):
             state.pop(name, None)
         state["read"] = now

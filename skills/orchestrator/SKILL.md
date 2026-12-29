@@ -109,6 +109,10 @@ separately.
 1. Write the brief to `~/.herdr/orchestrator/briefs/<name>.md`, for a peer: Phillip's words, the goal, the
    success test, the files in scope, what is out of scope, and the evidence that the report must carry.
    List each unknown fact as a question for the worker. `herdr-worker` adds the report address and the mode rules.
+   **If the brief asks for replays, judges, or another model run of our own, add the line
+   `Model runs: <CLI or API>, <number> cases, at most <amount> USD`.** The default is the CLI, one case first, then at most
+   10 cases, and 2 USD. Before you ask several workers, add up their amounts: all workers together share 10 USD of the paid
+   API in a UTC day, and one plan of the CLI. A run above 5 USD, or above the 10 USD, needs a yes from Phillip.
 2. Create the worktree and start the worker in one call:
 
    ```sh

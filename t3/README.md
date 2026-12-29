@@ -175,7 +175,8 @@ message for each jump. It only reads. It stops nothing.
 
 | Alarm | Limit |
 |---|---|
-| Each key except production | More than 15 USD in 3 hours, or more than 40 USD in 24 hours |
+| Each developer key | More than 5 USD in one hour, more than 10 USD in a UTC day, and each time that day total doubles |
+| Each other key except production | More than 15 USD in 3 hours, or more than 40 USD in 24 hours |
 | The production key | In 3 hours, 10 USD and 50% more than its member questions normally cost |
 | The production key, questions included | More than 45 USD in 3 hours, or more than 150 USD in 24 hours |
 | The bill of yesterday | 15 USD more for one key than the priced usage |
@@ -184,6 +185,7 @@ message for each jump. It only reads. It stops nothing.
 - "Normally" is the mean cost of one question in the 7 days before.
 - A new jump of the same key counts as new after more than 3 hours under the limit.
 - The report of OpenAI can be hours late, and then the alarm is late too. Each run looks at the last 30 hours again.
+- A developer key is a key of the project `developer_project`.
 - The limits and the model prices are at the top of the script.
 
 The settings are in `~/.config/herdr-core/openai-watch.json`, because this repository is public. It needs `env_file` (a file with
