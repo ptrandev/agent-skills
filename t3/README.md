@@ -199,6 +199,49 @@ month to date against 200 USD. It covers all keys in that project. The watch set
 
 To test it, run `t3-openai-watch --out <file>`. It writes the alarms to the file and sends nothing.
 
+## Model gate
+
+`model-gate` holds the paid OpenAI key of our own test runs on the desktop. A worker gets no key. It gets a token for one
+run, and the gate sends its calls to OpenAI.
+
+```sh
+model-gate run --worker <name> --reason "<what the CLI cannot show>" --usd <amount> -- <command>
+model-gate status
+```
+
+| Limit | What happens |
+|---|---|
+| No worker, reason, or amount | The run gets no key. The message names the CLI login. |
+| A run above 5 USD | It needs `--approved "<the yes of Phillip, with its time>"`. The next summary shows him each use of a yes. |
+| All workers together above 10 USD in a UTC day | A new run is refused without `--approved`. The sum counts the used cost and the open amount of each running job. |
+| A run reaches its amount | The gate refuses its next call. The run keeps its results. |
+| The gate or its record cannot be read | There is no paid run. |
+
+- The command finds the token in `OPENAI_API_KEY` and `FN_OPENAI_API_KEY`, and the address in `OPENAI_BASE_URL` and
+  `MODEL_STUB_URL`. So `developerKey` and the local stack of pointsgpt work without a change.
+- For a local stack, add `--keep`: `model-gate run ... --usd 1 --keep -- npm run local:up`. End it with `model-gate close <id>`.
+- A run without a call for an hour gives back what it did not use. Its next call takes it again.
+- A call reserves its input and 3,000 output tokens first. A longer answer can pass the amount by its own cost.
+- The gate passes only text calls and transcriptions of OpenAI, for the models in `PRICES` at the top of the script.
+
+The gate runs in the Docker container `model-gate`. The key and the record are in the Docker volume `model-gate`, so no file
+in the home folder holds the key. To install or update it, run `model-gate install </dev/null`. To change the key, run
+`model-gate install` with the new key on stdin. **Do not delete the volume.** It holds the only copy of the key.
+
+These ways past it stay open. The watch above finds them, and the hard limit at OpenAI stops them:
+
+- A worker that reads the Docker volume on purpose. All workers run as the same user, so nothing on this machine can stop that.
+- A worker that invents a yes. Phillip sees the text of each yes in the summary.
+- A copy of the key on another machine.
+
+## Codex test runs
+
+`t3-codex` stands in front of `codex`. It refuses `codex exec` when 50% of the week of the ChatGPT plan is used, or when the
+plan cannot be read. The other half stays for real work, and no test run takes paid credits. For a review or other real
+work, set `CODEX_WORK=1`. Then the limit is 95%. All other commands of `codex` pass unchanged.
+The timer runs `t3-codex on` every 5 minutes, because an update of `codex` puts back its own link. To stop it, take
+`t3-codex on` out of `t3-orchestrator.service`, then run `t3-codex off`.
+
 ## Quiet orchestrator thread
 
 The orchestrator reads a very long context at each message, so routine work does not go there. The column `to` of

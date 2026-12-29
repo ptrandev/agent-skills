@@ -125,7 +125,8 @@ blind Claude reviewer back into an in-session pass.
 
 1. **Read `$CLAUDE_SKILL_DIR/SKILL.md` first.** It owns its CLI flags, filesystem boundaries,
    auth handling, and output checks. For Codex, use `codex review` for review mode and
-   `codex exec` for the adversarial prompt. A wrong flag can write an empty output file, which
+   `CODEX_WORK=1 codex exec` for the adversarial prompt, because `codex exec` alone counts as a
+   test run and stops earlier. A wrong flag can write an empty output file, which
    must never read as a dry round.
 2. Launch Codex as ONE background Bash job (`run_in_background: true`), mirroring the
    review/challenge CLI calls you just read. Group its review + challenge into that single job,

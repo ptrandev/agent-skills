@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""Give our own test runs the paid OpenAI key, inside one budget for all workers together.
+
+  model-gate run --worker NAME --reason TEXT --usd N [--approved TEXT] [--keep] -- COMMAND...
+  model-gate status          what the UTC day used, and the open runs
+  model-gate close ID        end a run of --keep, and give back what it did not use
+  model-gate install         on the desktop: read the key from stdin, and start the gate in Docker
+
+Use the CLI login first (`codex exec`, `claude -p`). The gate is for what the CLI cannot show: latency, cache cost, or the
+real app. COMMAND gets a token of this run in place of the key, and the address of the gate. The gate holds the key, prices
+each call, and stops the run at N USD. t3/README.md, "Model gate", has the rules and what they do not stop.
+"""
+
+import argparse
+import hashlib
+import http.client
+import json
+import os
+import re
+import secrets
+import signal
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+DAY_USD = 10      # All workers together, in one UTC day (Phillip, 29 Dec 2026).
+RUN_USD = 5       # A larger run needs a yes from Phillip.
+IDLE = 3600       # A run without a call for this long gives back what it did not use. Its next call takes it again.
+LIFE = 86400
+WAIT = 300        # A call waits this long for the open calls of its run, when their cost can still pass the amount.
+PORT = 27900
+NAME = "model-gate"  # The container and its volume.
+IMAGE = "python:3.13-slim"
+
+# USD for 1M tokens: input, input from the cache, input written to the cache, output. The bill of the day shows a wrong one.
+PRICES = {
+    "gpt-6-sol": (2, 0.20, 2.50, 10), "gpt-6.1-sol": (2, 0.10, 2.50, 10), "gpt-6.2-sol": (2, 0.10, 2.50, 10),
+    "gpt-6.1-terra": (1, 0.05, 1.25, 5), "gpt-6-luna": (0.10, 0.01, 0.125, 0.50), "gpt-5.6-luna": (0.20, 0.02, 0.25, 1.20),
+    "gpt-6-astra": (10, 10, 12.50, 50),
+}
+SEARCH_USD = 0.01        # Each web search of a model.
+TRANSCRIPTION_USD = 0.02
+OUTPUT_TOKENS = 3000     # The output that a call is taken to have until its usage is known.
+PATHS = ("/v1/responses", "/v1/chat/completions", "/v1/audio/transcriptions")
+CLI_FIRST = ("No paid key. Use the CLI login first: `codex exec` or `claude -p`, one case, then at most 10. If the CLI cannot show "
+             "it, run: model-gate run --worker <name> --reason \"<what the CLI cannot show>\" --usd <amount> -- <command>")
+
+
+class Refused(Exception):
+    pass
+
+
+def price(model, uncached, cached, written, output):
+    rate = PRICES.get(re.sub(r"-20\d\d-?\d\d-?\d\d$", "", model or ""))
+    if not rate:
+        raise Refused(f"The gate has no price for the model {model}. Add it to PRICES in t3/bin/model-gate.")
+    return sum(count * usd for count, usd in zip((uncached, cached, written, output), rate)) / 1e6
+
+
+def cost_of(model, body):
+    """The cost in the usage of an answer, plain or as a stream, or None when it holds no usage."""
+    lines = [line[5:] for line in body.splitlines() if line.startswith(b"data:")] or [body]
+    for line in reversed(lines):
+        if b'"usage"' not in line:
+            continue
+        try:
+            answer = json.loads(line)
+        except ValueError:
+            continue
+        answer = answer.get("response") or answer
+        usage = answer.get("usage")
+        if not usage:
+            continue
+        details = usage.get("input_tokens_details") or usage.get("prompt_tokens_details") or {}
+        cached, written = details.get("cached_tokens") or 0, details.get("cache_write_tokens") or 0
+        tokens = usage.get("input_tokens", usage.get("prompt_tokens", 0))
+        searches = sum(item.get("type") == "web_search_call" for item in answer.get("output") or [])
+        output = usage.get("output_tokens", usage.get("completion_tokens", 0))
+        return price(model, tokens - cached - written, cached, written, output) + searches * SEARCH_USD
+    return None
+
+
+class Ledger:
+    """The runs and their calls. One lock guards each check together with its write, so parallel starts cannot pass a limit."""
+
+    def __init__(self, path, clock=time.time):
+        self.clock = clock
+        self.free = threading.Condition()
+        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self.db.execute("""create table if not exists run (id text primary key, token text unique, worker text, reason text,
+            usd real, approved text, folder text, command text, at real, last real, closed integer default 0)""")
+        self.db.execute("""create table if not exists call (id integer primary key, run text, at real, model text, usd real,
+            open integer default 1)""")
+        self.db.execute("update call set open = 0")  # A stop of the gate cut these. They keep their full estimate.
+
+    def one(self, sql, *values):
+        return self.db.execute(sql, values).fetchone()
+
+    def used(self, run):
+        return self.one("select coalesce(sum(usd), 0) from call where run = ?", run)[0]
+
+    def day(self, without=None):
+        """What the calls of this UTC day cost, and what the active runs can still use."""
+        now = self.clock()
+        spent = self.one("select coalesce(sum(usd), 0) from call where at >= ?", now // 86400 * 86400)[0]
+        active = self.db.execute("select id, usd from run where not closed and last > ? and id is not ?",
+                                 (now - IDLE, without)).fetchall()
+        return spent, sum(max(0, usd - self.used(run)) for run, usd in active)
+
+    def check_day(self, more, approved, without=None):
+        spent, reserved = self.day(without)
+        if spent + reserved + more > DAY_USD + 1e-9 and not approved:
+            raise Refused(f"Refused: the workers together have {DAY_USD} USD for a UTC day. {spent:.2f} USD is used and "
+                          f"{reserved:.2f} USD is reserved, so {more:.2f} USD does not fit. See `model-gate status`. Use the CLI "
+                          "login, or ask the orchestrator for a yes from Phillip and pass it with --approved.")
+
+    def start(self, ask):
+        worker, reason, approved = (str(ask.get(name) or "").strip() for name in ("worker", "reason", "approved"))
+        try:
+            usd = float(ask.get("usd") or 0)
+        except (TypeError, ValueError):
+            usd = 0
+        if not worker or len(reason) < 10 or not 0 < usd < 1000:
+            raise Refused(CLI_FIRST)
+        if usd > RUN_USD and not approved:
+            raise Refused(f"Refused: a run above {RUN_USD} USD needs a yes from Phillip. Make the set smaller, use the CLI login, or "
+                          "ask the orchestrator for his yes and pass it with --approved.")
+        with self.free:
+            self.check_day(usd, approved)
+            run, token, now = secrets.token_hex(3), f"sk-gate-{secrets.token_urlsafe(24)}", self.clock()
+            self.db.execute("insert into run values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+                            (run, hashlib.sha256(token.encode()).hexdigest(), worker, reason, usd, approved,
+                             str(ask.get("folder"))[:300], str(ask.get("command"))[:300], now, now))
+        return {"id": run, "token": token}
+
+    def take(self, token, model, estimate):
+        """Reserve the estimate of one call, and return the number of the call."""
+        until = time.monotonic() + WAIT
+        with self.free:
+            while True:
+                row = self.one("select id, usd, approved, at, last, closed from run where token = ?",
+                               hashlib.sha256(token.encode()).hexdigest())
+                if not row:
+                    raise Refused(CLI_FIRST)
+                run, usd, approved, at, last, closed = row
+                now = self.clock()
+                if closed or now - at > LIFE:
+                    raise Refused("The gate closed this run. Start a new one with `model-gate run`.")
+                used = self.used(run)
+                if used + estimate <= usd:
+                    if last <= now - IDLE:
+                        self.check_day(usd - used, approved, run)
+                    self.db.execute("update run set last = ? where id = ?", (now, run))
+                    return self.db.execute("insert into call (run, at, model, usd) values (?, ?, ?, ?)",
+                                           (run, now, model, estimate)).lastrowid
+                busy = self.one("select count(*) from call where run = ? and open", run)[0]
+                if not busy or not self.free.wait(max(0, until - time.monotonic())):
+                    raise Refused(f"The run {run} stops here: it used {used:.2f} of its {usd:.2f} USD, and the next call can cost "
+                                  f"{estimate:.2f} USD. Read the results that you have before you ask for more.")
+
+    def settle(self, call, usd):
+        """Note what a call cost. None keeps the estimate, because the answer broke off and OpenAI can still bill it."""
+        with self.free:
+            self.db.execute("update call set open = 0, usd = coalesce(?, usd) where id = ?", (usd, call))
+            self.free.notify_all()
+
+    def close(self, run):
+        with self.free:
+            self.db.execute("update run set closed = 1 where id = ?", (run,))
+            row = self.one("select usd from run where id = ?", run)
+            if not row:
+                raise Refused(f"There is no run {run}.")
+            calls = self.one("select count(*) from call where run = ?", run)[0]
+            return {"id": run, "usd": row[0], "used": self.used(run), "calls": calls}
+
+    def status(self):
+        with self.free:
+            spent, reserved = self.day()
+            names = ("id", "worker", "reason", "usd", "approved", "at", "last", "closed")
+            rows = self.db.execute(f"select {', '.join(names)} from run where last > ? order by at", (self.clock() - 86400,))
+            runs = [{**dict(zip(names, row)), "used": self.used(row[0])} for row in rows.fetchall()]
+            return {"budget": DAY_USD, "spent": spent, "reserved": reserved, "runs": runs}
+
+
+class Gate(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    ledger = key = upstream = None
+
+    def log_message(self, *_):
+        pass
+
+    def reply(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def guarded(self, work):
+        try:
+            return work()
+        except Refused as refusal:
+            # 403, because the clients try a 429 and a 5xx again.
+            self.reply(403, {"error": {"code": "model_gate", "message": str(refusal)}})
+        except sqlite3.Error as error:
+            self.reply(403, {"error": {"code": "model_gate", "message": f"Refused: the budget cannot be read ({error})."}})
+
+    def do_GET(self):
+        if self.path != "/status":
+            return self.reply(404, {"error": {"message": "The gate has no such page."}})
+        self.guarded(lambda: self.reply(200, self.ledger.status()))
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        path = self.path.removeprefix("/api.openai.com")
+        if path == "/runs":
+            return self.guarded(lambda: self.reply(200, self.ledger.start(json.loads(body))))
+        if closing := re.fullmatch(r"/runs/([0-9a-f]+)/close", path):
+            return self.guarded(lambda: self.reply(200, self.ledger.close(closing[1])))
+        self.guarded(lambda: self.forward(path, body))
+
+    def forward(self, path, body):
+        if path not in PATHS:
+            raise Refused(f"The gate cannot price {path}. It passes only {', '.join(PATHS)}.")
+        if path.endswith("transcriptions"):
+            model, estimate = "transcription", TRANSCRIPTION_USD
+        else:
+            try:
+                ask = json.loads(body)
+            except ValueError:
+                raise Refused("The gate cannot read this request.") from None
+            if ask.get("background"):
+                raise Refused("The gate cannot price a background answer.")
+            model = ask.get("model")
+            limit = ask.get("max_output_tokens") or ask.get("max_completion_tokens") or ask.get("max_tokens") or OUTPUT_TOKENS
+            estimate = price(model, 0, 0, len(body) / 4, min(limit, OUTPUT_TOKENS))
+        call = self.ledger.take((self.headers.get("Authorization") or "").removeprefix("Bearer ").strip(), model, estimate)
+        usd = None
+        try:
+            usd = self.pass_on(path, body, model)
+        finally:
+            self.ledger.settle(call, usd)
+
+    def pass_on(self, path, body, model):
+        """Send the call to OpenAI and its answer to the client. Return its cost, or None when it is not known."""
+        kind = http.client.HTTPSConnection if self.upstream.scheme == "https" else http.client.HTTPConnection
+        openai = kind(self.upstream.netloc, timeout=600)
+        try:
+            openai.request("POST", path, body, {
+                **{name: value for name in ("Content-Type", "Accept", "OpenAI-Beta") if (value := self.headers.get(name))},
+                "Authorization": f"Bearer {self.key}", "Accept-Encoding": "identity"})
+            answer = openai.getresponse()
+        except OSError as error:
+            self.reply(502, {"error": {"message": f"OpenAI did not answer the gate: {type(error).__name__}"}})
+            return None
+        try:
+            self.close_connection = True
+            self.send_response(answer.status)
+            for name, value in answer.getheaders():
+                if name.lower() in ("content-type", "retry-after", "x-request-id", "openai-processing-ms") \
+                        or name.lower().startswith("x-ratelimit"):
+                    self.send_header(name, value)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            seen = b""
+            while part := answer.read1(65536):
+                seen += part
+                self.wfile.write(part)
+                self.wfile.flush()
+        except (OSError, http.client.HTTPException):
+            return None
+        finally:
+            openai.close()
+        if answer.status >= 400:
+            return 0
+        return TRANSCRIPTION_USD if model == "transcription" else cost_of(model, seen)
+
+
+def serve(folder, host, port):
+    Gate.ledger = Ledger(folder / "gate.db")
+    Gate.key = (folder / "key").read_text().strip()
+    Gate.upstream = urlsplit(os.environ.get("MODEL_GATE_UPSTREAM", "https://api.openai.com"))
+    ThreadingHTTPServer.request_queue_size = 128
+    ThreadingHTTPServer((host, port), Gate).serve_forever()
+
+
+# The part that a worker runs.
+
+def address():
+    return f"http://127.0.0.1:{os.environ.get('MODEL_GATE_PORT', PORT)}"
+
+
+def ask_gate(path, body=None):
+    request = urllib.request.Request(address() + path, None if body is None else json.dumps(body).encode(), method="GET" if body is None else "POST")
+    try:
+        with urllib.request.urlopen(request, timeout=30) as answer:
+            return json.load(answer)
+    except urllib.error.HTTPError as error:
+        try:
+            sys.exit(f"model-gate: {json.load(error)['error']['message']}")
+        except (ValueError, KeyError):
+            sys.exit(f"model-gate: the gate answered {error.code}")
+    except OSError as error:
+        sys.exit(f"model-gate: the gate does not answer, so there is no paid key ({error}). Use the CLI login. "
+                 f"On the desktop, look at `docker logs {NAME}`.")
+
+
+def environment(token):
+    here, port = address(), urlsplit(address()).port
+    inside = f"http://host.docker.internal:{port}"
+    return {**os.environ, "MODEL_GATE": "1", "OPENAI_API_KEY": token, "OPENAI_BASE_URL": f"{here}/v1", "MODEL_STUB_URL": here,
+            # The local stack of pointsgpt passes FN_<NAME> to its functions, and they run in Docker.
+            "FN_OPENAI_API_KEY": token, "FN_MODEL_STUB_URL": inside}
+
+
+def run(args):
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not command or not args.worker or not args.reason or not args.usd:
+        sys.exit(f"model-gate: {CLI_FIRST}")
+    opened = ask_gate("/runs", {"worker": args.worker, "reason": args.reason, "usd": args.usd, "approved": args.approved,
+                                "folder": os.getcwd(), "command": " ".join(command)})
+    if args.approved:
+        # Phillip sees each use of his yes in the next summary.
+        subprocess.run(["t3-note", "model-gate", f"{args.worker} started a paid run of up to {args.usd:g} USD with your yes: "
+                        f"\"{args.approved}\". Reason: {args.reason}", "--for-phillip"], check=False)
+    print(f"model-gate: run {opened['id']} has up to {args.usd:g} USD", file=sys.stderr)
+    try:
+        child = subprocess.Popen(command, env=environment(opened["token"]))
+    except OSError as error:
+        ask_gate(f"/runs/{opened['id']}/close", {})
+        sys.exit(f"model-gate: {error}")
+    for name in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(name, lambda number, _: child.send_signal(number))
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl-C reaches the command too, and then the run must still close.
+    code = child.wait()
+    if args.keep:
+        print(f"model-gate: run {opened['id']} stays open for 24 hours. End it with: model-gate close {opened['id']}", file=sys.stderr)
+    else:
+        closed = ask_gate(f"/runs/{opened['id']}/close", {})
+        print(f"model-gate: run {closed['id']} used {closed['used']:.2f} of {closed['usd']:g} USD in {closed['calls']} calls", file=sys.stderr)
+    sys.exit(code if code >= 0 else 128 - code)
+
+
+def status():
+    now = ask_gate("/status")
+    print(f"{now['spent']:.2f} USD used and {now['reserved']:.2f} USD reserved of {now['budget']} USD for this UTC day")
+    for row in now["runs"]:
+        state = "closed" if row["closed"] else "idle" if row["last"] < time.time() - IDLE else "open"
+        yes = f" (yes: {row['approved']})" if row["approved"] else ""
+        print(f"{row['id']} {time.strftime('%H:%M', time.gmtime(row['at']))} UTC {state:6} {row['used']:.2f} of {row['usd']:.2f} USD  "
+              f"{row['worker']}: {row['reason']}{yes}")
+
+
+def install():
+    """Put this file and the key in a volume that only Docker reads, and start the gate from there."""
+    def docker(*words, **options):
+        return subprocess.run(["docker", *words], check=True, stdout=subprocess.DEVNULL, **options)
+
+    def put(name, data):
+        docker("run", "--rm", "-i", "--network", "none", "-v", f"{NAME}:/data", IMAGE, "sh", "-c",
+               f"umask 077; cat >/data/{name}.new && mv /data/{name}.new /data/{name}", input=data)
+
+    if not sys.stdin.isatty() and (key := sys.stdin.read().strip()):
+        if not re.fullmatch(r"sk-\S{20,}", key) or key.startswith("sk-gate-"):
+            sys.exit("model-gate: that is no OpenAI key, so nothing changed")
+        put("key", key.encode())
+    put("model-gate", Path(__file__).read_bytes())
+    subprocess.run(["docker", "rm", "-f", NAME], check=False, capture_output=True)
+    bridge = subprocess.run(["docker", "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"],
+                            check=True, capture_output=True, text=True).stdout.strip()
+    docker("run", "-d", "--name", NAME, "--restart", "unless-stopped", "--memory", "512m", "-v", f"{NAME}:/data",
+           "-p", f"127.0.0.1:{PORT}:{PORT}", "-p", f"{bridge}:{PORT}:{PORT}", IMAGE, "python", "/data/model-gate", "serve", "/data")
+    for _ in range(20):
+        time.sleep(0.5)
+        try:
+            urllib.request.urlopen(address() + "/status", timeout=2).close()
+            return status()
+        except OSError:
+            pass
+    sys.exit(f"model-gate: the gate did not start. Look at `docker logs {NAME}`.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    does = parser.add_subparsers(dest="action", required=True)
+    one = does.add_parser("run")
+    one.add_argument("--worker")
+    one.add_argument("--reason", help="what the CLI login cannot show")
+    one.add_argument("--usd", type=float, help="the most that this run can use")
+    one.add_argument("--approved", default="", help="the yes of Phillip, with its time. Needed above the limits")
+    one.add_argument("--keep", action="store_true", help="keep the run open after COMMAND, for a local stack")
+    one.add_argument("command", nargs=argparse.REMAINDER)
+    does.add_parser("status")
+    does.add_parser("install")
+    does.add_parser("close").add_argument("id")
+    server = does.add_parser("serve")
+    server.add_argument("folder", type=Path)
+    server.add_argument("--host", default="0.0.0.0")  # Inside the container. Docker publishes it only on this machine.
+    server.add_argument("--port", type=int, default=PORT)
+    args = parser.parse_args()
+    if args.action == "run":
+        run(args)
+    elif args.action == "close":
+        closed = ask_gate(f"/runs/{args.id}/close", {})
+        print(f"run {closed['id']} used {closed['used']:.2f} of {closed['usd']:g} USD in {closed['calls']} calls")
+    elif args.action == "serve":
+        serve(args.folder, args.host, args.port)
+    else:
+        {"status": status, "install": install}[args.action]()
+
+
+if __name__ == "__main__":
+    main()

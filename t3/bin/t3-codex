@@ -1,0 +1,41 @@
+#!/bin/sh
+# Stands in front of codex, so that a test run (`codex exec`) stops before it takes the plan from real work, or paid credits.
+# Everything else goes to codex unchanged. `t3-codex on` puts it in place of ~/.local/bin/codex, and `t3-codex off` takes it
+# away. An update of codex puts back its own link, so the timer runs `t3-codex on` every 5 minutes.
+bin=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+link=$bin/codex
+real=$bin/../../.t3/setup/codex-real
+
+case ${0##*/} in
+  t3-codex)
+    case ${1:-} in
+      on)
+        [ "$(readlink "$link")" = t3-codex ] && { echo "already on"; exit 0; }
+        [ -L "$link" ] || { echo "t3-codex: $link is not a link, so it stays as it is" >&2; exit 1; }
+        target=$(readlink "$link")
+        case $target in /*) ;; *) target=$(dirname "$link")/$target ;; esac
+        ln -sfn "$target" "$real" && ln -s t3-codex "$link.new" && mv -f "$link.new" "$link" && echo "on" ;;
+      off)
+        [ "$(readlink "$link")" = t3-codex ] || { echo "already off"; exit 0; }
+        ln -sfn "$(readlink "$real")" "$link" && echo "off" ;;
+      *) echo "usage: t3-codex on|off" >&2; exit 2 ;;
+    esac
+    exit ;;
+esac
+
+for word; do
+  case $word in
+    exec|e)
+      who=tests
+      [ -z "${CODEX_WORK:-}" ] || who=
+      if ! room=$(herdr-claude-usage --codex-room $who); then
+        echo "codex: refused, $room. Make the set smaller, or use \`claude -p\`. After the limit, Codex takes paid credits." \
+          "If this is a review or other real work, and no test run, set CODEX_WORK=1." >&2
+        exit 3
+      fi
+      break ;;
+    -*) ;;
+    app-server|review|resume|login|mcp|update) break ;;
+  esac
+done
+exec "$real" "$@"

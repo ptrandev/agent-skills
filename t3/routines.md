@@ -97,8 +97,9 @@ the prompt of that row now, or start its worker. If it fails again, the orchestr
 
 ## The OpenAI spend jumped
 
-1. Find who spends: ask the workers that the alarm names, and look for a local run on that key.
-2. If a worker or a script of ours causes it without need, tell its owner to stop it.
+1. Find who spends: run `model-gate status`. It names the worker, the reason, and the cost of each paid run. If the runs do
+   not explain the amount, a script goes around the gate. Ask the workers that the alarm names.
+2. If a worker or a script of ours causes it without need, run `model-gate close <id>` and tell its owner.
 3. If the cause is not clear, start a worker with Opus for it.
 4. If the spend still rises and nobody can stop it, send `EMERGENCY:` to the orchestrator.
 

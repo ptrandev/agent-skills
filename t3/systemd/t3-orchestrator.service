@@ -4,4 +4,4 @@ After=t3code.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash -lic 't3-hc on; t3-takeover --auto; t3-timers; t3-note --send; t3-inbox --pass-on; exec t3-orchestrator --watch'
+ExecStart=/bin/bash -lic 't3-hc on; t3-codex on; t3-takeover --auto; t3-timers; t3-note --send; t3-inbox --pass-on; exec t3-orchestrator --watch'

@@ -7,6 +7,7 @@
   herdr-claude-usage --text all         one line for each login, and one for the ChatGPT plan
   herdr-claude-usage --pick             the work login for a new worker. The reason goes to stderr. Exit 3: both are full.
   herdr-claude-usage --codex-room       exit 0 when Codex can work without paid credits, else 3
+  herdr-claude-usage --codex-room tests the same for a test run, which leaves half of the plan for real work
 """
 
 import json
@@ -34,6 +35,8 @@ WEEK_FULL = 95
 # Only ultra has Claude in Chrome and Google Calendar. A session that must use ultra takes the rest of its week.
 ULTRA_WEEK_FULL = 90
 SESSION_FULL = 90
+# Replays and judges of 28 Dec 2026 took the whole week of the ChatGPT plan in 13.5 hours, and then paid credits.
+TESTS_FULL = 50
 # A live session leaves its login a little later, because a move costs it its conversation.
 SESSION_LEAVE = 95
 RESET_IS_NEAR = 30 * 60
@@ -183,7 +186,7 @@ def must_leave(usage, profile, now):
         usage["session_percentage"] >= SESSION_LEAVE and (reset is None or reset - now > RESET_IS_NEAR))
 
 
-def codex_room():
+def codex_room(full=WEEK_FULL):
     """Return (True or False, the reason). False also when the limit cannot be read, because Codex then
     can use paid credits: it takes them without a question when the ChatGPT plan is full."""
     env = {key: value for key, value in os.environ.items() if key != "OPENAI_API_KEY"}
@@ -208,10 +211,27 @@ def codex_room():
         limits = result["rateLimits"]
         windows = [window for window in (limits["primary"], limits.get("secondary")) if window]
         used = max(window["usedPercent"] for window in windows)
-        room = result["ordinaryUsageAllowed"] is True and not limits.get("rateLimitReachedType") and used < WEEK_FULL
+        room = result["ordinaryUsageAllowed"] is True and not limits.get("rateLimitReachedType") and used < full
     except (OSError, ValueError, KeyError, TypeError, StopIteration):
         return False, "chatgpt: the limit cannot be read"
-    return room, f"chatgpt: {used:g}% of the plan used{'' if room else ' (full)'}"
+    return room, f"chatgpt: {used:g}% of the plan used{'' if room else ' (full)' if full == WEEK_FULL else f' (test runs stop at {full}%)'}"
+
+
+def tests_room():
+    """codex_room for a test run. A replay starts the CLI for each case, so one answer serves for a minute."""
+    path = CACHE / "codex-tests-room.json"
+    try:
+        kept = json.loads(path.read_text())
+        if 0 <= time.time() - kept["at"] < 60:
+            return kept["room"], kept["reason"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    room, reason = codex_room(TESTS_FULL)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    new = path.with_suffix(f".{os.getpid()}")
+    new.write_text(json.dumps({"at": time.time(), "room": room, "reason": reason}))
+    new.replace(path)
+    return room, reason
 
 
 def pick():
@@ -233,8 +253,8 @@ def main():
     args = sys.argv[1:]
     if args == ["--pick"]:
         return pick()
-    if args == ["--codex-room"]:
-        room, reason = codex_room()
+    if args in (["--codex-room"], ["--codex-room", "tests"]):
+        room, reason = tests_room() if args[1:] else codex_room()
         print(reason)
         return 0 if room else 3
     text = "--text" in args
