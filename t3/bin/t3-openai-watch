@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Watch what OpenAI bills, and tell the orchestrator once about each jump. It reads only, and it uses no model.
+
+  t3-openai-watch              what the timer runs every hour
+  t3-openai-watch --out FILE   add the alarms to FILE, send nothing, and keep the state as it is
+
+The usage report of OpenAI has hours, and its bill has only days. So the script prices the usage of each key itself, and
+compares the bill of yesterday with that price. The production key also counts against the member questions of the hour.
+The settings are in ~/.config/herdr-core/openai-watch.json (t3/README.md). The first run only learns what is open.
+"""
+
+import argparse
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path.home() / ".t3/setup"))
+from threads import HOME, ORCHESTRATOR, STATE  # noqa: E402
+
+CONFIG = HOME / ".config/herdr-core/openai-watch.json"
+MEMORY = ORCHESTRATOR / "openai-watch.json"
+RUN_LOG = HOME / ".pointsgpt/model-key-runs.jsonl"
+HOUR, DAY = 3600, 86400
+
+# USD for 1M tokens: input, input from the cache, input written to the cache, output. The most specific name comes first.
+PRICES = (("gpt-6-luna", (0.10, 0.01, 0.125, 0.50)), ("gpt-6.1-terra", (1, 0.05, 1.25, 5)))
+OTHER = (2, 0.10, 2.50, 10)  # The Sol models, and each model that has no line. The bill of the day shows a wrong guess.
+
+# The limits, in USD. The replay of December 2026 set them.
+KEY_3H, KEY_DAY = 15, 40            # Each key except production.
+OVER_3H, OVER_SHARE = 10, 0.5       # Production: over the normal cost of the questions, in USD and as a share of it.
+ALL_3H, ALL_DAY = 45, 150           # Production: with the questions, for a flood of them.
+UNPRICED = 15                       # The bill of a day over the priced usage.
+QUIET = 3 * HOUR                    # After this time under the 3-hour limit, a new jump is a new event.
+FAILED = 6 * HOUR                   # Reads that fail for this long are an alarm.
+LATE = 8 * HOUR                     # OpenAI's report can be hours late. After this time the watch is blind.
+BACK = 30 * HOUR
+
+
+def price(row):
+    rate = next((prices for name, prices in PRICES if row["model"].startswith(name)), OTHER)
+    cached, written = row.get("input_cached_tokens") or 0, row.get("input_cache_write_tokens") or 0
+    tokens = (row["input_tokens"] - cached - written, cached, written, row["output_tokens"])
+    return sum(count * usd for count, usd in zip(tokens, rate)) / 1e6
+
+
+def ask(url, headers, body=None):
+    """Return the JSON of one address. No error text holds a header, so no key gets into the log."""
+    request = urllib.request.Request(url, None if body is None else json.dumps(body).encode(),
+                                     {"User-Agent": "openai-watch", "Content-Type": "application/json", **headers})
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as answer:
+                return json.load(answer)
+        except urllib.error.HTTPError as error:
+            if attempt == 4 or error.code != 429 and error.code < 500:
+                raise OSError(f"{urllib.parse.urlsplit(url).netloc} answered {error.code}") from None
+        time.sleep(3 * 2 ** attempt)
+
+
+def read(config, now):
+    """Return the usage as {hour: {key: {model: [usd, calls]}}}, the bill of yesterday by key, and the questions by hour."""
+    env = dict(line.split("=", 1) for line in Path(config["env_file"]).expanduser().read_text().splitlines()
+               if "=" in line and not line.startswith("#"))
+    env = {name: value.strip().strip("\"'") for name, value in env.items()}
+    base, service = env["SUPABASE_URL"], env["SUPABASE_SERVICE_KEY"]
+    admin = ask(f"{base}/rest/v1/rpc/{config['vault_function']}",
+                {"apikey": service, "Authorization": f"Bearer {service}"}, {"p_name": config["admin_key"]})
+    if not isinstance(admin, str):
+        raise OSError("the vault has no admin key")
+
+    def openai(path, **params):
+        rows, page = [], None
+        while True:
+            query = urllib.parse.urlencode({**params, **({"page": page} if page else {})}, doseq=True)
+            answer = ask(f"https://api.openai.com/v1/organization/{path}?{query}",
+                         {"Authorization": f"Bearer {admin.strip()}"})
+            rows += answer["data"]
+            page = answer.get("next_page")
+            if not page:
+                return rows
+
+    names = {}
+    for project in openai("projects", limit=100):  # Far fewer than 100 projects and keys exist, so one page holds them.
+        for key in openai(f"projects/{project['id']}/api_keys", limit=100):
+            names[key["id"]] = key["name"]
+
+    def name(row):
+        found = row.get("api_key_id")
+        return names.get(found) or f"without a name (id ends in {found[-6:]})" if found else "no key"
+
+    this_hour = now // HOUR * HOUR
+    today = now // DAY * DAY
+    hours = {}
+    for bucket in openai("usage/completions", start_time=min(this_hour - BACK, today - DAY), bucket_width="1h",
+                         group_by=["model", "api_key_id"], limit=168):
+        keys = hours.setdefault(bucket["start_time"], {})
+        for row in bucket["results"]:
+            entry = keys.setdefault(name(row), {}).setdefault(row["model"], [0, 0])
+            entry[0] += price(row)
+            entry[1] += row["num_model_requests"]
+    bill = Counter()
+    for bucket in openai("costs", start_time=today - DAY, end_time=today, bucket_width="1d", group_by=["api_key_id"],
+                         limit=1):
+        for row in bucket["results"]:
+            bill[name(row)] += float(row["amount"]["value"])
+
+    project = urllib.parse.urlsplit(base).netloc.split(".")[0]
+    rows = ask(f"https://api.supabase.com/v1/projects/{project}/database/query",
+               {"Authorization": f"Bearer {env['SUPABASE_ACCESS_TOKEN']}"},
+               {"query": config["questions_sql"], "read_only": True})
+    return hours, bill, {int(row["hour"]): (int(row["n"]), float(row["usd"] or 0)) for row in rows}
+
+
+def usage_of(hours, key, start, end):
+    """Return the models of a key from `start` to before `end`, as {model: [usd, calls]}."""
+    total = defaultdict(lambda: [0, 0])
+    for hour in range(start, end, HOUR):
+        for model, (usd, calls) in hours.get(hour, {}).get(key, {}).items():
+            total[model][0] += usd
+            total[model][1] += calls
+    return total
+
+
+def jumps(hours, questions, production, events):
+    """Return the new events as (key, kind, start, end, usd), and note them in `events`.
+
+    `events` is {key: {"hot": last hour over a 3-hour limit, "told": hour of the last alarm}}. The hours of the report fill up
+    late, so each run looks at all of them again. An event that is open or was told does not come back.
+    """
+    found = []
+
+    def spent(key, hour):
+        return sum(usd for usd, _ in hours.get(hour, {}).get(key, {}).values())
+
+    def normal(hour):
+        """What the questions of the hour cost, at the mean cost of one question in the 7 days before."""
+        week = [questions.get(before, (0, 0)) for before in range(hour - 7 * DAY, hour, HOUR)]
+        count = sum(n for n, _ in week)
+        return questions.get(hour, (0, 0))[0] * sum(usd for _, usd in week) / count if count else spent(production, hour)
+
+    for key in sorted({key for keys in hours.values() for key in keys} - {"no key"}):
+        event = events.setdefault(key, {"hot": 0, "told": 0})
+        for hour in sorted(hours):
+            three = range(hour - 2 * HOUR, hour + HOUR, HOUR)
+            # The day limit is for a slow leak, so it leaves out the hours of a jump that was told.
+            day = range(max(hour - DAY, event["hot"], event["told"]) + HOUR, hour + HOUR, HOUR)
+            sum3, sum24 = sum(spent(key, h) for h in three), sum(spent(key, h) for h in day)
+            kind = None
+            if key == production:
+                expected = sum(normal(h) for h in three)
+                if sum3 - expected > max(OVER_3H, OVER_SHARE * expected):
+                    kind = "over"
+                elif sum3 > ALL_3H:
+                    kind = "all"
+                long = sum24 > ALL_DAY
+            else:
+                kind = "key" if sum3 > KEY_3H else None
+                long = sum24 > KEY_DAY
+            window = three
+            if kind:
+                new = hour - event["hot"] > QUIET
+                event["hot"] = max(event["hot"], hour)
+            else:
+                new = long
+                kind, window = ("all" if key == production else "key"), day
+            if not new:
+                continue
+            event["told"] = hour
+            extra = {h: spent(key, h) - (normal(h) if kind == "over" else 0) for h in window}
+            start = next((h for h in window if extra[h] >= 1), window[0])
+            found.append((key, kind, start, hour + HOUR, sum(usd for h, usd in extra.items() if h >= start)))
+    return found
+
+
+def unpriced(hours, bill, events, now):
+    """Return each key whose bill of yesterday is far over its priced usage: another product, tier, or price."""
+    found, start = [], now // DAY * DAY - DAY
+    for key, usd in bill.items():
+        over = usd - sum(entry[0] for entry in usage_of(hours, key, start, start + DAY).values())
+        event = events.setdefault(f"bill of {key}", {"hot": 0, "told": 0})
+        # The report of yesterday must be complete. Else the late hours look like a difference.
+        if over > UNPRICED and event["told"] < start and now - start > DAY + LATE:
+            event["told"] = start
+            found.append((key, over, start))
+    return found
+
+
+def clock(when):
+    return f"{datetime.fromtimestamp(when, timezone.utc):%-d %b %H:%M} UTC"
+
+
+def runs(start, end):
+    """The local runs that took the developer key, as folder names."""
+    folders = Counter()
+    for line in RUN_LOG.read_text().splitlines() if RUN_LOG.is_file() else []:
+        try:
+            run = json.loads(line)
+            at = datetime.fromisoformat(run["at"].replace("Z", "+00:00")).timestamp()
+        except (ValueError, KeyError):
+            continue
+        if start - 2 * HOUR <= at < end:
+            folders[Path(run["folder"]).name] += 1
+    return [name for name, _ in folders.most_common(3)]
+
+
+def workers(start, end):
+    """The workers with a turn in this time, those with the most turns first."""
+    span = [f"{datetime.fromtimestamp(when, timezone.utc):%Y-%m-%dT%H:%M:%S}" for when in (end, start)]
+    try:
+        with sqlite3.connect(f"file:{STATE}?mode=ro", uri=True) as db:
+            return [title for title, in db.execute(
+                """select t.title from orchestration_v2_projection_runs r
+                   join orchestration_v2_projection_threads t on t.thread_id = r.thread_id
+                   where r.requested_at < ? and coalesce(r.completed_at, '9') >= ?
+                     and lower(t.title) not in ('orchestrator', 'routines', 'alert-watch')
+                   group by t.thread_id order by count(*) desc limit 4""", span)]
+    except sqlite3.Error:
+        return []
+
+
+def words(jump, hours, questions, production):
+    key, kind, start, end, usd = jump
+    models = usage_of(hours, key, start, end)
+    model = max(models, key=lambda name: models[name][0])
+    asked = sum(questions.get(hour, (0, 0))[0] for hour in range(start, end, HOUR))
+    calls = sum(count for _, count in models.values())
+    if kind == "all":
+        return f"OpenAI spend jumped: the production key {key} used {usd:.0f} USD since {clock(start)}, with {asked} member " \
+               f"questions. Mostly {model}. Look for a flood of questions."
+    if kind == "over":
+        text = f"OpenAI spend jumped: the production key {key} used {usd:.0f} USD more than its {asked} member questions " \
+               f"normally cost, since {clock(start)}."
+        return f"{text} Mostly {model}, {calls} calls in all: likely a background job, a local run on this key, or dearer answers."
+    text = f"OpenAI spend jumped: the key {key} used {usd:.0f} USD since {clock(start)}, mostly {model}."
+    if folders := runs(start, end):
+        return f"{text} Likely from {', '.join(folders)} (the log of key runs)."
+    names = workers(start, end)
+    return f"{text} No run is in the key log. Workers at that time: {', '.join(names) or 'none'}."
+
+
+def look(hours, bill, questions, production, state, now):
+    """Return the alarms of one good read, and note them in `state`."""
+    events = state.setdefault("events", {})
+    alarms = [words(jump, hours, questions, production) for jump in jumps(hours, questions, production, events)]
+    alarms += [f"OpenAI billed {over:.0f} USD more for the key {key} on {clock(start)[:-10]} than its text usage explains. "
+               "Likely another product or a new price." for key, over, start in unpriced(hours, bill, events, now)]
+    newest = max((hour for hour, keys in hours.items() if keys.get(production)), default=min(hours, default=now))
+    asked = sum(n for hour, (n, _) in questions.items() if hour > newest)
+    if now - newest - HOUR > LATE and asked >= 20:
+        if not state.get("late"):
+            alarms.append(f"The OpenAI spend watch is blind: the usage report shows nothing for the key {production} after "
+                          f"{clock(newest + HOUR)}, but members asked {asked} questions since then.")
+        state["late"] = True
+    else:
+        state["late"] = False
+    return alarms
+
+
+def failed(state, now, error):
+    """Note a failed read. Return an alarm when no read worked for 6 hours."""
+    since = state.setdefault("failing_since", now)
+    state["failure"] = str(error)[:200]
+    if now - state.get("read", since) < FAILED or state.get("failure_told"):
+        return []
+    state["failure_told"] = True
+    return [f"The OpenAI spend watch cannot read since {clock(state.get('read', since))}, so it sees no jump. "
+            f"Last error: {state['failure']}."]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--out", type=Path)
+    args = parser.parse_args()
+    now = int(time.time())
+    first = not MEMORY.is_file()
+    state = {} if first else json.loads(MEMORY.read_text())
+    try:
+        config = json.loads(CONFIG.read_text())
+        hours, bill, questions = read(config, now)
+        alarms = look(hours, bill, questions, config["production_key"], state, now)
+        for name in ("failing_since", "failure", "failure_told"):
+            state.pop(name, None)
+        state["read"] = now
+        print(f"read {len(hours)} hours, {len(alarms)} new alarms")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"t3-openai-watch: the read failed: {type(error).__name__}: {error}", file=sys.stderr)
+        alarms = failed(state, now, f"{type(error).__name__}: {error}")
+    if args.out:
+        with args.out.open("a") as out:
+            out.writelines(f"{alarm}\n" for alarm in alarms)
+        return
+    if first and "read" in state:
+        print("first run: noted, not sent:", *alarms, sep="\n")
+        alarms = []
+    for alarm in alarms:
+        # When this fails, the state stays old, so the next run sends the alarm again.
+        subprocess.run(["hc", "send", "orchestrator", f"[OpenAI watch] {alarm}"], check=True, timeout=200)
+    new = MEMORY.with_suffix(".new")
+    new.write_text(json.dumps(state, indent=1) + "\n")
+    os.replace(new, MEMORY)
+
+
+if __name__ == "__main__":
+    main()

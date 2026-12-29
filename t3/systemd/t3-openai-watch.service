@@ -1,0 +1,7 @@
+[Unit]
+Description=Tell the orchestrator about a jump in the OpenAI spend
+
+[Service]
+Type=oneshot
+TimeoutStartSec=10min
+ExecStart=/bin/bash -lic 'exec t3-openai-watch'
