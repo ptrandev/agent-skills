@@ -8,11 +8,13 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 from scratch import T3, ScratchHome
 
@@ -52,7 +54,7 @@ class Budget(unittest.TestCase):
         self.start(5)
         with self.assertRaisesRegex(gate.Refused, "above 5 USD"):
             self.start(5.01)
-        self.start(12, approved="Phillip, 29 Dec 14:05: yes")
+        self.start(5.01, approved="Phillip, 29 Dec 14:05: yes", approved_day="Phillip, 29 Dec 14:05: yes")
 
     def test_parallel_starts_cannot_pass_the_budget(self):
         def attempt(_):
@@ -76,7 +78,38 @@ class Budget(unittest.TestCase):
         self.start(4)
         with self.assertRaises(gate.Refused):
             self.start(0.1)
-        self.start(0.1, approved="Phillip, 29 Dec: yes")
+        with self.assertRaisesRegex(gate.Refused, "approved-day"):
+            self.start(6, approved="Phillip, 29 Dec: yes, 6 USD")  # A yes to the size is no yes to the day.
+        self.assertAlmostEqual(self.start(0.1, approved_day="Phillip, 29 Dec: yes")["day"], 10.1)
+
+    def test_no_call_starts_when_the_calls_of_the_day_cost_the_budget(self):
+        first, second = self.start(5), self.start(5)
+        yes = self.start(1, approved_day="Phillip, 29 Dec: yes")
+        self.call(first, 0.1, 10.05)
+        with self.assertRaisesRegex(gate.Refused, "10 USD for a UTC day"):
+            self.call(second, 0.1, 0.1)
+        self.call(yes, 0.1, 0.1)
+
+    def test_a_waiting_call_gives_up_and_is_not_sent_for_a_client_that_left(self):
+        run = self.start(1)
+        first = self.ledger.take(run["token"], "gpt-6-luna", 0.9)
+        with patch.object(gate, "WAIT", 0.2), self.assertRaisesRegex(gate.Refused, "stops here"):
+            self.ledger.take(run["token"], "gpt-6-luna", 0.9)
+        threading.Timer(0.1, self.ledger.settle, (first, 0)).start()
+        with self.assertRaisesRegex(gate.Refused, "client left"):
+            self.ledger.take(run["token"], "gpt-6-luna", 0.9, lambda: True)
+        self.assertEqual(self.ledger.used(run["id"]), 0)
+
+    def test_a_record_of_an_older_gate_keeps_its_runs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            old = sqlite3.connect(f"{folder}/gate.db")
+            old.execute("""create table run (id text primary key, token text unique, worker text, reason text, usd real, approved text,
+                folder text, command text, at real, last real, until real, closed integer default 0)""")
+            old.execute("insert into run values ('a1', 'x', 'w', 'r', 2, '', '', '', ?, ?, ?, 0)", (self.now, self.now, self.now + 9))
+            old.commit()
+            old.close()
+            for _ in range(2):
+                self.assertEqual(gate.Ledger(f"{folder}/gate.db", lambda: self.now).day(), (0, 2))
 
     def test_an_idle_run_frees_its_amount_and_takes_it_again(self):
         first = self.start(5)
@@ -231,7 +264,7 @@ print(os.environ["OPENAI_API_KEY"], os.environ["OPENAI_BASE_URL"], os.environ["F
         self.assertIn("above 5 USD", self.paid("6", {}, exit_code=1).stderr)
         self.assertEqual(OpenAI.seen, [])
         self.paid("6", {}, options=("--approved", "Phillip, 29 Dec: yes"))
-        self.assertIn("with your yes", (self.home / "notes").read_text())
+        self.assertRegex((self.home / "notes").read_text(), "with your yes.*The day then has 6.00 of 10 USD")
 
     def test_a_running_job_stops_at_its_amount(self):
         result = self.paid("1.2", {}, {}, {}, {})
@@ -239,7 +272,8 @@ print(os.environ["OPENAI_API_KEY"], os.environ["OPENAI_BASE_URL"], os.environ["F
         self.assertIn("stops here", result.stdout)
 
     def test_a_cut_answer_and_a_model_without_a_price(self):
-        result = self.paid("1", {"cut": 1, "max_output_tokens": 2000}, {"model": "gpt-9"}, {"background": True})
+        result = self.paid("1", {"cut": 1, "max_output_tokens": 2000}, {"model": "gpt-9"}, {"background": True}, {"service_tier": "priority"})
+        self.assertIn("service_tier", result.stdout)
         self.assertIn("no price for the model gpt-9", result.stdout)
         self.assertIn("background", result.stdout)
         self.assertEqual(len(OpenAI.seen), 1)

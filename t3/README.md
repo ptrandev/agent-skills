@@ -213,7 +213,7 @@ model-gate status
 |---|---|
 | No worker, reason, or amount | The run gets no key. The message names the CLI login. |
 | A run above 5 USD | It needs `--approved "<the yes of Phillip, with its time>"`. The next summary shows him each use of a yes. |
-| All workers together above 10 USD in a UTC day | A new run is refused without `--approved`. The sum counts the used cost and the open amount of each running job. |
+| All workers together above 10 USD in a UTC day | A new run is refused without `--approved-day "<his yes for this day>"`. A yes to the size of a run does not count here. The sum counts the used cost and the open amount of each running job. |
 | A run reaches its amount | The gate refuses its next call. The run keeps its results. |
 | The gate or its record cannot be read | There is no paid run. |
 
@@ -222,7 +222,9 @@ model-gate status
 - For a local stack, add `--keep`: `model-gate run ... --usd 1 --keep -- npm run local:up`. End it with `model-gate close <id>`.
   Without that, it ends after 7 days.
 - A run without a call for an hour gives back what it did not use. Its next call takes it again.
-- A call reserves its input and 3,000 output tokens first. A longer answer can pass the amount by its own cost.
+- A call reserves its input and 3,000 output tokens first. Each call that is open can pass that with a longer answer. So
+  many parallel calls with long answers can take a run over its amount. The day has a hard stop: when its calls cost 10 USD,
+  no other call goes out.
 - The gate passes only text calls and transcriptions of OpenAI, for the models in `PRICES` at the top of the script.
 
 The gate runs in the Docker container `model-gate`. The key and the record are in the Docker volume `model-gate`, so no file

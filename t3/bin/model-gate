@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Give our own test runs the paid OpenAI key, inside one budget for all workers together.
 
-  model-gate run --worker NAME --reason TEXT --usd N [--approved TEXT] [--keep] -- COMMAND...
+  model-gate run --worker NAME --reason TEXT --usd N [--approved TEXT] [--approved-day TEXT] [--keep] -- COMMAND...
   model-gate status          what the UTC day used, and the open runs
   model-gate close ID        end a run of --keep, and give back what it did not use
   model-gate install         on the desktop: read the key from stdin, and start the gate in Docker
@@ -18,7 +18,9 @@ import json
 import os
 import re
 import secrets
+import select
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -96,6 +98,8 @@ class Ledger:
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.execute("""create table if not exists run (id text primary key, token text unique, worker text, reason text,
             usd real, approved text, folder text, command text, at real, last real, until real, closed integer default 0)""")
+        if "day" not in [column[1] for column in self.db.execute("pragma table_info(run)")]:
+            self.db.execute("alter table run add column day text default ''")  # The yes for a day above its budget.
         self.db.execute("""create table if not exists call (id integer primary key, run text, at real, model text, usd real,
             open integer default 1)""")
         self.db.execute("update call set open = 0")  # A stop of the gate cut these. They keep their full estimate.
@@ -114,15 +118,18 @@ class Ledger:
                                  (now - IDLE, without)).fetchall()
         return spent, sum(max(0, usd - self.used(run)) for run, usd in active)
 
-    def check_day(self, more, approved, without=None):
+    def check_day(self, more, approved_day, without=None):
+        """Return what the day has with `more`, or refuse it."""
         spent, reserved = self.day(without)
-        if spent + reserved + more > DAY_USD + 1e-9 and not approved:
+        if spent + reserved + more > DAY_USD + 1e-9 and not approved_day:
             raise Refused(f"Refused: the workers together have {DAY_USD} USD for a UTC day. {spent:.2f} USD is used and "
                           f"{reserved:.2f} USD is reserved, so {more:.2f} USD does not fit. See `model-gate status`. Use the CLI "
-                          "login, or ask the orchestrator for a yes from Phillip and pass it with --approved.")
+                          "login, or ask the orchestrator for a yes from Phillip for this day and pass it with --approved-day.")
+        return spent + reserved + more
 
     def start(self, ask):
-        worker, reason, approved = (str(ask.get(name) or "").strip() for name in ("worker", "reason", "approved"))
+        worker, reason, approved, approved_day = (str(ask.get(name) or "").strip()
+                                                  for name in ("worker", "reason", "approved", "approved_day"))
         try:
             usd = float(ask.get("usd") or 0)
         except (TypeError, ValueError):
@@ -133,38 +140,43 @@ class Ledger:
             raise Refused(f"Refused: a run above {RUN_USD} USD needs a yes from Phillip. Make the set smaller, use the CLI login, or "
                           "ask the orchestrator for his yes and pass it with --approved.")
         with self.free:
-            self.check_day(usd, approved)
+            day = self.check_day(usd, approved_day)
             run, token, now = secrets.token_hex(3), f"sk-gate-{secrets.token_urlsafe(24)}", self.clock()
-            self.db.execute("insert into run values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+            self.db.execute("""insert into run (id, token, worker, reason, usd, approved, folder, command, at, last, until, day)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                             (run, hashlib.sha256(token.encode()).hexdigest(), worker, reason, usd, approved,
                              str(ask.get("folder"))[:300], str(ask.get("command"))[:300], now, now,
-                             now + (KEPT_LIFE if ask.get("keep") else LIFE)))
-        return {"id": run, "token": token}
+                             now + (KEPT_LIFE if ask.get("keep") else LIFE), approved_day))
+        return {"id": run, "token": token, "day": day}
 
-    def take(self, token, model, estimate):
-        """Reserve the estimate of one call, and return the number of the call."""
-        until = time.monotonic() + WAIT
+    def take(self, token, model, estimate, gone=lambda: False):
+        """Reserve the estimate of one call, and return the number of the call. `gone` tells if its client left."""
+        give_up = time.monotonic() + WAIT
         with self.free:
             while True:
-                row = self.one("select id, usd, approved, last, until, closed from run where token = ?",
+                row = self.one("select id, usd, day, last, until, closed from run where token = ?",
                                hashlib.sha256(token.encode()).hexdigest())
                 if not row:
                     raise Refused(CLI_FIRST)
-                run, usd, approved, last, until, closed = row
+                run, usd, approved_day, last, until, closed = row
                 now = self.clock()
                 if closed or now > until:
                     raise Refused("The gate closed this run. Start a new one with `model-gate run`.")
+                if self.day()[0] >= DAY_USD:  # Long answers can pass the amounts of their runs, and so the day.
+                    self.check_day(0, approved_day)
                 used = self.used(run)
                 if used + estimate <= usd:
                     if last <= now - IDLE:
-                        self.check_day(usd - used, approved, run)
+                        self.check_day(usd - used, approved_day, run)
                     self.db.execute("update run set last = ? where id = ?", (now, run))
                     return self.db.execute("insert into call (run, at, model, usd) values (?, ?, ?, ?)",
                                            (run, now, model, estimate)).lastrowid
                 busy = self.one("select count(*) from call where run = ? and open", run)[0]
-                if not busy or not self.free.wait(max(0, until - time.monotonic())):
+                if not busy or not self.free.wait(max(0, give_up - time.monotonic())):
                     raise Refused(f"The run {run} stops here: it used {used:.2f} of its {usd:.2f} USD, and the next call can cost "
                                   f"{estimate:.2f} USD. Read the results that you have before you ask for more.")
+                if gone():
+                    raise Refused("The client left while its call waited, so the gate did not send it.")
 
     def settle(self, call, usd):
         """Note what a call cost. None keeps the estimate, because the answer broke off and OpenAI can still bill it."""
@@ -184,7 +196,7 @@ class Ledger:
     def status(self):
         with self.free:
             spent, reserved = self.day()
-            names = ("id", "worker", "reason", "usd", "approved", "at", "last", "closed")
+            names = ("id", "worker", "reason", "usd", "approved", "day", "at", "last", "closed")
             rows = self.db.execute(f"select {', '.join(names)} from run where last > ? order by at", (self.clock() - 86400,))
             runs = [{**dict(zip(names, row)), "used": self.used(row[0])} for row in rows.fetchall()]
             return {"budget": DAY_USD, "spent": spent, "reserved": reserved, "runs": runs}
@@ -228,6 +240,13 @@ class Gate(BaseHTTPRequestHandler):
             return self.guarded(lambda: self.reply(200, self.ledger.close(closing[1])))
         self.guarded(lambda: self.forward(path, body))
 
+    def gone(self):
+        """True when the client closed its connection. The body is read, so a readable socket without a byte is a closed one."""
+        try:
+            return bool(select.select([self.connection], [], [], 0)[0]) and not self.connection.recv(1, socket.MSG_PEEK)
+        except OSError:
+            return True
+
     def forward(self, path, body):
         if path not in PATHS:
             raise Refused(f"The gate cannot price {path}. It passes only {', '.join(PATHS)}.")
@@ -240,10 +259,12 @@ class Gate(BaseHTTPRequestHandler):
                 raise Refused("The gate cannot read this request.") from None
             if ask.get("background"):
                 raise Refused("The gate cannot price a background answer.")
+            if ask.get("service_tier") not in (None, "auto", "default"):
+                raise Refused("The gate cannot price this service_tier. Leave it out.")
             model = ask.get("model")
             limit = ask.get("max_output_tokens") or ask.get("max_completion_tokens") or ask.get("max_tokens") or OUTPUT_TOKENS
             estimate = price(model, 0, 0, len(body) / 4, min(limit, OUTPUT_TOKENS))
-        call = self.ledger.take((self.headers.get("Authorization") or "").removeprefix("Bearer ").strip(), model, estimate)
+        call = self.ledger.take((self.headers.get("Authorization") or "").removeprefix("Bearer ").strip(), model, estimate, self.gone)
         usd = None
         try:
             usd = self.pass_on(path, body, model)
@@ -326,12 +347,13 @@ def run(args):
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command or not args.worker or not args.reason or not args.usd:
         sys.exit(f"model-gate: {CLI_FIRST}")
-    opened = ask_gate("/runs", {"worker": args.worker, "reason": args.reason, "usd": args.usd, "approved": args.approved, "keep": args.keep,
+    opened = ask_gate("/runs", {"worker": args.worker, "reason": args.reason, "usd": args.usd, "approved": args.approved, "approved_day": args.approved_day, "keep": args.keep,
                                 "folder": os.getcwd(), "command": " ".join(command)})
-    if args.approved:
+    if yes := " / ".join(filter(None, (args.approved, args.approved_day))):
         # Phillip sees each use of his yes in the next summary.
         subprocess.run(["t3-note", "model-gate", f"{args.worker} started a paid run of up to {args.usd:g} USD with your yes: "
-                        f"\"{args.approved}\". Reason: {args.reason}", "--for-phillip"], check=False)
+                        f"\"{yes}\". The day then has {opened['day']:.2f} of {DAY_USD} USD. Reason: {args.reason}", "--for-phillip"],
+                       check=False)
     print(f"model-gate: run {opened['id']} has up to {args.usd:g} USD", file=sys.stderr)
     try:
         child = subprocess.Popen(command, env=environment(opened["token"]))
@@ -355,7 +377,7 @@ def status():
     print(f"{now['spent']:.2f} USD used and {now['reserved']:.2f} USD reserved of {now['budget']} USD for this UTC day")
     for row in now["runs"]:
         state = "closed" if row["closed"] else "idle" if row["last"] < time.time() - IDLE else "open"
-        yes = f" (yes: {row['approved']})" if row["approved"] else ""
+        yes = "".join(f" (yes{what}: {row[name]})" for name, what in (("approved", ""), ("day", " for the day")) if row[name])
         print(f"{row['id']} {time.strftime('%H:%M', time.gmtime(row['at']))} UTC {state:6} {row['used']:.2f} of {row['usd']:.2f} USD  "
               f"{row['worker']}: {row['reason']}{yes}")
 
@@ -396,7 +418,8 @@ def main():
     one.add_argument("--worker")
     one.add_argument("--reason", help="what the CLI login cannot show")
     one.add_argument("--usd", type=float, help="the most that this run can use")
-    one.add_argument("--approved", default="", help="the yes of Phillip, with its time. Needed above the limits")
+    one.add_argument("--approved", default="", help=f"the yes of Phillip to a run above {RUN_USD} USD, with its time")
+    one.add_argument("--approved-day", default="", help=f"his yes to a day above {DAY_USD} USD, with its time")
     one.add_argument("--keep", action="store_true", help="keep the run open after COMMAND, for a local stack")
     one.add_argument("command", nargs=argparse.REMAINDER)
     does.add_parser("status")
