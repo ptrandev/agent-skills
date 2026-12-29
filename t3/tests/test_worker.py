@@ -115,6 +115,26 @@ esac""")
         self.stub("herdr-wt-new", "exit 1")
         self.assertEqual(self.worker(exit_code=1).stdout, "")
 
+    def local_env(self, text):
+        self.write(self.home / ".config/herdr-core/local.env", text)
+
+    def test_defaults_from_local_env(self):
+        self.usage("team", codex_room=True)
+        self.local_env("HERDR_WORKER_PROFILE=work\n")
+        self.assertEqual(self.launch()["modelSelection"]["instanceId"], "claudeAgent")
+        self.local_env("HERDR_AGENT=codex\nHERDR_CODEX_WORKER_MODEL=gpt-x\n")
+        self.assertEqual(self.launch()["modelSelection"]["model"], "gpt-x")
+        self.assertEqual(self.launch("--agent", "claude")["modelSelection"]["instanceId"], "claude_team")
+        self.made.unlink()
+        self.local_env("HERDR_WORKER_PROFILE=personal\n")
+        self.worker(exit_code=1)
+
+    def test_chatgpt_when_both_claude_logins_are_full(self):
+        self.usage("", codex_room=True)
+        launch = self.launch()
+        self.assertEqual(launch["modelSelection"]["instanceId"], "codex")
+        self.assertIn("session.md", launch["message"])
+
     def other_machine(self, status="reachable", place="laptop"):
         """hc runs the command here, so that the script calls itself."""
         self.write(self.home / ".t3/userdata/environment-id", "env-desktop\n")

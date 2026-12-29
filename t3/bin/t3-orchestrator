@@ -20,10 +20,9 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from shutil import which
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
-from threads import ORCHESTRATOR, THREAD_FILE, active, active_on, projects, show, t3  # noqa: E402
+from threads import ORCHESTRATOR, THREAD_FILE, active, active_on, limits, projects, show, t3  # noqa: E402
 
 LOGINS = {
     "ultra": ("claudeAgent", "claude-opus-5-6", "effort"),
@@ -37,17 +36,6 @@ QUIET = 5 * 60       # It is idle for this long before it goes back to a better 
 LAST_WAIT = 15 * 60  # Then a move no longer waits for the handoff.
 START = "Your session started. Load the skill t3-orchestrator. Read ledger.md, or only its end when it is long. " \
     "Compare timers.md with your scheduled tasks."
-
-
-def limits():
-    """The limit rules of Herdr. They stay in one place."""
-    command = which("herdr-claude-usage")
-    if not command:
-        sys.exit("t3-orchestrator: herdr-claude-usage is missing. Run herdr/install first.")
-    sys.path.insert(0, str(Path(command).resolve().parents[1] / "lib"))
-    import login
-    import usage
-    return login, usage
 
 
 def options(name):

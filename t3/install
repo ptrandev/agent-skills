@@ -63,15 +63,17 @@ def main():
                 "\n**Claude in Chrome.** It works only with the login Claude Ultra, because the extension is signed in to "
                 f'that account. Select the browser before your first browser action: the one named "{name}", else the one '
                 "with `isLocal` true, else another connected one. Name the browser in your report.\n")
-    for name in ("t3-from-herdr", "t3-hc", "t3-orchestrator", "t3-tell", "t3-timers", "t3-worker", "t3-worktree-setup",
+    for name in ("t3-backup", "t3-from-herdr", "t3-hc", "t3-orchestrator", "t3-takeover", "t3-tell", "t3-timers", "t3-worker", "t3-worktree-setup",
                  "t3-wt-archive"):
         copy(HERE / "bin" / name, HOME / ".local/bin" / name, 0o755)
     for agent in (".claude", ".agents"):
         copy(HERE / "orchestrator-skill.md", HOME / ".herdr/orchestrator" / agent / "skills/t3-orchestrator/SKILL.md")
 
     if role == "desktop":
-        for unit in ("t3-orchestrator.service", "t3-orchestrator.timer"):
-            copy(HERE / "systemd" / unit, HOME / ".config/systemd/user" / unit)
+        for unit in sorted((HERE / "systemd").iterdir()):
+            copy(unit, HOME / ".config/systemd/user" / unit.name)
+        if shutil.which("systemctl"):
+            subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
 
     # On the laptop, ~/.codex belongs to the ChatGPT app. The codex command and Herdr use ~/.codex-work.
     codex_home = HOME / ".codex-work" if (HOME / ".codex-work").is_dir() else HOME / ".codex"

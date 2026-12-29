@@ -10,7 +10,6 @@ class FrontOfHc(ScratchHome):
         self.write(self.bin / "t3-hc", (T3 / "bin/t3-hc").read_text(), 0o755)
         self.write(self.bin / "t3-tell", '#!/bin/sh\n[ "$1" = worker ] && { echo "t3 $1: $2"; exit 0; }\n'
                    '[ "$1" = broken ] && exit 1\nexit 3\n', 0o755)
-        (self.home / ".t3/setup").mkdir(parents=True)
         self.hc = self.bin / "hc"
 
     def out(self, *args, exit_code=0):
@@ -38,7 +37,13 @@ class FrontOfHc(ScratchHome):
         self.assertEqual(self.out("send", "--force", "worker", "x"), "core send --force worker x")
         self.assertEqual(self.out("send", "broken", "x", exit_code=1), "")
 
+    def test_another_home(self):
+        self.run_script(self.bin / "t3-hc", "on")
+        self.env["HOME"] = str(self.home / "elsewhere")
+        self.assertEqual(self.out("ls"), "core ls")
+
     def test_laptop_asks_the_desktop(self):
         self.run_script(self.bin / "t3-hc", "on")
-        self.assertIn("core exec --on desktop", self.out("send", "desktop/orchestrator", "x"))
+        for name in ("desktop/orchestrator", "orchestrator"):
+            self.assertIn("core exec --on desktop", self.out("send", name, "x"))
         self.assertEqual(self.out("send", "local", "x"), "core send local x")

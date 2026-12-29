@@ -4,13 +4,33 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 from pathlib import Path
+from shutil import which
 
 HOME = Path.home()
 ORCHESTRATOR = HOME / ".herdr/orchestrator"
 THREAD_FILE = ORCHESTRATOR / "t3-thread"
 MOVED_FILE = ORCHESTRATOR / "t3-moved.json"  # {old Herdr address: name}, for `hc send t1ab`.
 STATE = Path(os.environ.get("T3CODE_HOME", HOME / ".t3")) / "userdata/statev2.sqlite"
+
+
+def local_env(name, default=""):
+    """A value of local.env, the settings file of the herdr-* scripts."""
+    env = Path(os.environ.get("HERDR_LOCAL_ENV", HOME / ".config/herdr-core/local.env"))
+    return subprocess.run(["bash", "-c", '[ ! -f "$1" ] || . "$1"; printf %s "${!2:-$3}"', "_", env, name, default],
+                          capture_output=True, text=True, check=True).stdout
+
+
+def limits():
+    """The limit rules of Herdr, as (login, usage). They stay in one place."""
+    command = which("herdr-claude-usage")
+    if not command:
+        sys.exit("herdr-claude-usage is missing. Run herdr/install first.")
+    sys.path.insert(0, str(Path(command).resolve().parents[1] / "lib"))
+    import login
+    import usage
+    return login, usage
 
 
 def t3(*args, timeout=60):

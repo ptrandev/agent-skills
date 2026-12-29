@@ -74,9 +74,15 @@ if [ "$role" = desktop ]; then
     link "$u" "$units/$(basename -- "$u")"
   done
   if systemctl --user daemon-reload 2>/dev/null; then
+    if [ -s "$HOME/.herdr/orchestrator/t3-thread" ]; then
+      systemctl --user enable herdr-core.service
+      systemctl --user enable --now herdr-backup.timer
+      echo "enabled herdr-core and the backup timer. T3 Code runs the orchestrator, so its Herdr timers stay off"
+    else
     systemctl --user enable herdr-core.service herdr-orchestrator.service herdr-orchestrator.timer
     systemctl --user enable --now herdr-takeover.timer herdr-orchestrator-login.timer herdr-backup.timer
     echo "enabled herdr-core, herdr-orchestrator, its restart timer, its login timer, the takeover timer, and the backup timer"
+    fi
   else
     echo "NOT enabled: this shell has no systemd user session. Turn on systemd, then run herdr/install desktop again." >&2
   fi

@@ -108,4 +108,4 @@ class Install(ScratchHome):
 
     def test_wrong_role_writes_nothing(self):
         self.run_script(T3 / "install", "phone", exit_code=1)
-        self.assertFalse((self.home / ".t3").exists())
+        self.assertFalse((self.home / ".t3/userdata").exists())

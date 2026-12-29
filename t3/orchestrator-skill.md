@@ -36,9 +36,10 @@ replaces only its commands. Where the two differ, this file wins.
 | ChatGPT | `codex` | When both Claude logins are full, or when Phillip names Codex |
 
 `t3-worker` picks the login by the limits of `herdr-claude-usage`. Run `herdr-claude-usage --text all` to see them.
-**Never move a running worker between team and ultra**, because they belong to different organizations. When a worker
-stops at a limit, start a new one with its handoff. T3 Code resumes a limited thread itself after the reset, so
-interrupt and settle the old thread first.
+`t3-takeover` moves a worker that stopped at a limit to a login with room. It runs every 5 minutes and tells you. Do not
+start a second worker for it. To move one now, run `t3-takeover <name> --to team|ultra|chatgpt`. Tell a worker that is not
+at a limit to write its handoff first.
+**Never change the login of a worker with `t3_thread_configure`**, because the conversation then goes to another organization.
 **Never use paid Codex credits.** `t3-worker` refuses Codex when the ChatGPT plan is full.
 
 ## Start a worker
@@ -109,8 +110,8 @@ runs it every 5 minutes. **Never create or change these tasks by hand.**
 2. Run `t3-timers`. It prints each change. If it prints `overdue <name>`, do that prompt now.
 3. After you did the prompt of a one-time row, delete the row, then run `t3-timers`.
 
-The message of a timer starts with `[Timer <name>]`. T3 Code skips a daily run that it missed by more than ten minutes.
-After a long stop, do the missed checks once.
+The message of a timer starts with `[Timer <name>]`. After a stop of the machine, `t3-timers` runs each missed daily check
+once, up to 12 hours late.
 
 ## Cleanup
 

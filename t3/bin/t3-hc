@@ -1,8 +1,10 @@
 #!/bin/sh
 # Stands in front of hc, so that `hc send NAME TEXT` reaches a thread of T3 Code with that name.
 # Everything else goes to hc unchanged. `t3-hc on` puts it in place of ~/.local/bin/hc, and `t3-hc off` takes it away.
-link=$HOME/.local/bin/hc
-real=$HOME/.t3/setup/hc-real
+# It finds its files from its own place, because a program can call hc with another HOME.
+bin=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+link=$bin/hc
+real=$bin/../../.t3/setup/hc-real
 
 case ${0##*/} in
   t3-hc)
@@ -24,12 +26,14 @@ esac
 if [ "${1:-}" = send ] && [ $# -ge 3 ]; then
   case $2 in -*) exec "$real" "$@" ;; esac
   if [ -f "$HOME/.herdr/orchestrator/t3-thread" ]; then
-    "$HOME/.local/bin/t3-tell" "${2#desktop/}" "$3"
+    "$bin/t3-tell" "${2#desktop/}" "$3"
     code=$?
     [ "$code" = 3 ] || exit "$code"
   else
     # The orchestrator is on the desktop. The hc there decides.
-    case $2 in desktop/*) exec "$real" exec --on desktop --timeout 180 -- /home/phillip/.local/bin/hc send "${2#desktop/}" "$3" ;; esac
+    case $2 in orchestrator|desktop/*)
+      exec "$real" exec --on desktop --timeout 180 -- sh -c 'exec "$HOME/.local/bin/hc" send "$1" "$2"' sh "${2#desktop/}" "$3" ;;
+    esac
   fi
 fi
 exec "$real" "$@"

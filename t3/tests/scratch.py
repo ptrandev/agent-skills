@@ -45,6 +45,9 @@ class ScratchHome(unittest.TestCase):
         self.env.update(HOME=str(self.home), PATH=f"{self.stubs}:{self.env['PATH']}",
                         GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null")
 
+        (self.home / ".t3/setup").mkdir(parents=True)
+        shutil.copyfile(T3 / "lib/threads.py", self.home / ".t3/setup/threads.py")
+
     def write(self, path, text, mode=0o644):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
@@ -66,8 +69,6 @@ class ScratchHome(unittest.TestCase):
         db.close()
 
     def stub_t3(self):
-        (self.home / ".t3/setup").mkdir(parents=True)
-        shutil.copyfile(T3 / "lib/threads.py", self.home / ".t3/setup/threads.py")
         self.write(self.stubs / "t3", T3_STUB, 0o755)
         self.threads()
 

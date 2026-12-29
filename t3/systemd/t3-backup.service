@@ -1,0 +1,6 @@
+[Unit]
+Description=Back up the threads, timers, and settings of T3 Code
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -lic 'set -a; . ~/.config/herdr-core/local.env; exec t3-backup'

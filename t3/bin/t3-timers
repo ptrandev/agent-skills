@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path.home() / ".t3/setup"))
 from threads import ORCHESTRATOR, call, orchestrator, show  # noqa: E402
 
 PREFIX = "herdr-timer:"
+LATE, CATCH_UP = timedelta(minutes=15), timedelta(hours=12)
 MOST_TASKS = 24  # For one row. A row with more times is a mistake, or it needs an interval.
 
 
@@ -94,6 +95,41 @@ def same_schedule(a, b):
     return {key: value for key, value in a.items() if value is not None} == b
 
 
+def missed(tasks, now):
+    """The daily tasks whose last time passed without a run, for example because the machine was off.
+
+    T3 Code skips a run that is more than 10 minutes late. Of one row, only the newest missed time counts.
+    """
+    found = {}
+    for task in tasks:
+        schedule = task["schedule"]
+        if not task["id"].startswith(PREFIX) or schedule["type"] != "fixed_time" or task.get("lastRunInProgress"):
+            continue
+        hour, minute = map(int, schedule["timeOfDay"].split(":"))
+        days = schedule.get("weekdays") or range(7)
+        for back in range(2):
+            day = now.date() - timedelta(days=back)
+            due = datetime(day.year, day.month, day.day, hour, minute)
+            if due > now - LATE or (day.weekday() + 1) % 7 not in days:
+                continue
+            last = max(local(task["createdAt"]), local(task["lastRunAt"] or task["createdAt"]))
+            row = task["id"].removeprefix(PREFIX).rpartition(":")[0]
+            if last < due and now - due < CATCH_UP and (row not in found or found[row][0] < due):
+                found[row] = (due, task)
+            break
+    # A later run of the same row already did the work.
+    runs = {}
+    for task in tasks:
+        if task["id"].startswith(PREFIX) and task["lastRunAt"]:
+            row = task["id"].removeprefix(PREFIX).rpartition(":")[0]
+            runs[row] = max(runs.get(row, datetime.min), local(task["lastRunAt"]))
+    return [task for row, (due, task) in found.items() if runs.get(row, datetime.min) < due]
+
+
+def local(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone().replace(tzinfo=None)
+
+
 def plan(text, tasks, now):
     """Return (tasks to save, ids to delete, overdue names)."""
     known = {task["id"]: task for task in tasks if task["id"].startswith(PREFIX)}
@@ -133,6 +169,11 @@ def main():
             print(f"delete {key.removeprefix(PREFIX)}")
         for name in overdue:
             print(f"overdue {name}")
+        late = [task for task in missed(tasks, datetime.now()) if task["id"] not in delete]
+        for task in late:
+            print(f"missed {task['title']}, so it runs now")
+        if late and not check:
+            call(*[["scheduledTasks.runNow", {"id": task["id"]}] for task in late])
         if check or not (save or delete):
             print("differences found" if save or delete else "timers: no change")
             return

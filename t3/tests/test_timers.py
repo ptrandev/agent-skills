@@ -85,6 +85,23 @@ class Timers(unittest.TestCase):
         changed = self.timers.plan(text.replace("Do b.", "Do c."), tasks, self.now)[0]
         self.assertEqual([task["title"] for task in changed], ["a", "b"])
 
+    def test_missed(self):
+        def task(row, moment, last=None, created="2026-12-20T12:00:00Z", **schedule):
+            return {"id": f"herdr-timer:{row}:{moment.replace(':', '')}", "title": f"{row} {moment}", "createdAt": created,
+                    "lastRunAt": last, "schedule": {"type": "fixed_time", "timeOfDay": moment, **schedule}}
+        for name, tasks, expected in (  # Now is Monday 20:00 in New York, which is 01:00Z.
+            ("ran", [task("a", "18:41", "2026-12-28T23:41:02Z")], []),
+            ("missed today", [task("a", "18:41", "2026-12-27T23:41:02Z")], ["a 18:41"]),
+            ("late, but T3 Code can still run it", [task("a", "19:50", "2026-12-28T00:50:00Z")], []),
+            ("too old", [task("a", "07:00", "2026-12-27T12:00:00Z")], []),
+            ("made after its time", [task("a", "18:41", created="2026-12-29T00:30:00Z")], []),
+            ("another weekday", [task("a", "18:41", weekdays=[2])], []),
+            ("the newest of one row", [task("a", "12:41"), task("a", "15:41"), task("b", "15:00")], ["a 15:41", "b 15:00"]),
+            ("a later run did the work", [task("a", "15:41"), task("a", "18:41", "2026-12-28T23:41:02Z")], []),
+        ):
+            with self.subTest(name):
+                self.assertEqual([found["title"] for found in self.timers.missed(tasks, self.now)], expected)
+
     def test_two_rows_with_one_name(self):
         with self.assertRaises(ValueError):
             self.timers.rows(HEAD + "| a | 1 1 * * * | yes | x |\n" * 2)

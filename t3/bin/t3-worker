@@ -26,6 +26,9 @@ HOME = Path.home()
 BRIEFS = HOME / ".herdr/orchestrator/briefs"
 REPORTS = HOME / ".herdr/reports"
 STATE = Path(os.environ.get("T3CODE_HOME", HOME / ".t3")) / "userdata/statev2.sqlite"
+sys.path.insert(0, str(HOME / ".t3/setup"))
+from threads import local_env  # noqa: E402
+
 INSTANCES = {"ultra": "claudeAgent", "team": "claude_team"}
 MODELS = {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6"}
 CODEX = {"opus": "gpt-6.3-astra", "sonnet": "gpt-6.2-sol"}
@@ -38,14 +41,6 @@ MODES = {
 
 def die(text):
     sys.exit(f"t3-worker: {text}")
-
-
-def git_root():
-    """The folder of the clones, from the same settings file as the herdr-* scripts."""
-    env = Path(os.environ.get("HERDR_LOCAL_ENV", HOME / ".config/herdr-core/local.env"))
-    out = subprocess.run(["bash", "-c", '[ ! -f "$1" ] || . "$1"; printf %s "${HERDR_GIT_ROOT:-$HOME/Git}"', "_", env],
-                         capture_output=True, text=True, check=True)
-    return Path(out.stdout)
 
 
 def project_id(folder):
@@ -68,6 +63,9 @@ def pick_login(agent, profile, chrome):
     if profile == "auto":
         pick = subprocess.run(["herdr-claude-usage", "--pick"], capture_output=True, text=True)
         profile = pick.stdout.strip()
+        if pick.returncode == 3 and not chrome:
+            print(f"t3-worker: no Claude login has room, so it tries ChatGPT. {pick.stderr.strip()}", file=sys.stderr)
+            return pick_login("codex", profile, chrome)
         if pick.returncode or not profile:
             die(f"not started: no work login has room. {pick.stderr.strip()}")
     return INSTANCES[profile], profile
@@ -99,13 +97,20 @@ def own_environment():
     return (STATE.parent / "environment-id").read_text().strip()
 
 
+def codex_model(model):
+    """HERDR_CODEX_WORKER_MODEL replaces the Codex model of a tier above sonnet, as in herdr-worker."""
+    return local_env("HERDR_CODEX_WORKER_MODEL", CODEX["opus"]) if model == "opus" else CODEX.get(model, model)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--name", required=True)
     parser.add_argument("--repo")
     parser.add_argument("--branch")
-    parser.add_argument("--agent", choices=("claude", "codex"), default="claude")
-    parser.add_argument("--profile", choices=("auto", *INSTANCES), default="auto")
+    parser.add_argument("--agent", choices=("claude", "codex"),
+                        help="default: HERDR_AGENT in local.env, or claude")
+    parser.add_argument("--profile", choices=("auto", *INSTANCES),
+                        help="default: HERDR_WORKER_PROFILE in local.env, or auto")
     parser.add_argument("--chrome", action="store_true", help="the task needs Claude in Chrome, so use ultra")
     parser.add_argument("--model", required=True, help="opus, sonnet, or a full model id")
     parser.add_argument("--effort", required=True, choices=("low", "medium", "high", "xhigh"))
@@ -117,6 +122,12 @@ def main():
     mode.add_argument("--unattended", action="store_const", const="unattended", dest="mode")
     mode.add_argument("--ship", action="store_const", const="ship", dest="mode")
     args = parser.parse_args()
+
+    args.agent = args.agent or local_env("HERDR_AGENT", "claude")
+    profile = local_env("HERDR_WORKER_PROFILE", "auto")
+    args.profile = args.profile or {"work": "ultra"}.get(profile, profile)
+    if args.agent not in ("claude", "codex") or args.profile not in ("auto", *INSTANCES):
+        die(f"T3 Code has no agent {args.agent} with the login {args.profile}. See HERDR_AGENT and HERDR_WORKER_PROFILE")
 
     if not re.fullmatch(r"[a-z0-9_-]{1,32}", args.name):
         die("--name must be 1 to 32 characters of a-z 0-9 - _")
@@ -139,7 +150,8 @@ def main():
 
     # Every check that can fail comes before the worktree, so a refusal leaves nothing behind.
     instance, login = pick_login(args.agent, args.profile, args.chrome)
-    project = project_id(git_root() / args.repo if args.repo else REPORTS)
+    args.agent = "codex" if login == "chatgpt" else "claude"
+    project = project_id(Path(local_env("HERDR_GIT_ROOT", str(HOME / "Git"))) / args.repo if args.repo else REPORTS)
     if args.repo:
         made = subprocess.run(["herdr-wt-new", args.repo, args.branch], stdout=subprocess.PIPE, text=True)
         sys.stderr.write(made.stdout)
@@ -178,7 +190,7 @@ def main():
         "title": args.name,
         "modelSelection": {
             "instanceId": instance,
-            "model": (CODEX if codex else MODELS).get(args.model, args.model),
+            "model": codex_model(args.model) if codex else MODELS.get(args.model, args.model),
             "options": [{"id": "reasoningEffort" if codex else "effort", "value": args.effort}],
         },
         "runtimeMode": "full-access",
