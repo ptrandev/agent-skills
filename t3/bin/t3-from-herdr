@@ -6,7 +6,8 @@
 
 The session must be between two turns. Its terminal ends, because two programs must not write one conversation. Its
 folder, branch, login, and model stay. The thread gets the name of the terminal. With --orchestrator, the thread becomes
-the orchestrator. If a step fails, the script prints the command that continues the session in a terminal.
+the orchestrator. Background tasks end with the terminal, so a session that had some gets a message to start them again.
+Without a task and without --message, it stays quiet. If a step fails, the script prints the command that continues the session in a terminal.
 """
 
 import argparse
@@ -22,11 +23,15 @@ from shutil import which
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
 sys.path.insert(0, str(Path(which("herdr-claude-usage") or "/").resolve().parents[1] / "lib"))
-from threads import HOME, THREAD_FILE, call, projects, t3  # noqa: E402
+from threads import HOME, MOVED_FILE, THREAD_FILE, call, moved, projects, t3  # noqa: E402
 
 from terminals import claude_transcript, get  # noqa: E402
 
 INSTANCES = {".claude": "claudeAgent", ".claude-work": "claudeAgent", ".claude-team": "claude_team"}
+QUIET = 30  # Seconds after the end of a turn, so that a turn that follows at once is not cut off.
+RESTART = "Your session moved from Herdr to T3 Code. Your name, folder, branch, and conversation stay. Read \"Worker from " \
+    "Herdr\" in ~/.t3/setup/session.md. These background tasks ended with the old terminal. Start again each one that you " \
+    "still need, then end your turn: "
 MODELS = {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6", "haiku": "claude-haiku-5-5"}
 
 
@@ -53,6 +58,8 @@ def main():
         sys.exit(f"t3-from-herdr: {args.name} does not run Claude Code")
     if status["state"] not in ("idle", "done"):
         sys.exit(f"t3-from-herdr: {args.name} is {status['state']}. Wait until its turn ends.")
+    if not args.orchestrator and time.time() - terminal["status_ms"] / 1000 < QUIET:
+        sys.exit(f"t3-from-herdr: {args.name} ended its turn a moment ago. Try again in a minute.")
     transcript = claude_transcript(terminal)
     if not transcript:
         sys.exit(f"t3-from-herdr: the conversation of {args.name} cannot be found")
@@ -61,6 +68,9 @@ def main():
     if not instance:
         sys.exit(f"t3-from-herdr: T3 Code has no login for {folder}")
     labels = terminal.get("labels") or {}
+    tasks = [record.get("title") or record.get("label") or "a background task"
+             for record in (terminal.get("records") or {}).values() if record.get("state") == "working"]
+    message = args.message or (RESTART + "; ".join(tasks) if tasks else None)
     model = MODELS.get(labels.get("herdr.claude-model", "opus"), labels.get("herdr.claude-model"))
     effort = args.effort or labels.get("herdr.claude-effort", "medium")
     cwd = terminal["cwd"]
@@ -97,8 +107,9 @@ def main():
         t3("thread", "configure", thread, "--provider", instance, "--model", model, "--option", f"effort={effort}")
         if args.orchestrator:
             THREAD_FILE.write_text(thread + "\n")
-        if args.message:
-            t3("thread", "send", thread, args.message)
+        MOVED_FILE.write_text(json.dumps({**moved(), terminal["address"].split("/")[-1]: args.name}, indent=2) + "\n")
+        if message:
+            t3("thread", "send", thread, message)
         subprocess.run(["hc", "rm", args.name], capture_output=True, timeout=60)
         print(json.loads(t3("thread", "show", thread, "--messages", "0", "--json"))["thread"]["link"])
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:

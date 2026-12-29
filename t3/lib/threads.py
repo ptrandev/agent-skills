@@ -9,6 +9,7 @@ from pathlib import Path
 HOME = Path.home()
 ORCHESTRATOR = HOME / ".herdr/orchestrator"
 THREAD_FILE = ORCHESTRATOR / "t3-thread"
+MOVED_FILE = ORCHESTRATOR / "t3-moved.json"  # {old Herdr address: name}, for `hc send t1ab`.
 STATE = Path(os.environ.get("T3CODE_HOME", HOME / ".t3")) / "userdata/statev2.sqlite"
 
 
@@ -41,6 +42,10 @@ def active():
 def orchestrator():
     """Return the thread id of the orchestrator, or None when it does not run in T3 Code."""
     return THREAD_FILE.read_text().strip() if THREAD_FILE.is_file() else None
+
+
+def moved():
+    return json.loads(MOVED_FILE.read_text()) if MOVED_FILE.is_file() else {}
 
 
 def call(*requests):

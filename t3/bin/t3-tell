@@ -2,6 +2,7 @@
 """Send a message to a T3 thread by its name: t3-tell NAME TEXT
 
 The name `orchestrator` is the orchestrator thread. Every other name is the title of an active thread.
+The old Herdr address of a moved session, for example t1ab, also works.
 Exit code 3: there is no such thread, so the caller can look in Herdr.
 """
 
@@ -11,7 +12,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
-from threads import active, orchestrator, t3  # noqa: E402
+from threads import active, moved, orchestrator, t3  # noqa: E402
 
 
 def main():
@@ -22,6 +23,7 @@ def main():
     if not me:
         sys.exit(3)
     try:
+        name = moved().get(name, name)
         if name == "orchestrator":
             found, text = [me], f"[Herdr relay] {text}"
         else:
@@ -31,7 +33,7 @@ def main():
         if len(found) > 1:
             sys.exit(f"t3-tell: {len(found)} active threads have the name {name}. Use t3 thread send with the thread id.")
         print(t3("thread", "send", found[0], text).strip())
-    except (OSError, sqlite3.Error, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
         sys.exit(f"t3-tell: T3 Code did not take the message: {error}")
 
 

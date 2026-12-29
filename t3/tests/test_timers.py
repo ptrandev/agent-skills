@@ -12,9 +12,14 @@ HEAD = "# Timers\n\n| name | when | repeat | prompt |\n|---|---|---|---|\n"
 
 
 def load():
-    sys.path.insert(0, str(T3 / "lib"))
-    loader = importlib.machinery.SourceFileLoader("t3_timers", str(T3 / "bin/t3-timers"))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("t3_timers", loader))
+    # The script prefers the installed threads.py. The test takes the one of this checkout.
+    sys.modules["threads"] = module_of("threads", T3 / "lib/threads.py")
+    return module_of("t3_timers", T3 / "bin/t3-timers")
+
+
+def module_of(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
     sys.dont_write_bytecode = True
     loader.exec_module(module)
     return module
