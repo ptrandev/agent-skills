@@ -74,6 +74,7 @@ class Watch(unittest.TestCase):
             ("Chcę rozmawiać z człowiekiem", {}, "needs the team"),
             ("I sent an email requesting a cancellation and never heard back", {}, "asks for a person"),
             ("I want a refund and I want to talk to a person", {}, "asks for a person"),
+            ("Please get back to me, I want a refund", {}, "asks for a person"),
             ("You charged me twice, refund one", {}, "writes about a charge"),
             ("I paid. Why is it asking me to upgrade", {}, "needs the team"),
             ("I want a refund", {}, None),
@@ -117,11 +118,13 @@ class Watch(unittest.TestCase):
         (self.home / "demo-watch.json").unlink()
         self.ask("Talk to a person", age=60)
         self.ask("Talk to a person", age=3 * 24 * 60, user=BEN, label="Ben (pro)")
+        self.ask("I want to cancel. I am locked out of my account", age=600, user="00000000-0000-4000-8000-000000000003", label="Cora (pro)")
         texts = self.watch("run")
         self.assertEqual(len(texts), 1)
-        now, older = texts[0].split("Older, up to 7 days")
+        now, older = texts[0].split("No reminder follows")
         self.assertIn("Ada", now)
         self.assertIn("Ben", older)
+        self.assertIn("Cora", older)
         self.assertEqual([item["user"] for item in self.state()["open"]], [ADA])
 
     def test_two_messages_of_one_member_are_one_request(self):
@@ -172,6 +175,9 @@ class Watch(unittest.TestCase):
         self.assertNotIn("Closed", "".join(self.watch("run")))
         [item] = self.state()["open"]
         self.assertEqual(item["at"], self.rows["asked"][1]["at"], "the 24 hours start at the message without an answer")
+        [reminder] = self.later(hours=10)
+        self.assertIn("charged twice", reminder)
+        self.assertNotIn("Talk to a person", reminder)
 
     def test_a_reaction_to_an_older_message_answers_nothing_new(self):
         self.ask("Talk to a person", age=5)
@@ -194,6 +200,13 @@ class Watch(unittest.TestCase):
         self.assertIn("Ben", texts[0])
         self.rows["asked"][0]["words"] = "Talk to a person"
         self.assertIn("Ada", self.watch("run")[0])
+
+    def test_an_empty_file_of_answers_stops_nothing(self):
+        for name in ("demo-answered.jsonl", "demo-answered-taken.jsonl"):
+            (self.home / name).write_text("")
+        self.watch("run")
+        self.watch("run")
+        self.assertEqual(sorted(self.home.glob("demo-answered*")), [])
 
     def test_answered_refuses_a_wrong_name(self):
         self.assertIn("0 open requests", self.watch("answered", "Zoe", "called", code=2) or self.printed)

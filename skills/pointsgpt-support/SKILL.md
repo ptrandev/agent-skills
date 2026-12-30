@@ -146,8 +146,9 @@ The decider says no to each refund, except after a double charge. Send no refund
     start a worker for it: `t3-worker --routine --name <name>-watch-repair --model opus --effort high`, with the output in its brief.
     Its brief also says: send the error to the parent thread, with `EMERGENCY:` at the start, because the phone gets nothing.
 12. For each open request in that output, look for an answer of a person. It is a message of the team or a line of `ledger.md`
-    that says so. If you find one, run `$W answered <user id> "<who answered, and how>"`. A thread reply with
-    `(posted for <decider>)` is no answer, because the member does not see it.
+    that says so. Make sure that the member wrote nothing after that answer, because the command closes that too.
+    Then run `$W answered <user id> "<who answered, and how>"`.
+    A thread reply with `(posted for <decider>)` is no answer, because the member does not see it.
 
 A reply is plain English for a reader outside engineering, under 120 words, with ET times. Use they/them for the member.
 Without a fault, write what the data shows, and leave out the state of the repair.

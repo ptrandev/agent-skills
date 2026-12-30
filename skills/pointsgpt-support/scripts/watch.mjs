@@ -33,7 +33,7 @@ const PLAIN = new Set((`a account all an and app application at auto back becaus
   was well what's when where where's will with would yes you your`).split(/\s+/));
 const isPlain = (text) => MONEY_BACK.test(text) &&
   (text.toLowerCase().replace(/[’‘]/g, "'").match(/[\p{L}\p{N}$']+/gu) ?? []).every((word) => PLAIN.has(word));
-const PERSON = /\b(person|human|agent|rep|representative|someone|somebody|anyone|anybody|nobody|no one|boss|manager|supervisor|staff|speak|spoke|talk|call(ed|ing)?|phone|contact(ed)?|reach(ed)?|respond(ed)?|respon[sc]e|reply|replied|hear|heard|communicat\w+|ignor\w+|email(ed)?|text(ing|ed)?|help ?desk|customer service|support team|sue|legal|lawyer|attorney|dispute|chargeback|fraud|scam)\b|\b(persona|pessoa|personne|quelqu'un|mensch|jemand|hablar|falar|parler|sprechen)\b/i;
+const PERSON = /\bget back to (me|us)\b|\b(person|human|agent|rep|representative|someone|somebody|anyone|anybody|nobody|no one|boss|manager|supervisor|staff|speak|spoke|talk|call(ed|ing)?|phone|contact(ed)?|reach(ed)?|respond(ed)?|respon[sc]e|reply|replied|hear|heard|communicat\w+|ignor\w+|email(ed)?|text(ing|ed)?|help ?desk|customer service|support team|sue|legal|lawyer|attorney|dispute|chargeback|fraud|scam)\b|\b(persona|pessoa|personne|quelqu'un|mensch|jemand|hablar|falar|parler|sprechen)\b/i;
 const CHARGE = /\b(twice|double|overcharged?|charged?|charges|billed|duplicate|two (payments|charges|subscriptions))\b/i;
 // A note, a feedback form, and a cancel reason ask for nothing by themselves. So their words must name a person or a charge.
 const NAMES_PERSON = /\b(speak|talk|chat)\s+(to|with)\s+(a|an|someone|somebody|anyone|the|your)\b|\b(call|contact|text|email)\s+me\b|\b(real|actual|live)\s+(person|human)\b|\ba\s+(person|human)\b|\brepresentative\b|customer\s+service|phone\s+number|\b(nobody|no\s*one|never|not\s+yet)\b.{0,30}\b(respond(ed)?|repl(y|ied)|answer(ed)?|hear|heard|call(ed)?|contact(ed)?)\b|\bhear(d)?\s+(back|from)\b|\b(hablar|falar|parler|sprechen)\b/i;
@@ -191,8 +191,9 @@ async function run() {
       asks: [], messages: [] };
     // The decider refuses refunds, so such a message comes once. Every other request stays open until somebody answers.
     const once = row.why === "mixed" && !old;
-    const asks = [...item.asks, ...group.map((each) => each.at)].sort((a, b) => new Date(a) - new Date(b));
-    const at = asks[0];
+    const asks = [...item.asks, ...group.map((each) => ({ at: each.at, words: plain(each.words).slice(0, 300) }))]
+      .sort((a, b) => new Date(a.at) - new Date(b.at));
+    const { at } = asks[0], next = firstReminder({ at });
     const lines = group.map((each) => `> ${safe(each.words).slice(0, 600)}`);
     if (!first) {
       const sent = await send([`${HEADS[row.why]} · ${safe(item.name)}${old ? " · wrote again" : ""}`, ...lines,
@@ -202,9 +203,9 @@ async function run() {
       item.messages = [sent.ts];  // A reaction to an older message does not answer this one.
       digest(`told ${settings.decider}: ${item.name} (${row.why}), ${once ? "no reminder follows" : "open until somebody answers"}.`);
     }
-    if (first && now - new Date(asks.at(-1)) > DAY) older.push({ ...item, asks, at, words: plain(row.words).slice(0, 300) });
+    if (first && (once || now - new Date(asks.at(-1).at) > DAY)) older.push({ ...item, asks, at });
     else if (old) Object.assign(old, { asks, messages: item.messages });
-    else if (!once) state.open.push({ ...item, asks, at, words: plain(row.words).slice(0, 300), next: firstReminder({ at }) });
+    else if (!once) state.open.push({ ...item, asks, at, next });
     for (const each of group) state.seen[each.key] = each.at;
     save();
   } catch (error) {
@@ -213,15 +214,15 @@ async function run() {
 
   // 2. Who got an answer? A text or an email of the team, a reaction of the decider, or the command `answered`.
   if (!existsSync(files.taken) && existsSync(files.answered)) renameSync(files.answered, files.taken);  // New lines go to a new file.
-  const said = existsSync(files.taken) ? readFileSync(files.taken, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
+  const said = existsSync(files.taken) ? readFileSync(files.taken, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
   for (const item of [...state.open]) try {
     const [answer] = [...said.filter((one) => one.id === item.id),
       ...answers.filter((one) => one.user === item.user).map((one) => ({ at: one.at, how: `${one.way} of ${when(one.at)}: "${plain(one.words).slice(0, 160)}"` }))]
       .filter((one) => new Date(one.at) > new Date(item.at)).sort((a, b) => new Date(b.at) - new Date(a.at));
     // An answer closes only what the member asked before it.
-    const later = answer ? item.asks.filter((at) => new Date(at) > new Date(answer.at)) : [];
+    const later = answer ? item.asks.filter((ask) => new Date(ask.at) > new Date(answer.at)) : [];
     if (later.length) {
-      Object.assign(item, { asks: later, at: later[0], next: firstReminder({ at: later[0] }) });
+      Object.assign(item, { asks: later, at: later[0].at, next: firstReminder(later[0]) });
       save();
       continue;
     }
@@ -244,13 +245,13 @@ async function run() {
   } catch (error) {
     errors.push(error);
   }
-  if (said.length && !errors.length) rmSync(files.taken);
+  if (!errors.length) rmSync(files.taken, { force: true });
 
   // 3. Reminders.
   for (const item of state.open.filter((one) => now >= new Date(one.next))) try {
     const late = now >= due(item);
     const sent = await send([`⏰ *${late ? "Nobody answered yet, and the 24 hours are over" : "Nobody answered yet"}* · ${safe(item.name)}`,
-      `> ${safe(item.words)}`, `Asked ${when(item.at)}. The 24 hours ${late ? "ended" : "end"} ${when(due(item))}.`, link(item), DONE].join("\n"));
+      ...item.asks.slice(0, 3).map((ask) => `> ${safe(ask.words)}`), `Asked ${when(item.at)}. The 24 hours ${late ? "ended" : "end"} ${when(due(item))}.`, link(item), DONE].join("\n"));
     state.channel = sent.channel;
     item.messages.push(sent.ts);
     item.next = nextReminder(item);
@@ -275,11 +276,11 @@ async function run() {
 
   // 5. If the runs stop, Slack sends this alarm by itself. So it also comes when this machine is off.
   if (first) {
-    const list = (title, items) => items.length ? [title, ...items.map((item) => `• ${safe(item.name)}, ${when(item.at)}: "${safe(item.words).slice(0, 120)}"`)] : [];
-    const old = older.filter((item) => !answers.some((one) => one.user === item.user && new Date(one.at) > new Date(item.asks.at(-1))));
+    const list = (title, items) => items.length ? [title, ...items.map((item) => `• ${safe(item.name)}, ${when(item.at)}: "${safe(item.asks.map((ask) => ask.words).join(" / ")).slice(0, 200)}"`)] : [];
+    const old = older.filter((item) => !answers.some((one) => one.user === item.user && new Date(one.at) > new Date(item.asks.at(-1).at)));
     const sent = await send([`✅ *The check for member requests runs.* You get a message here when a member asks for a person.`,
       ...list("Open from the last 24 hours, with a reminder:", state.open),
-      ...list("Older, up to 7 days, without a text or an email of ours. No reminder follows:", old)].join("\n"));
+      ...list("No reminder follows for these of the last 7 days. They got no text and no email of ours:", old)].join("\n"));
     state.channel = sent.channel;
   } else if (state.guard && now >= new Date(state.guard.at)) {
     await send(`✅ *The check works again.* It read everything since ${when(state.good)}.`);
@@ -324,7 +325,7 @@ function status() {
   const age = Math.round((now - new Date(state.good)) / MINUTE);
   console.log(`last good run: ${age} minutes ago`);
   if (state.reactionsError) console.log(`the reactions of ${settings.decider} cannot be read: ${state.reactionsError}`);
-  for (const item of state.open) console.log(`open: ${item.name}, user ${item.user}, asked ${item.at}, 24 hours end ${new Date(due(item)).toISOString()}: ${item.words}`);
+  for (const item of state.open) console.log(`open: ${item.name}, user ${item.user}, asked ${item.at}, 24 hours end ${new Date(due(item)).toISOString()}: ${item.asks.map((ask) => ask.words).join(" / ")}`);
   process.exitCode = age > 15 ? 1 : 0;
 }
 
