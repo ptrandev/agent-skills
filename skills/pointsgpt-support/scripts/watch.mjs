@@ -17,18 +17,26 @@ import { starts } from "./schedule.mjs";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const LIVE = join(homedir(), ".herdr/orchestrator");
-const GUARD = 40 * MINUTE;   // Slack itself sends the alarm this long after the last good run.
-const FRESH = 30 * MINUTE;   // A run moves the alarm when it is nearer than this.
+const GUARD = 20 * MINUTE;   // Slack itself sends the alarm this long after the last good run.
+const FRESH = 15 * MINUTE;   // A run moves the alarm when it is nearer than this.
 const REMIND = 4 * HOUR;     // The reminder comes this long before the 24 hours end, but never at night.
 const MOVING = ["pending", "sending"];  // The post to the channel is not finished yet.
 const ROUNDS = 3;            // So many missed rounds are an alarm.
 
-// A request for a person goes to the phone, unless its words ask only for a refund or a cancel. In doubt, it goes.
+// A request goes to the phone, unless it is a plain refund or cancel request: each of its words is in this list.
 const MONEY_BACK = /refund|money\s*back|cancel|unsubscribe/i;
-const PERSON = /\b(person|human|agent|rep|representative|someone|somebody|anyone|anybody|nobody|no one|boss|manager|supervisor|staff|speak|spoke|talk|call(ed|ing)?|phone|contact(ed)?|reach(ed)?|respond(ed)?|respon[sc]e|reply|replied|hear|heard|communicat\w+|ignor\w+|email(ed)?|text(ing|ed)?|help ?desk|customer service|support team|lawyer|attorney|dispute|chargeback|fraud|scam)\b/i;
+const PLAIN = new Set((`a account all an and app application at auto back because benefit bucks can cancel cancelation canceled canceling
+  cancellation cancelled cancelling could dislike do does don't end after expiration for from full get give good hello help hi how i i'd i'll
+  i'm immediately in is it it's just like me member membership money month my need needed needing now of off ok okay on one option our
+  period plan please pls pointsgpt premium pro process purchase refund refunded refunds renewal request requesting see service so still
+  sub subscription subscriptions thank thanks that the then this to today tool trial turn unsubscribe useful useless waiting wanna want
+  was well what's when where where's will with would yes you your`).split(/\s+/));
+const isPlain = (text) => MONEY_BACK.test(text) &&
+  (text.toLowerCase().replace(/[’‘]/g, "'").match(/[\p{L}\p{N}$']+/gu) ?? []).every((word) => PLAIN.has(word));
+const PERSON = /\b(person|human|agent|rep|representative|someone|somebody|anyone|anybody|nobody|no one|boss|manager|supervisor|staff|speak|spoke|talk|call(ed|ing)?|phone|contact(ed)?|reach(ed)?|respond(ed)?|respon[sc]e|reply|replied|hear|heard|communicat\w+|ignor\w+|email(ed)?|text(ing|ed)?|help ?desk|customer service|support team|sue|legal|lawyer|attorney|dispute|chargeback|fraud|scam)\b|\b(persona|pessoa|personne|quelqu'un|mensch|jemand|hablar|falar|parler|sprechen)\b/i;
 const CHARGE = /\b(twice|double|overcharged?|charged?|charges|billed|duplicate|two (payments|charges|subscriptions))\b/i;
 // A note, a feedback form, and a cancel reason ask for nothing by themselves. So their words must name a person or a charge.
-const NAMES_PERSON = /\b(speak|talk|chat)\s+(to|with)\s+(a|an|someone|somebody|anyone|the|your)\b|\b(call|contact|text|email)\s+me\b|\b(real|actual|live)\s+(person|human)\b|\ba\s+(person|human)\b|\brepresentative\b|customer\s+service|phone\s+number|\b(nobody|no\s*one|never|not\s+yet)\b.{0,30}\b(respond(ed)?|repl(y|ied)|answer(ed)?|hear|heard|call(ed)?|contact(ed)?)\b|\bhear(d)?\s+(back|from)\b/i;
+const NAMES_PERSON = /\b(speak|talk|chat)\s+(to|with)\s+(a|an|someone|somebody|anyone|the|your)\b|\b(call|contact|text|email)\s+me\b|\b(real|actual|live)\s+(person|human)\b|\ba\s+(person|human)\b|\brepresentative\b|customer\s+service|phone\s+number|\b(nobody|no\s*one|never|not\s+yet)\b.{0,30}\b(respond(ed)?|repl(y|ied)|answer(ed)?|hear|heard|call(ed)?|contact(ed)?)\b|\bhear(d)?\s+(back|from)\b|\b(hablar|falar|parler|sprechen)\b/i;
 
 const args = process.argv.slice(2);
 const options = { home: LIVE, name: "support", rows: "", out: "", now: "" };
@@ -42,7 +50,7 @@ while (args.length) {
 const [mode, ...rest] = words;
 const home = resolve(options.home.replace(/^~(?=\/|$)/, homedir()));
 const file = (end) => join(home, `${options.name}-${end}`);
-const files = { settings: file("settings.json"), state: file("watch.json"), round: file("round.json"), answered: file("answered.jsonl") };
+const files = { settings: file("settings.json"), state: file("watch.json"), round: file("round.json"), answered: file("answered.jsonl"), taken: file("answered-taken.jsonl") };
 const now = options.now ? new Date(options.now) : new Date();
 const live = home === LIVE && !options.out;
 
@@ -67,6 +75,7 @@ if (!/^U[A-Z0-9]{8,}$/.test(settings.alarm?.slackUser ?? "")) stop(`${files.sett
 let token, count = 0;
 async function slack(method, body) {
   if (options.out) {
+    if (body.text?.includes("FAIL-THIS-SEND")) throw new Error("Slack: made-up error");
     appendFileSync(options.out, `${JSON.stringify({ method, ...body })}\n`);
     return { channel: "D0TEST", ts: `${Math.floor(now / 1000)}.${String(++count).padStart(6, "0")}`, scheduled_message_id: `Q${+now}` };
   }
@@ -92,8 +101,9 @@ function digest(text) {
 /** The rows of the last days, and each answer to a member with an open request. One small read-only statement. */
 async function rows(state) {
   if (options.rows) return read(options.rows);
-  const since = new Date(Math.min(now - 2 * DAY, state.good ? new Date(state.good) - HOUR : now)).toISOString();
-  const open = state.open.map((item) => `'${item.user}'`).filter((id) => /^'[0-9a-f-]{36}'$/.test(id)).join(",") || "null";
+  const since = new Date(Math.min(now - 2 * DAY, state.good ? new Date(state.good) - HOUR : now - 7 * DAY)).toISOString();
+  const open = ["select user_id from support_request where created_at > '" + since + "'",
+    ...state.open.filter((item) => /^[0-9a-f-]{36}$/.test(item.user)).map((item) => `select '${item.user}'::uuid`)].join(" union ");
   const { sql } = await import("./env.mjs");
   const [row] = await sql(`select
     (select coalesce(json_agg(r order by r.at), '[]') from (
@@ -113,7 +123,7 @@ async function rows(state) {
   return row;
 }
 
-/** Why this row goes to the phone now: person, charge, other, or lost. Null means that the round handles it. */
+/** Why this row goes to the phone now: person, charge, other, mixed, or lost. Null means that the round handles it. */
 function reason(row) {
   const text = plain(row.words);
   if (/test account/.test(row.label ?? "")) return null;
@@ -121,13 +131,14 @@ function reason(row) {
   if (row.source !== "request" || row.kind === "note") return NAMES_PERSON.test(text) ? "person" : CHARGE.test(text) ? "charge" : null;
   if (PERSON.test(text)) return "person";
   if (CHARGE.test(text)) return "charge";
-  return MONEY_BACK.test(text) ? null : "other";
+  return isPlain(text) ? null : MONEY_BACK.test(text) ? "mixed" : "other";
 }
 
 const HEADS = {
   person: "🙋 *A member asks for a person*",
   charge: "💳 *A member writes about a charge.* Nobody checked the charges yet.",
   other: "🙋 *A member needs the team*",
+  mixed: "ℹ️ *A member asks for a refund or a cancel, and writes more*",
   lost: "⚠️ *A message of a member is perhaps not in the Slack channel*",
 };
 const link = (item) => item.user
@@ -165,36 +176,56 @@ async function run() {
   for (const row of asked) {
     const key = `${row.source}:${row.id}`;
     if (key in state.seen || (MOVING.includes(row.status) && now - new Date(row.at) < 5 * MINUTE)) continue;
-    const why = first && now - new Date(row.at) > DAY ? null : reason(row);
+    const why = reason(row);
     if (!why) state.seen[key] = row.at;
     else {
       const group = row.user ?? key;
       groups.set(group, [...groups.get(group) ?? [], { ...row, key, why }]);
     }
   }
-  for (const group of groups.values()) {
-    const [row] = group;
+  const errors = [], older = [];
+  for (const group of groups.values()) try {
+    const row = group.find((each) => each.why !== "mixed") ?? group[0];
     const old = state.open.find((item) => row.user && item.user === row.user);
     const item = old ?? { id: row.key, user: row.user, thread: row.thread, name: plain(row.label) || "a member without a name",
-      at: row.at, why: row.why, messages: [] };
+      asks: [], messages: [] };
+    // The decider refuses refunds, so such a message comes once. Every other request stays open until somebody answers.
+    const once = row.why === "mixed" && !old;
+    const asks = [...item.asks, ...group.map((each) => each.at)].sort((a, b) => new Date(a) - new Date(b));
+    const at = asks[0];
     const lines = group.map((each) => `> ${safe(each.words).slice(0, 600)}`);
     if (!first) {
       const sent = await send([`${HEADS[row.why]} · ${safe(item.name)}${old ? " · wrote again" : ""}`, ...lines,
-        `Asked ${when(item.at)}. The 24 hours end ${when(due(item))}.`, link(row), DONE].join("\n"));
+        ...(once ? [`Written ${when(at)}. No reminder follows.`, link(row)]
+          : [`Asked ${when(at)}. The 24 hours end ${when(due({ at }))}.`, link(row), DONE])].join("\n"));
       state.channel = sent.channel;
-      item.messages.push(sent.ts);
-      digest(`told ${settings.decider}: ${item.name} (${row.why}), asked ${row.at}. Open until somebody answers.`);
+      item.messages = [sent.ts];  // A reaction to an older message does not answer this one.
+      digest(`told ${settings.decider}: ${item.name} (${row.why}), ${once ? "no reminder follows" : "open until somebody answers"}.`);
     }
-    if (!old) state.open.push({ ...item, words: plain(row.words).slice(0, 300), next: firstReminder(item) });
+    if (first && now - new Date(asks.at(-1)) > DAY) older.push({ ...item, asks, at, words: plain(row.words).slice(0, 300) });
+    else if (old) Object.assign(old, { asks, messages: item.messages });
+    else if (!once) state.open.push({ ...item, asks, at, words: plain(row.words).slice(0, 300), next: firstReminder({ at }) });
     for (const each of group) state.seen[each.key] = each.at;
     save();
+  } catch (error) {
+    errors.push(error);  // The members behind this one still reach the phone. The next run tries this one again.
   }
 
   // 2. Who got an answer? A text or an email of the team, a reaction of the decider, or the command `answered`.
-  const said = existsSync(files.answered) ? readFileSync(files.answered, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
-  for (const item of [...state.open]) {
-    const text = answers.find((answer) => answer.user === item.user && new Date(answer.at) > new Date(item.at));
-    let how = said.find((one) => one.id === item.id)?.how ?? (text && `${text.way} of ${when(text.at)}: "${plain(text.words).slice(0, 160)}"`);
+  if (!existsSync(files.taken) && existsSync(files.answered)) renameSync(files.answered, files.taken);  // New lines go to a new file.
+  const said = existsSync(files.taken) ? readFileSync(files.taken, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
+  for (const item of [...state.open]) try {
+    const [answer] = [...said.filter((one) => one.id === item.id),
+      ...answers.filter((one) => one.user === item.user).map((one) => ({ at: one.at, how: `${one.way} of ${when(one.at)}: "${plain(one.words).slice(0, 160)}"` }))]
+      .filter((one) => new Date(one.at) > new Date(item.at)).sort((a, b) => new Date(b.at) - new Date(a.at));
+    // An answer closes only what the member asked before it.
+    const later = answer ? item.asks.filter((at) => new Date(at) > new Date(answer.at)) : [];
+    if (later.length) {
+      Object.assign(item, { asks: later, at: later[0], next: firstReminder({ at: later[0] }) });
+      save();
+      continue;
+    }
+    let how = answer?.how;
     for (const ts of how ? [] : item.messages) {
       try {
         const found = options.out ? reactions.includes(ts)
@@ -210,11 +241,13 @@ async function run() {
     digest(`closed: ${item.name}. ${how}`);
     state.open = state.open.filter((other) => other !== item);
     save();
+  } catch (error) {
+    errors.push(error);
   }
-  if (said.length) rmSync(files.answered);
+  if (said.length && !errors.length) rmSync(files.taken);
 
   // 3. Reminders.
-  for (const item of state.open.filter((one) => now >= new Date(one.next))) {
+  for (const item of state.open.filter((one) => now >= new Date(one.next))) try {
     const late = now >= due(item);
     const sent = await send([`⏰ *${late ? "Nobody answered yet, and the 24 hours are over" : "Nobody answered yet"}* · ${safe(item.name)}`,
       `> ${safe(item.words)}`, `Asked ${when(item.at)}. The 24 hours ${late ? "ended" : "end"} ${when(due(item))}.`, link(item), DONE].join("\n"));
@@ -222,7 +255,10 @@ async function run() {
     item.messages.push(sent.ts);
     item.next = nextReminder(item);
     save();
+  } catch (error) {
+    errors.push(error);
   }
+  if (errors.length) throw errors[0];  // This was no good run. So the alarm of step 5 comes if the error stays.
 
   // 4. The rounds read the rest of the channels. Without them, nobody does.
   const round = read(files.round, {});
@@ -239,8 +275,11 @@ async function run() {
 
   // 5. If the runs stop, Slack sends this alarm by itself. So it also comes when this machine is off.
   if (first) {
+    const list = (title, items) => items.length ? [title, ...items.map((item) => `• ${safe(item.name)}, ${when(item.at)}: "${safe(item.words).slice(0, 120)}"`)] : [];
+    const old = older.filter((item) => !answers.some((one) => one.user === item.user && new Date(one.at) > new Date(item.asks.at(-1))));
     const sent = await send([`✅ *The check for member requests runs.* You get a message here when a member asks for a person.`,
-      ...(state.open.length ? ["Open from the last 24 hours:", ...state.open.map((item) => `• ${safe(item.name)}, ${when(item.at)}: "${safe(item.words)}"`)] : [])].join("\n"));
+      ...list("Open from the last 24 hours, with a reminder:", state.open),
+      ...list("Older, up to 7 days, without a text or an email of ours. No reminder follows:", old)].join("\n"));
     state.channel = sent.channel;
   } else if (state.guard && now >= new Date(state.guard.at)) {
     await send(`✅ *The check works again.* It read everything since ${when(state.good)}.`);
@@ -269,7 +308,7 @@ function answered([who, how]) {
   const found = read(files.state, { open: [] }).open.filter((item) =>
     item.user === who || item.id === who || item.name.toLowerCase().includes(who.toLowerCase()));
   if (found.length !== 1) stop(`${found.length} open requests match "${who}". Use the user id from "status".`);
-  appendFileSync(files.answered, `${JSON.stringify({ id: found[0].id, how })}\n`, { mode: 0o600 });
+  appendFileSync(files.answered, `${JSON.stringify({ id: found[0].id, how, at: now.toISOString() })}\n`, { mode: 0o600 });
   console.log(`noted: ${found[0].name}. The next run closes it.`);
 }
 

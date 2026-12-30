@@ -56,7 +56,7 @@ class Watch(unittest.TestCase):
         """The runs in between moved the alarm."""
         path = self.home / "demo-watch.json"
         state = json.loads(path.read_text())
-        state["guard"]["at"] = text_of(self.now + timedelta(minutes=35))
+        state["guard"]["at"] = text_of(self.now + timedelta(minutes=18))
         path.write_text(json.dumps(state))
 
     def ask(self, words, source="request", kind="request", status="sent", user=ADA, label="Ada (pro) · 5550101", age=1):
@@ -70,13 +70,22 @@ class Watch(unittest.TestCase):
     def test_what_reaches_the_phone(self):
         for words, more, expected in (
             ("I need to speak with a representative", {}, "asks for a person"),
-            ("Quiero hablar con una persona", {}, "needs the team"),
+            ("Quiero hablar con una persona", {}, "asks for a person"),
+            ("Chcę rozmawiać z człowiekiem", {}, "needs the team"),
             ("I sent an email requesting a cancellation and never heard back", {}, "asks for a person"),
             ("I want a refund and I want to talk to a person", {}, "asks for a person"),
             ("You charged me twice, refund one", {}, "writes about a charge"),
             ("I paid. Why is it asking me to upgrade", {}, "needs the team"),
             ("I want a refund", {}, None),
             ("Cancel my subscription", {}, None),
+            ("Your service is so useless. How can I cancel my subscription and get a refund", {}, None),
+            ("Quiero cancelar y hablar con una persona, por favor", {}, "asks for a person"),
+            ("Je veux annuler (cancel) et parler à quelqu'un", {}, "asks for a person"),
+            ("I cannot cancel, the cancel button does nothing", {}, "and writes more"),
+            ("I want to cancel. I am locked out of my account", {}, "and writes more"),
+            ("Cancel my account and delete all my data today", {}, "and writes more"),
+            ("cancel it now or I sue you", {}, "asks for a person"),
+            ("Please cancel, my card was stolen", {}, "and writes more"),
             ("I want a refund", {"status": "failed"}, "perhaps not in the Slack channel"),
             ("I want a refund", {"status": "sending", "age": 10}, "perhaps not in the Slack channel"),
             ("You are so useless", {"kind": "note"}, None),
@@ -95,6 +104,8 @@ class Watch(unittest.TestCase):
                     self.assertIn(expected, texts[0])
                     self.assertIn(words, texts[0])
                 self.assertEqual(self.watch("run"), [], "the second run repeats nothing")
+                stays = expected and expected != "and writes more"
+                self.assertEqual(len(self.state()["open"]), 1 if stays else 0)
 
     def test_a_post_on_its_way_waits_for_its_result(self):
         self.ask("Talk to a person", status="sending")
@@ -108,8 +119,9 @@ class Watch(unittest.TestCase):
         self.ask("Talk to a person", age=3 * 24 * 60, user=BEN, label="Ben (pro)")
         texts = self.watch("run")
         self.assertEqual(len(texts), 1)
-        self.assertIn("Ada", texts[0])
-        self.assertNotIn("Ben", texts[0])
+        now, older = texts[0].split("Older, up to 7 days")
+        self.assertIn("Ada", now)
+        self.assertIn("Ben", older)
         self.assertEqual([item["user"] for item in self.state()["open"]], [ADA])
 
     def test_two_messages_of_one_member_are_one_request(self):
@@ -152,6 +164,37 @@ class Watch(unittest.TestCase):
                 self.watch("run")
                 self.assertEqual(len(self.state()["open"]), 0 if way in ("reaction", "command") else 1)
 
+    def test_an_answer_closes_only_what_was_asked_before_it(self):
+        """All of it in one run, as after a stop of the check."""
+        self.ask("Talk to a person", age=32)
+        self.rows["answers"] = [{"user": ADA, "way": "text", "words": "Hi Ada", "at": text_of(self.now - timedelta(minutes=13))}]
+        self.ask("Nobody called. I am charged twice", age=3)
+        self.assertNotIn("Closed", "".join(self.watch("run")))
+        [item] = self.state()["open"]
+        self.assertEqual(item["at"], self.rows["asked"][1]["at"], "the 24 hours start at the message without an answer")
+
+    def test_a_reaction_to_an_older_message_answers_nothing_new(self):
+        self.ask("Talk to a person", age=5)
+        self.watch("run")
+        self.rows["reactions"] = self.state()["open"][0]["messages"]
+        self.now += timedelta(minutes=3)
+        self.ask("Nobody called", age=0)
+        self.watch("run")
+        [item] = self.state()["open"]
+        self.assertEqual(item["at"], self.rows["asked"][0]["at"])
+        self.rows["reactions"] = item["messages"]
+        self.now += timedelta(minutes=3)
+        self.assertIn("Closed", self.watch("run")[0])
+
+    def test_one_failed_message_does_not_stop_the_next_member(self):
+        self.ask("Talk to a person FAIL-THIS-SEND")
+        self.ask("Talk to a person", user=BEN, label="Ben (pro)")
+        texts = self.watch("run", code=1)
+        self.assertEqual(len(texts), 1)
+        self.assertIn("Ben", texts[0])
+        self.rows["asked"][0]["words"] = "Talk to a person"
+        self.assertIn("Ada", self.watch("run")[0])
+
     def test_answered_refuses_a_wrong_name(self):
         self.assertIn("0 open requests", self.watch("answered", "Zoe", "called", code=2) or self.printed)
 
@@ -159,10 +202,10 @@ class Watch(unittest.TestCase):
         self.assertEqual([call["method"] for call in self.guard], ["chat.scheduleMessage"])
         self.watch("run")
         self.assertEqual(self.guard, [], "the alarm is far enough away")
-        self.now += timedelta(minutes=12)
+        self.now += timedelta(minutes=6)
         self.watch("run")
         self.assertEqual([call["method"] for call in self.guard], ["chat.scheduleMessage", "chat.deleteScheduledMessage"])
-        self.assertEqual(int(self.guard[0]["post_at"]), int((self.now + timedelta(minutes=40)).timestamp()))
+        self.assertEqual(int(self.guard[0]["post_at"]), int((self.now + timedelta(minutes=20)).timestamp()))
         self.now += timedelta(hours=2)
         self.ask("Talk to a person", age=60)
         self.watch("round", "ok")

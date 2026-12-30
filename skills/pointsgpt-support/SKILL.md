@@ -109,7 +109,8 @@ The decider says no to each refund, except after a double charge. Send no refund
    If the read time is `none` or the channel has no row, start 7 days back.
    Then find the messages of the team, also in old threads: search with `slack_search_public_and_private`, the filter
    `in:<#channel id>` for each channel and `-from:<@alarm.slackUser of the settings>`, sorted by timestamp, limit 10, concise.
-   New ones are newer than the line `team read: <ts>` in the log. Write that line again after you handled them.
+   New ones are newer than the line `team read: <ts>` in the log. Read more pages until a message is older than that line. Write
+   the line again after you handled them.
    If a Slack call fails twice, run `$W round failed "<the error>"`, leave the read times as they are, report
    `FAILED: <the error>`, and stop.
 2. Read the replies in each thread with a new message. Skip join notices.
@@ -143,6 +144,7 @@ The decider says no to each refund, except after a double charge. Send no refund
     nothing in a thread where the team already answered the member.
 11. Run `$W status`. It exits with 1 when the check for the phone does not work. Then name that in your report, and
     start a worker for it: `t3-worker --routine --name <name>-watch-repair --model opus --effort high`, with the output in its brief.
+    Its brief also says: send the error to the parent thread, with `EMERGENCY:` at the start, because the phone gets nothing.
 12. For each open request in that output, look for an answer of a person. It is a message of the team or a line of `ledger.md`
     that says so. If you find one, run `$W answered <user id> "<who answered, and how>"`. A thread reply with
     `(posted for <decider>)` is no answer, because the member does not see it.

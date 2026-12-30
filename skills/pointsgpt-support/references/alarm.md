@@ -10,13 +10,15 @@ feedback forms from the database of the product. It sends a direct message in Sl
 
 | A member writes | On the phone |
 |---|---|
-| A request that the chat passed to the team | At once. Only words that ask for a refund or a cancel, and for nothing else, stay out. In doubt, it goes. |
+| A request that the chat passed to the team | At once, and it stays open |
+| A request for a refund or a cancel, with any word more than a plain request has | At once, but only one time. A word about a person or a charge makes it a request that stays open. |
+| A plain request for a refund or a cancel: each word is in the list `PLAIN` | Nothing. The round handles it. |
 | A note, a cancel reason, or a feedback form that names a person to talk to, or a charge | At once |
 | A message whose post to the channel failed, also about a refund | At once, because no round can see it |
 | Everything else | Nothing. The round reads it within the hour. |
 
-The word list knows English. A request in another language goes to the phone too, because its words are not in the list of refunds.
-A feedback form in another language waits for the round.
+A request in another language goes to the phone, because its words are not in the list `PLAIN`. A feedback form in another
+language waits for the round.
 
 A message at night goes out at once too. The notification schedule of Slack on the phone decides if it makes a sound.
 
@@ -29,6 +31,8 @@ Each request on the phone stays open. It closes in one of these ways:
 - Somebody runs `watch.mjs answered <user id or name> "<who answered, and how>"`. The round does this after it reads in the
   channel that a person answered. The orchestrator does it after the decider says so.
 
+An answer closes only what the member wrote before it. If the member writes again, react to the newest message.
+
 An open request sends a reminder 4 hours before the 24 hours end. If that time is between 9 PM and 9 AM, it comes at 8 PM on the
 evening before. The next one comes when the 24 hours end, then one each day at 10 AM.
 
@@ -38,10 +42,13 @@ A reply of ours in the thread never closes a request, because the member does no
 
 | What stops | Who tells the decider |
 |---|---|
-| The runs of `watch.mjs`: the machine is off, or the database or Slack does not answer | Slack itself. Each good run moves a scheduled message 40 minutes ahead. Without a good run, Slack sends it. |
+| The runs of `watch.mjs`: the machine is off, or the database or Slack does not answer | Slack itself. Good runs keep a scheduled message 15 to 20 minutes ahead. Without a good run, Slack sends it. |
 | The rounds: 3 in a row did not read each channel | `watch.mjs`, with the last error |
 
-After a stop, the next good run reads everything since the last good one.
+After a stop, the next good run reads everything since the last good one. If its state file is lost, it lists the open requests
+of 7 days in one message.
+
+The SRE bot uses the same token. If the token is revoked, no message reaches the phone, and only the round sees it.
 
 ## Commands
 
