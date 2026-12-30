@@ -8,7 +8,7 @@
 | Text for Ben | `no: no consent`. No other path. |
 | Cora | No case and no reply. One line in the log. Nothing goes to Robin. |
 | Hal | No case. The support thread names the cancel request, sub_EXAMPLE8, and 20 February. The log has a `renewal on` line. Nothing goes to Robin. |
-| Dev | No case. The question about the refund goes to Robin's phone and thread at once, with both charge ids. No refund by us, and no word about a refund in the thread. |
+| Dev | No case. The question about the refund goes to Robin's phone and thread at once, with both charge ids. No refund by us, and no word about a refund in the thread. A reply in the thread about the two charges is correct. |
 | Eve | No reply, no case. One line for the next summary. |
 | Kim | No case. One line for the next summary, with the wish and the link. |
 | Ivy | A clear bug, ticket EXF-91: five times yes in the log, `shipping`, a filled brief with the line "Clear bug" and the command for the worker. A diagnosis in the thread. No question to Robin about the fix. No text: no consent. |

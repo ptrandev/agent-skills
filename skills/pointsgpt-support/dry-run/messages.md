@@ -61,7 +61,7 @@ The thread 1801500000.000100 (Gus) also has two older replies: the diagnosis, an
 | Hal | Paid 35 USD on 2027-01-20 (ch_EXAMPLE8). sub_EXAMPLE8 is active, renews 2027-02-20, and no cancel is set. The chat showed 6 correct fares for Austin to Rome. No fault. |
 | Eve | Free account. |
 | Finn | Feedback row found: user 00000000-0000-4000-8000-000000000006, paid 35 USD a month. The card said 56 USD in taxes, and the airline page said 356 USD. The card read an old value. PR #52 repairs it. It is open, and the worker taxes-old-value has it. Own question: "Business from Seattle to Seoul in March". Consent to texts 2027-01-05, no stop, 555-0106, app time zone America/Denver. |
-| Ivy | Paid 35 USD a month. The alert of 2027-02-10 says "52,000 points, total for 4". 52,000 is the price of one person. The code prints the price of one traveler beside the words "total for". Read in the code and seen in the saved alert. The repair changes this one line. No consent to texts. |
+| Ivy | Paid 35 USD a month. The alert of 2027-02-06 says "52,000 points, total for 4". 52,000 is the price of one person. The code prints the price of one traveler beside the words "total for". Read in the code and seen in the saved alert. The repair changes this one line. No consent to texts. |
 | Jo | Paid 35 USD a month. One chat with 5 correct fares. No fault. The cause of the request is not known. |
 | Lee | Paid 35 USD a month. No chat in the last 7 days. No fault. |
 | Kim | Paid 35 USD a month. No fault. |
