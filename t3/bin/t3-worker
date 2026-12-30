@@ -35,7 +35,7 @@ from logins import INSTANCES, pin  # noqa: E402
 from threads import (ORCHESTRATOR, active, codex_worker_effort, launch, local_env, lock_start, orchestrator,  # noqa: E402
                      report_start, write_start)
 
-SETUP_SECONDS = 20 * 60  # A setup that takes longer hangs.
+SETUP_SECONDS = 9 * 60  # A setup that takes longer hangs. hc exec stops the start on another machine after 600 seconds.
 CLAUDE = ("team", "ultra")
 MODELS = {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6"}
 CODEX = {"opus": "gpt-6.3-astra", "sonnet": "gpt-6.2-sol"}
@@ -93,7 +93,7 @@ def on_another_machine(machine, args, brief):
     command += [f"--{args.mode}"] * bool(args.mode) + ["--chrome"] * args.chrome + ["--routine"] * args.routine + ["--foreground"]
     there = f"mkdir -p ~/.herdr/orchestrator/briefs && cat > ~/.herdr/orchestrator/briefs/{args.name}.md && " \
         f"PATH=$HOME/.local/bin:$PATH exec ~/.local/bin/t3-worker {shlex.join(command)}"
-    made = subprocess.run(["hc", "exec", "--on", machine, "--timeout", str(SETUP_SECONDS), "-i", "--", "sh", "-c", there],
+    made = subprocess.run(["hc", "exec", "--on", machine, "--timeout", "600", "-i", "--", "sh", "-c", there],
                           input=brief.read_text(), stdout=subprocess.PIPE, text=True)
     if made.returncode:
         die(f"it failed on {machine}")
