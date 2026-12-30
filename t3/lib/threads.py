@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from shutil import which
@@ -21,6 +22,7 @@ MARK = " [for Phillip]"  # In a line of the digest that the next summary carries
 ROUTINES = "routines"  # The title of the worker that gets the timers and the notices.
 TIMERS = ORCHESTRATOR / "timers.md"
 HEAD = "| name | when | repeat | to | prompt |"  # The first line of its table.
+STARTING = ORCHESTRATOR / "starting"  # One locked file for each worker that t3-worker starts now, and its log.
 MOVED_FILE = ORCHESTRATOR / "t3-moved.json"  # {old Herdr address: name}, for `hc send t1ab`.
 STATE = Path(os.environ.get("T3CODE_HOME", HOME / ".t3")) / "userdata/statev2.sqlite"
 
@@ -68,11 +70,14 @@ def show(thread):
 
 def active():
     """Return each thread that is not settled."""
-    found = []
-    for project in projects().values():
-        found += [entry for entry in json.loads(t3("thread", "list", "--project", project, "--json"))
-                  if not entry["settled"]]
-    return found
+    with ThreadPoolExecutor() as pool:  # Each call takes a second.
+        lists = pool.map(lambda project: json.loads(t3("thread", "list", "--project", project, "--json")), projects().values())
+        return [entry for entries in lists for entry in entries if not entry["settled"]]
+
+
+def by_agent(thread):
+    """False for a thread that Phillip started by hand. T3 Code writes "user" also for the threads of t3-worker."""
+    return thread["createdBy"] != "user" or thread.get("creationSource") == "server"
 
 
 def active_on(machine):
@@ -82,7 +87,7 @@ def active_on(machine):
         result = subprocess.run(["hc", "exec", "--on", machine, "--timeout", "25", "--", "sh", "-c",
                                  "PATH=$HOME/.local/bin:$PATH exec python3 ~/.t3/setup/logins.py"],
                                 capture_output=True, text=True, check=True, timeout=40)
-        return [thread for thread in json.loads(result.stdout) if thread["createdBy"] == "agent"]
+        return [thread for thread in json.loads(result.stdout) if thread["createdBy"] != "system" and by_agent(thread)]
     except (OSError, ValueError, subprocess.SubprocessError):
         return []
 
@@ -194,3 +199,58 @@ def steer(thread, text):
         "attachments": [], "deliveryIntent": "auto", "dispatchMode": {"type": "start_immediately"},
         "createdBy": "agent", "creationSource": "server"}])
 
+
+def launch(arguments):
+    """Start a thread with a first message. Return its id. `t3 thread start` cannot use a worktree that exists."""
+    return call(["orchestration.launchThread", {
+        **{key: arguments[key] for key in ("projectId", "title", "modelSelection", "runtimeMode", "workspaceStrategy")},
+        "commandId": f"herdr:{uuid.uuid4()}", "creationSource": "server", "interactionMode": "default",
+        "initialMessage": {"text": arguments["message"], "attachments": []}}])[0]["threadId"]
+
+
+def lock_start(name):
+    """Return the locked file of the start of this worker, or None while such a start runs. The end of the process
+    also ends the lock, so a file without a lock is a start that did not finish."""
+    STARTING.mkdir(parents=True, exist_ok=True)
+    path = STARTING / f"{name}.json"
+    while True:
+        file = path.open("a+")
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            file.close()
+            return None
+        if path.exists() and os.path.samestat(os.fstat(file.fileno()), path.stat()):
+            return file
+        file.close()  # The start before this one removed the file in between.
+
+
+def write_start(file, **values):
+    file.seek(0)
+    file.truncate()
+    json.dump(values, file)
+    file.flush()
+
+
+def report_start(file):
+    """Tell who started the worker that it does not run. Without an answer of T3 Code, the file stays for the next try."""
+    path = Path(file.name)
+    file.seek(0)
+    text = file.read()
+    if text:
+        start = json.loads(text)
+        error = start.get("error") or "The start stopped in the middle, for example at a restart of T3 Code."
+        message = f"[T3 watch] The worker {path.stem} did not start. {error}\nThe log: {path.with_suffix('.log')}"
+        if start["routine"]:
+            tell_routines(active(), f'{message}\nDo "A worker did not start" in routines.md.')
+        else:
+            steer(start["parent"], message)
+    path.unlink()
+
+
+def report_dead_starts():
+    """Report each start that ended without a result, or whose report did not arrive."""
+    for path in sorted(STARTING.glob("*.json")):
+        if file := lock_start(path.stem):
+            with file:
+                report_start(file)

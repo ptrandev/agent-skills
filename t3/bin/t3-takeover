@@ -36,8 +36,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
 from logins import (BUSY, INSTANCES, ORDER, PINS, RESUME, STATE_FILE, Room, end_runs, is_over, load, login_of,  # noqa: E402
                     messages_of, quoted, save, seconds, standing, with_stops)
-from threads import (ORCHESTRATOR, ROUTINES, STATE, active, active_on, codex_worker_effort, for_worker,  # noqa: E402
-                     local_env, note, orchestrator, show, t3)
+from threads import (ORCHESTRATOR, ROUTINES, STATE, active, active_on, by_agent, codex_worker_effort,  # noqa: E402
+                     for_worker, local_env, note, orchestrator, show, t3)
 
 QUIET = 5 * 60
 LAST_WAIT = 15 * 60  # Then a move back no longer waits for the handoff.
@@ -226,7 +226,7 @@ def automatic(args, me, state):
     """Return the errors."""
     fresh, pins, errors, now = standing(), load(PINS), [], time.time()
     here = with_stops([thread for thread in active() if thread["threadId"] != me
-                       and (thread["createdBy"] != "user" or thread["title"] in fresh)], state)
+                       and (by_agent(thread) or thread["title"] in fresh)], state)
     if "carried" not in state:  # The first run. What failed before is not its work.
         state["carried"] = [run for thread in here if thread["title"] in fresh and thread["stop"] for run in thread["stop"]["runs"]]
         for thread in here:

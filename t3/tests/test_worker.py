@@ -1,6 +1,8 @@
-"""t3-worker: the JSON for t3_thread_launch, the login, and the refusals."""
+"""t3-worker: the start in the background, the login, and the refusals."""
 
+import fcntl
 import json
+import time
 
 from scratch import T3, ScratchHome
 
@@ -14,6 +16,11 @@ class Worker(ScratchHome):
         self.made = self.home / "wt-new-calls"
         self.stub("herdr-wt-new", f'echo "$*" >>"{self.made}"; echo "copied .env"; echo "{self.worktree}"')
         self.usage("team")
+        self.stub_t3()
+        self.stub("node", f"""cat >>"{self.home}/rpc"; echo >>"{self.home}/rpc"
+echo '[{{"_tag":"Success","value":{{"threadId":"thread-new"}}}}]'""")
+        self.starting = self.home / ".herdr/orchestrator/starting"
+        self.ledger = self.home / ".herdr/orchestrator/ledger.md"
         self.projects(("p-shop", self.home / "Git/shop", None), ("p-reports", self.reports, None),
                       ("p-gone", self.home / "Git/gone", "2026-12-01"))
 
@@ -29,20 +36,42 @@ esac""")
         return self.run_script(T3 / "bin/t3-worker", "--name", "fix", *place, "--model", "opus",
                                "--effort", effort, "--parent", "thread-1", *options, exit_code=exit_code)
 
+    def wait(self):
+        """Wait for the end of the start in the background."""
+        end = time.time() + 20
+        while list(self.starting.glob("*.json")):
+            self.assertLess(time.time(), end, "the start does not end")
+            time.sleep(0.02)
+
+    def sent(self):
+        """The calls of the T3 server since the last look."""
+        path = self.home / "rpc"
+        calls = [json.loads(line)[0] for line in path.read_text().splitlines()] if path.exists() else []
+        path.unlink(missing_ok=True)
+        return calls
+
     def launch(self, *options, **how):
-        return json.loads(self.worker(*options, **how).stdout)
+        """Start a worker, and return what T3 Code got."""
+        self.worker(*options, **how)
+        self.wait()
+        ((tag, thread),) = self.sent()
+        self.assertEqual((tag, thread.pop("creationSource")), ("orchestration.launchThread", "server"))
+        thread["message"] = thread.pop("initialMessage")["text"]
+        return thread
 
     def refuse(self, *options, **how):
-        """A refusal prints no JSON and leaves no worktree or report folder."""
+        """A refusal starts nothing, and leaves no worktree, report folder, or open start."""
         result = self.worker(*options, exit_code=1, **how)
         self.assertEqual(result.stdout, "")
         self.assertFalse(self.made.exists())
         self.assertFalse(self.reports.exists())
+        self.assertEqual((self.sent(), list(self.starting.glob("*"))), ([], []))
         return result.stderr
 
     def test_worker_with_a_repo(self):
         launch = self.launch("--unattended")
         message = launch.pop("message")
+        self.assertTrue(launch.pop("commandId").startswith("herdr:"))
         self.assertEqual(launch, {
             "projectId": "p-shop",
             "title": "fix",
@@ -51,11 +80,82 @@ esac""")
             "runtimeMode": "full-access",
             "workspaceStrategy": {"type": "existing_worktree", "worktreePath": str(self.worktree),
                                   "branch": "ptrandev/fix"},
-            "notifyOnCompletion": False,
+            "interactionMode": "default",
         })
         self.assertEqual(self.made.read_text(), "shop ptrandev/fix\n")
         for part in (str(self.brief), "Parent thread: thread-1.", "Mode: unattended.", f"Your folder: {self.worktree}"):
             self.assertIn(part, message)
+
+    def test_the_ledger_gets_the_thread_id(self):
+        self.write(self.ledger, "# Ledger\n- old line without an end")
+        self.launch("--ship")
+        lines = self.ledger.read_text().splitlines()
+        self.assertEqual(lines[:2], ["# Ledger", "- old line without an end"])
+        self.assertRegex(lines[2], r"^- \S+Z STARTED fix \(team, claude-opus-5-6 high, ship\) on local, branch ptrandev/fix, "
+                         rf"{self.worktree}, thread thread-new$")
+        self.write(self.home / ".herdr/orchestrator/t3-thread", "boss\n")
+        self.launch("--routine")
+        self.assertEqual(len(self.ledger.read_text().splitlines()), 3)
+
+    def slow_worktree(self):
+        """herdr-wt-new waits until the test creates the file `go`."""
+        self.stub("herdr-wt-new", f'while [ ! -e "{self.home}/go" ]; do sleep 0.02; done; echo "{self.worktree}"')
+        return self.home / "go"
+
+    def test_returns_before_the_worktree_is_ready(self):
+        go = self.slow_worktree()
+        self.assertIn("starts in the background", self.worker().stdout)
+        self.assertEqual(self.sent(), [])
+        self.assertIn("a start of fix runs now", self.worker(exit_code=1).stderr)
+        go.touch()
+        self.wait()
+        self.assertEqual([tag for tag, _ in self.sent()], ["orchestration.launchThread"])
+        self.assertEqual(list(self.starting.iterdir()), [])
+
+    def test_a_failed_start_tells_the_parent_once(self):
+        self.stub("herdr-wt-new", 'echo "npm ERR! no space" >&2; exit 1')
+        self.worker()
+        self.wait()
+        ((_, message),) = self.sent()
+        self.assertEqual((message["type"], message["threadId"]), ("message.dispatch", "thread-1"))
+        self.assertIn("[T3 watch] The worker fix did not start.", message["text"])
+        self.assertIn("npm ERR! no space", message["text"])
+        self.assertIn("herdr-wt-new failed", message["text"])
+        self.assertFalse(self.ledger.exists())
+
+    def test_a_failed_routine_check_tells_routines(self):
+        self.write(self.home / ".herdr/orchestrator/t3-thread", "boss\n")
+        self.threads({"threadId": "r", "title": "routines"})
+        self.stub("herdr-wt-new", "exit 1")
+        self.worker("--routine")
+        self.wait()
+        ((thread, fresh, text),) = self.t3_calls("send")
+        self.assertEqual((thread, fresh), ("r", "--fresh"))
+        self.assertIn('Do "A worker did not start" in routines.md.', text)
+        self.assertEqual(self.sent(), [])
+
+    def test_the_report_waits_for_t3_code(self):
+        """Then t3-orchestrator --watch sends it. It also reports a start that died, but not one that runs."""
+        self.stub("node", "exit 1")
+        self.worker(repo=False)
+        path = self.starting / "fix.json"
+        end = time.time() + 20
+        while "error" not in path.read_text():
+            self.assertLess(time.time(), end)
+            time.sleep(0.02)
+        with path.open("a+") as file:
+            fcntl.flock(file, fcntl.LOCK_EX)  # Wait for the end of the process.
+        self.stub_rpc()
+        self.write(self.starting / "dead.json", json.dumps({"parent": "thread-1", "routine": False}))
+        with self.write(self.starting / "live.json", json.dumps({"parent": "thread-1", "routine": False})).open("a+") as live:
+            fcntl.flock(live, fcntl.LOCK_EX)
+            for _ in range(2):
+                self.run_script("python3", "-c", f"import sys; sys.path.insert(0, {str(self.home / '.t3/setup')!r})\n"
+                                "import threads; threads.report_dead_starts()")
+        dead, fix = [message["text"] for _, message in self.sent()]
+        self.assertIn("The worker dead did not start. The start stopped in the middle", dead)
+        self.assertIn("the call to T3 Code failed", fix)
+        self.assertEqual([entry.name for entry in self.starting.glob("*.json")], ["live.json"])
 
     def test_a_worker_that_needs_its_login_keeps_it(self):
         pins = self.home / ".herdr/orchestrator/t3-pins.json"
@@ -134,10 +234,6 @@ esac""")
         self.brief.unlink()
         self.assertIn("write the brief first", self.refuse())
 
-    def test_failed_worktree_prints_no_json(self):
-        self.stub("herdr-wt-new", "exit 1")
-        self.assertEqual(self.worker(exit_code=1).stdout, "")
-
     def test_existing_worktree(self):
         shop, tree = self.home / "Git/shop", self.home / "trees/fix"
         for command in (("init", "-q", shop), ("-C", shop, "-c", "user.name=t", "-c", "user.email=t@example.com",
@@ -154,7 +250,6 @@ esac""")
         self.worker("--cwd", self.home / "nothing", repo=False, exit_code=1)
 
     def test_name_of_an_active_thread(self):
-        self.stub_t3()
         self.threads({"threadId": "t", "title": "fix"})
         self.assertIn("an active thread has the name fix", self.refuse())
 
@@ -168,7 +263,6 @@ esac""")
         self.local_env("HERDR_AGENT=codex\nHERDR_CODEX_WORKER_MODEL=gpt-x\n")
         self.assertEqual(self.launch()["modelSelection"]["model"], "gpt-x")
         self.assertEqual(self.launch("--agent", "claude")["modelSelection"]["instanceId"], "claude_team")
-        self.made.unlink()
         self.local_env("HERDR_WORKER_PROFILE=personal\n")
         self.worker(exit_code=1)
 
@@ -179,12 +273,17 @@ esac""")
         self.assertIn("session.md", launch["message"])
 
     def other_machine(self, status="reachable", place="laptop"):
-        """hc runs the command here, so that the script calls itself."""
+        """hc runs the command here with another home folder, so that the script calls itself."""
+        laptop = self.home / "laptop"
+        self.write(laptop / ".config/herdr-core/local.env", f'HERDR_GIT_ROOT="{self.home}/Git"\n')
+        for name in (".t3", ".local"):
+            if not (laptop / name).exists():
+                (laptop / name).symlink_to(self.home / name)
         self.write(self.home / ".t3/userdata/environment-id", "env-desktop\n")
         links = json.dumps([{"label": "Laptop", "environmentId": "env-laptop", "status": status}])
-        self.stub("t3", f"[ $1 = environment ] && echo '{links}' || echo '[]'")
+        self.stub("t3", f"[ $1 = environment ] && echo '{links}' || {{ [ $1 = auth ] && echo token || echo '[]'; }}")
         self.stub("herdr-place", f"echo {place}")
-        self.stub("hc", 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"')
+        self.stub("hc", 'while [ "$1" != -- ]; do shift; done; shift; HOME="$HOME/laptop" exec "$@"')
         self.write(self.home / ".local/bin/t3-worker", (T3 / "bin/t3-worker").read_text(), 0o755)
 
     def test_worker_on_another_machine(self):
@@ -192,7 +291,10 @@ esac""")
         for option in ("laptop", "auto"):
             with self.subTest(option):
                 launch = self.launch("--on", option, "--ship")
-                self.assertEqual((launch["environmentId"], launch["projectId"]), ("env-laptop", "p-shop"))
+                self.assertEqual(launch["projectId"], "p-shop")
+                self.assertIn("on laptop, branch ptrandev/fix", self.ledger.read_text())
+                self.assertIn("thread thread-new, environmentId env-laptop", self.ledger.read_text())
+                self.ledger.unlink()
                 self.assertIn("Parent thread: thread-1.", launch["message"])
                 self.assertIn("pass environmentId env-desktop", launch["message"])
                 self.assertIn("Mode: ship.", launch["message"])
@@ -200,11 +302,15 @@ esac""")
 
     def test_auto_can_stay_here(self):
         self.other_machine(place="local")
-        self.assertNotIn("environmentId", self.launch("--on", "auto"))
+        self.launch("--on", "auto")
+        self.assertNotIn("environmentId", self.ledger.read_text())
 
     def test_other_machine_without_a_link(self):
         self.other_machine(status="unreachable")
-        self.refuse("--on", "laptop")
+        self.worker("--on", "laptop")
+        self.wait()
+        ((_, message),) = self.sent()
+        self.assertIn("is not linked or does not answer", message["text"])
 
     def test_memory_link(self):
         # The script finds lib/profiles.py next to the folder of herdr-claude-usage.

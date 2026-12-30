@@ -26,7 +26,7 @@ clone="$HERDR_GIT_ROOT/$repo"
 path="$HERDR_WORKTREES/$repo/$(branch_slug "$branch")"
 [ -e "$path" ] && die "$path already exists"
 
-git -C "$clone" fetch --quiet origin
+fetch_origin "$clone"
 if [ -z "$base" ]; then
   default=$(git -C "$clone" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || true)
   [ -n "$default" ] || die "cannot resolve origin's default branch; pass --base"
@@ -34,6 +34,7 @@ if [ -z "$base" ]; then
 fi
 
 mkdir -p "$(dirname -- "$path")"
+trap 'code=$?; [ "$code" = 0 ] || [ ! -e "$path" ] || echo "herdr-wt-new: the worktree $path stays. Repair it, and start the worker there with --cwd." >&2' EXIT
 if git -C "$clone" show-ref --verify --quiet "refs/heads/$branch"; then
   git -C "$clone" worktree add "$path" "$branch"
 elif git -C "$clone" show-ref --verify --quiet "refs/remotes/origin/$branch"; then

@@ -27,8 +27,8 @@ sys.path.insert(0, str(Path.home() / ".t3/setup"))
 from inbox import phillip_is_away  # noqa: E402
 from logins import (BUSY, INSTANCES, ORDER, RESUME, Room, end_runs, is_over, load as takeover_state, login_of,  # noqa: E402
                     messages_of, quoted, with_stops)
-from threads import (ORCHESTRATOR, ROUTINES, THREAD_FILE, active, active_on, projects, show, t3,  # noqa: E402
-                     tell_routines, wrote_since_its_run)
+from threads import (ORCHESTRATOR, ROUTINES, THREAD_FILE, active, active_on, by_agent, projects,  # noqa: E402
+                     report_dead_starts, show, t3, tell_routines, wrote_since_its_run)
 
 MODELS = {"team": ("claude-opus-5-6", "effort"), "ultra": ("claude-opus-5-6", "effort"), "chatgpt": ("gpt-6.2-sol", "reasoningEffort")}
 STATE_FILE = ORCHESTRATOR / "t3-state.json"
@@ -92,7 +92,7 @@ def report_workers(me, state, dry):
     routines = [thread["threadId"] for thread in here if thread["title"] == ROUTINES]
 
     def ours(thread):
-        return thread["threadId"] != me and (thread["createdBy"] != "user" or thread["threadId"] in routines)
+        return thread["threadId"] != me and (by_agent(thread) or thread["threadId"] in routines)
 
     def tell(text, orchestrator):
         print(text)
@@ -234,6 +234,8 @@ def watch(dry, forced=None):
     # A stopped session that moves loses a new message. The next run reports to the new session.
     if dry or not (at_once and target):
         report_workers(me, state, dry)
+        if not dry:
+            report_dead_starts()
     if dry:
         return
     thread = show(me)  # A report can start a turn.

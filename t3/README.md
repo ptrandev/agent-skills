@@ -20,7 +20,7 @@ The setup has two machines:
 | `install` | Copies the files below and writes the settings of T3 Code. |
 | `session.md` | The rules for each Claude session in T3 Code. The first lines tell a session if it is the orchestrator or a worker. |
 | `orchestrator-skill.md` | The skill `t3-orchestrator`. It replaces the Herdr commands of the `orchestrator` skill with T3 tools. |
-| `bin/t3-worker` | Checks a new worker, picks its login, creates its worktree, and prints the JSON for `t3_thread_launch`. It does not start the worker. |
+| `bin/t3-worker` | Checks a new worker and returns in seconds. In the background, it creates the worktree, starts the thread, and adds a line to the ledger. See "Start of a worker". |
 | `bin/t3-orchestrator` | Starts the orchestrator thread. With `--watch`, it reports stuck workers and moves the orchestrator to another login. |
 | `bin/t3-takeover` | Moves a worker to another login when its own is full, and back when there is room. See "Limits". |
 | `bin/t3-backup` | Backs up the threads, timers, and settings of T3 Code once a day. |
@@ -50,6 +50,18 @@ The setup has two machines:
 - `t3-worker` asks `herdr-claude-usage` which Claude login has room. If none has room, it uses ChatGPT. If that plan is full too, it stops.
 - `t3-worker` refuses a Codex worker when the ChatGPT plan is full, because Codex then takes paid credits.
 - `install` never reads or copies a login. You sign in to each one yourself.
+
+### Start of a worker
+
+`t3-worker` refuses a wrong option, a full login, or a name in use at once. The rest runs in a process of its own, so the
+orchestrator can go on. That process keeps `~/.herdr/orchestrator/starting/<name>.json` locked and writes `<name>.log`
+beside it. It removes both after a success.
+
+If the start fails, one message goes to the parent thread, or to the worker `routines` for a routine check. If the process dies
+or T3 Code does not answer, the file stays without a lock, and `t3-orchestrator --watch` sends the message on the desktop.
+
+T3 Code writes `user` as the creator of such a thread, with the source `server`. `by_agent` in `lib/threads.py` tells it from
+a thread that Phillip started.
 
 ### Limits
 

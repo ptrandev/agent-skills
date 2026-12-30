@@ -83,6 +83,30 @@ sha256() {
   python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'
 }
 
+# Fetch origin in clone $1.
+# On WSL, the global credential helper of Git is a Windows program that waits for a click. So GitHub gets the login of gh,
+# for this command only. Two fetches of one clone at once fail with "cannot lock ref". So ours take turns, and a second
+# try covers the fetch of somebody else.
+fetch_origin() {
+  local config=()
+  if command -v gh >/dev/null; then
+    config=(-c credential.https://github.com.helper= -c "credential.https://github.com.helper=!gh auth git-credential")
+  fi
+  # macOS has no flock command.
+  GIT_TERMINAL_PROMPT=0 python3 - "$1" ${config[@]+"${config[@]}"} <<'PY'
+import fcntl, subprocess, sys, time
+clone, *config = sys.argv[1:]
+with open(f"{clone}/.git/herdr-fetch.lock", "w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    for wait in (3, 0):
+        result = subprocess.run(["git", "-C", clone, *config, "fetch", "--quiet", "origin"], stdin=subprocess.DEVNULL)
+        if not result.returncode:
+            break
+        time.sleep(wait)
+sys.exit(result.returncode)
+PY
+}
+
 # The folder name Herdr's worktree dialog uses for a branch.
 branch_slug() {
   printf '%s' "$1" | sed -E 's/[^A-Za-z0-9._-]+/-/g; s/^-+//; s/-+$//'

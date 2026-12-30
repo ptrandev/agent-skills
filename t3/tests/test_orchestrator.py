@@ -200,11 +200,15 @@ class Orchestrator(ScratchHome):
 
     def test_reports_a_laptop_worker(self):
         thread = {"threadId": "far", "title": "far", "status": "failed", "latestRunId": "r1", "waitingForInput": False}
-        self.stub("hc", f"echo '{json.dumps([{**thread, 'createdBy': 'agent'}, {**thread, 'threadId': 'x', 'createdBy': 'system'}])}'")
+        others = [{**thread, "threadId": "x", "createdBy": by, "creationSource": source}
+                  for by, source in (("system", "server"), ("user", "web"))]
+        ours = {**thread, "threadId": "script", "createdBy": "user", "creationSource": "server"}  # From t3-worker.
+        self.stub("hc", f"echo '{json.dumps([{**thread, 'createdBy': 'agent'}, ours, *others])}'")
         self.me()
         calls = self.watch()
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)
         self.assertIn("(far)", calls[0][-1])
+        self.assertIn("(script)", calls[1][-1])
         self.assertEqual(self.watch(), [])
 
     def message(self, text, sender=None):

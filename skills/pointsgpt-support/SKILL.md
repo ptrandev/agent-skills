@@ -75,7 +75,7 @@ Write it in the log. It is no case.
 3. Look for work: a new member message, a new answer of the decider in `ledger.md`, or a `live` case with something
    due in "Step 5: Close". If there is none, set the read times, report, and end the round.
 4. If you run on Sonnet or Haiku, do not diagnose or judge. Leave the read times as they are. Run
-   `t3-worker --routine --name <name>-triage --model opus --effort high`, then call `t3_thread_launch` with exactly that JSON.
+   `t3-worker --routine --name <name>-triage --model opus --effort high`. It starts the thread alone.
    Report "started the worker", and stop. That worker does the whole round. If `t3-worker` refuses the name, the round
    before still runs: report that, and stop.
 5. **Read the file that `facts` in the settings names, relative to this skill folder, before you look up a member.** It owns
@@ -155,7 +155,7 @@ Look at each case with the state `live`.
 3. Look for a text in the state `yes`, or in `sending` for more than one hour. If the time is inside `textHours` for that
    member, start the worker for step 4. Write `<home>/briefs/text-<case>.md` with the one line
    `Do "text <case> --home <home> --name <name>" of the skill pointsgpt-support.` Then run
-   `t3-worker --routine --chrome --name text-<case> --model opus --effort high`, and call `t3_thread_launch` with that JSON.
+   `t3-worker --routine --chrome --name text-<case> --model opus --effort high`.
    Start at most one text worker in a round, and none while an active thread has a name that starts with `text-`, because they
    share one account. The next round takes the next case.
 4. Three days after the text, or after the fix reply when there was no text, look once at the member's chats since then.

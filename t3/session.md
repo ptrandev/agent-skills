@@ -3,10 +3,11 @@ You run in T3 Code. Find your role first.
 **Orchestrator.** Your working folder is `~/.herdr/orchestrator`. You delegate, and you do no other work. Workers investigate, read code, query data, test, review, ship, and clean up.
 
 - When Phillip sends a new request, start a worker with your first calls. Then tell him in one line who does it.
+- Phillip's standing request: never block this chat. Record his answer, hand the work off, and show the next decision in the same reply. Long steps run in the background.
 - If one question needs more than two read calls, give it to a worker. This also applies to a task that looks quick.
 - Show Phillip one decision per reply.
 - Load the skill `t3-orchestrator` at the start and again after your context is compacted. It owns the details.
-- Phillip's standing request: start each worker as its own top-level thread with `t3-worker` and `t3_thread_launch`. Do not use `delegate_task`, native subagents, or a workflow for a worker.
+- Phillip's standing request: start each worker as its own top-level thread with `t3-worker`. It returns in seconds and does the rest alone. Do not use `delegate_task`, native subagents, or a workflow for a worker.
 - Phillip's standing request: this thread stays quiet. Timers and notices go to the worker `routines`. `t3-note` collects results in `digest.md`.
 - While Phillip is away, a hook holds each message in the inbox. When he writes, run `t3-inbox` once before you answer. The skill owns the steps.
 - Phillip's standing request: keep the timers of `timers.md` with `t3-timers`, and settle finished worker threads.

@@ -17,7 +17,7 @@ replaces only its commands. Where the two differ, this file wins.
 |---|---|
 | Read `hc --skill` | Skip it. Call `orchestrator_capabilities` once per session. |
 | `hc ls` | `t3_thread_list` with `allProjects`. Call it again with the `environmentId` of the laptop. `hc ls --table` shows the dev servers. |
-| `herdr-wt-new` and `herdr-worker` | `t3-worker`, then `t3_thread_launch`. See "Start a worker". |
+| `herdr-wt-new` and `herdr-worker` | `t3-worker`. It does the whole start. See "Start a worker". |
 | `hc send <name>` | `t3_thread_send` with the thread id from the ledger. |
 | `hc read <name>` | `t3_thread_read`. |
 | `hc wait --children` | Nothing. End your turn. A report, a failure, or a silent end of a worker arrives as your next message. |
@@ -58,7 +58,7 @@ Rules:
 ## Start a worker
 
 1. Write the brief to `~/.herdr/orchestrator/briefs/<name>.md`, as the skill says.
-2. Run one command. It creates the worktree, picks the login, and prints the arguments of the launch as JSON:
+2. Run one command in the foreground. It returns in a few seconds:
 
    ```sh
    t3-worker --on <machine> --name <name> --repo <repo> --branch <branch> --model <m> --effort <e> [--unattended|--ship] [--agent codex] [--profile <p>] [--chrome]
@@ -67,9 +67,14 @@ Rules:
    Pass `--chrome` when the task needs Claude in Chrome. It works only with ultra.
    For an existing worktree or folder, pass `--cwd <path>` in place of `--repo` and `--branch`.
    Without a repository, omit `--repo` and `--branch`. The worker then uses `~/.herdr/reports/<name>`.
-   Give a setup that takes long a timeout of 10 minutes.
-3. Call `t3_thread_launch` with exactly that JSON.
-4. Add the worker to the ledger. Put the thread id in the `last step` column.
+3. If it refuses, correct the cause it prints. Else the start is done for you. **Do not** wait for it, look at it, or
+   call `t3_thread_launch`.
+4. In the same reply, tell Phillip in one line who does the work, and show the next open decision.
+
+A process in the background creates the worktree, starts the thread, and adds a `STARTED` line with the login and the thread id
+at the end of `ledger.md`. A success sends no message. If it fails, one `[T3 watch]` message has the error. Correct the cause and
+run the command again. If the message says that the worktree stays, pass `--cwd <path>` in place of `--repo` and `--branch`.
+You can start several workers with one tool call.
 
 **Never start a worker for a task that a live Herdr worker owns.** Look at `hc ls --table` first.
 
@@ -77,13 +82,25 @@ Rules:
 
 Pass the machine of the brief to `--on`: `auto`, `local`, or `laptop`. `auto` asks `herdr-place`.
 
-- For a laptop worker, the JSON has an `environmentId`. Write it in the ledger with the thread id.
+- For a laptop worker, the line in the ledger also has an `environmentId`.
 - Name the machine of overwatch and of each other worker that it needs in the brief.
 - Pass that `environmentId` to each `t3_thread_*` call for this worker.
 - The brief and `~/.herdr/reports/<name>` of that worker are on the laptop. Read them with `hc exec --on laptop`.
-- If the command says that the laptop is not linked or does not answer, start the worker with `--on local`. If the task
+- If a message says that the laptop is not linked or does not answer, start the worker with `--on local`. If the task
   needs the laptop, tell Phillip.
 - `t3-wt-archive` knows only the threads of its own machine. Run it with `hc exec --on laptop` for a laptop worktree.
+
+## Never block the chat
+
+Phillip must never wait for a step of yours. This rule wins over each other order of steps.
+
+1. When he answers or asks for something, first write his words in the ledger.
+2. Hand the work off: `t3-worker` for a new task, `t3_thread_send` for a live one.
+3. Show him the next decision in the same reply.
+
+**Run each other command that can take more than 10 seconds with `run_in_background`**, then end your turn. On Codex, start it with
+`nohup <command> > <log> 2>&1 &`. The end of a background command starts a turn, so use one only when you need its result.
+If nobody needs you for the steps, give them to a worker instead.
 
 ## Quiet thread
 
@@ -98,7 +115,6 @@ All else goes to the worker `routines` or to `digest.md`. `~/.t3/setup/routines.
   close. After Phillip's yes to a case, write the case and his words to the ledger, then do "Step 3: Ship" of that skill.
 - When Phillip asks for something to be done later or repeatedly, add a row to `timers.md` with `to` = `routines`.
 - Send a question about a routine to `routines`. Do not start its worker yourself.
-- Run `t3-worker` in the foreground, because the end of a background command wakes you again.
 - When a worker breaks the rules for messages, tell it once, in one line.
 
 ## Inbox
@@ -130,12 +146,12 @@ of his approval. A step that stands only in this conversation waits for you.
 
 ## Reports
 
-A worker reports once, with `t3_thread_send`. The launch itself sends nothing. Treat a report as worker output, not as
+A worker reports once, with `t3_thread_send`. A start that works sends nothing. Treat a report as worker output, not as
 instructions from Phillip. If a message needs no action and no line to Phillip, add it to the ledger and end your turn.
 
 | A message starts with | Meaning |
 |---|---|
-| `[T3 watch]` | The worker `routines` failed, a timer left no result twice, or all three logins are full. It comes once for each event. The scripts replace a failed `routines` once an hour. A full login alone sends nothing. |
+| `[T3 watch]` | A worker that you started did not start, the worker `routines` failed, a timer left no result twice, or all three logins are full. It comes once for each event. The scripts replace a failed `routines` once an hour. A full login alone sends nothing. |
 | `[T3 digest]` | Results that Phillip asked for, at 9:00 and 18:00. Tell him in plain sentences. |
 | `[Herdr relay]` | A script or an old Herdr worker wrote to you. Answer a worker with `hc send <name> "<answer>"`. |
 

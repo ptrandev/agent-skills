@@ -61,9 +61,9 @@ these workers as top-level threads.
 1. Write the brief to `~/.herdr/orchestrator/briefs/<name>.md`, or use the one that the prompt names. Copy the prompt into it.
 2. Run `t3-worker --routine --name <name> --model <m> --effort <e>` with the options of the prompt. The table "model" and
    "effort" in `~/.claude/skills/orchestrator/SKILL.md` decides what the prompt leaves open.
-3. Call `t3_thread_launch` with exactly that JSON. If the prompt has `--profile ultra` and ultra is full, launch it also. The
-   worker waits for the reset, and the digest says so. **Never** change the profile of the prompt.
-4. Write `t3-note <timer> "started the worker <name>"`. The worker writes its own result and settles its own thread.
+   It returns in seconds and starts the thread alone. If the prompt has `--profile ultra` and ultra is full, the worker waits
+   for the reset, and the digest says so. **Never** change the profile of the prompt.
+3. Write `t3-note <timer> "started the worker <name>"`. The worker writes its own result and settles its own thread.
 
 `t3-worker` refuses a name that an active thread has. If that thread still does the same check, write that to the digest.
 If it finished, settle it and start again. **Never** start a second worker for a task that a live worker owns.
@@ -73,6 +73,15 @@ If it finished, settle it and start again. **Never** start a second worker for a
 Change the row in `~/.herdr/orchestrator/timers.md`, then run `t3-timers`. Change only the row of your prompt. A one-time
 row goes away by itself after your line in the digest. To move it, change its `when`.
 Delete the row of a repeating timer when its prompt says that it ends.
+
+## A worker did not start
+
+The message has the error. Nothing of the worker runs.
+
+1. Look at the active threads. If one has its name, write one line to the digest and stop.
+2. Repair the cause, then run the same `t3-worker` command again. The brief and the prompt of the timer have its options. If the
+   message says that the worktree stays, pass `--cwd <path>` in place of `--repo` and `--branch`.
+3. If it fails again, tell the orchestrator.
 
 ## A worker failed
 
