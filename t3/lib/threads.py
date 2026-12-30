@@ -32,6 +32,13 @@ def local_env(name, default=""):
                           capture_output=True, text=True, check=True).stdout
 
 
+def codex_worker_effort(model, effort):
+    """Cap Astra worker effort at medium."""
+    if model == "gpt-6.3-astra" and effort not in ("low", "medium"):
+        return "medium"
+    return effort
+
+
 def limits():
     """The limit rules of Herdr. They stay in one place."""
     command = which("herdr-claude-usage")

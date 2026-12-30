@@ -29,7 +29,7 @@ REPORTS = HOME / ".herdr/reports"
 STATE = Path(os.environ.get("T3CODE_HOME", HOME / ".t3")) / "userdata/statev2.sqlite"
 sys.path.insert(0, str(HOME / ".t3/setup"))
 from logins import INSTANCES, pin  # noqa: E402
-from threads import active, local_env, orchestrator  # noqa: E402
+from threads import active, codex_worker_effort, local_env, orchestrator  # noqa: E402
 
 CLAUDE = ("team", "ultra")
 MODELS = {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6"}
@@ -203,6 +203,8 @@ def main():
                        stdout=sys.stderr)
 
     codex = args.agent == "codex"
+    model = codex_model(args.model) if codex else MODELS.get(args.model, args.model)
+    effort = codex_worker_effort(model, args.effort) if codex else args.effort
     lines = [
         f"You are the worker `{args.name}`. Read your brief first, then do it: {brief}",
         "",
@@ -216,7 +218,7 @@ def main():
     ]
     if codex:
         lines.append(f"Before you act, read {HOME}/.t3/setup/session.md. The part \"Worker\" applies to you.")
-    if args.effort == "xhigh":
+    if effort == "xhigh":
         lines.append(f"Effort: xhigh, for the one question of this task, because: {args.why}")
     pin(args.name, keeps)
     print(f"t3-worker: {args.name} uses the login {login}", file=sys.stderr)
@@ -225,8 +227,8 @@ def main():
         "title": args.name,
         "modelSelection": {
             "instanceId": instance,
-            "model": codex_model(args.model) if codex else MODELS.get(args.model, args.model),
-            "options": [{"id": "reasoningEffort" if codex else "effort", "value": args.effort}],
+            "model": model,
+            "options": [{"id": "reasoningEffort" if codex else "effort", "value": effort}],
         },
         "runtimeMode": "full-access",
         "workspaceStrategy": workspace,

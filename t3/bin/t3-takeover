@@ -36,7 +36,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
 from logins import (BUSY, INSTANCES, ORDER, PINS, RESUME, STATE_FILE, Room, end_runs, is_over, load, login_of,  # noqa: E402
                     messages_of, quoted, save, seconds, standing, with_stops)
-from threads import ORCHESTRATOR, ROUTINES, STATE, active, active_on, for_worker, local_env, note, orchestrator, show, t3  # noqa: E402
+from threads import (ORCHESTRATOR, ROUTINES, STATE, active, active_on, codex_worker_effort, for_worker,  # noqa: E402
+                     local_env, note, orchestrator, show, t3)
 
 QUIET = 5 * 60
 LAST_WAIT = 15 * 60  # Then a move back no longer waits for the handoff.
@@ -141,8 +142,9 @@ def move(thread, target, reason, state, fresh, args):
     source, target, reason, same = job["source"], job["target"], job["reason"], job["source"] == job["target"]
     if not same:
         option = "reasoningEffort" if target == "chatgpt" else "effort"
+        effort = codex_worker_effort(job["model"], job["effort"]) if target == "chatgpt" else job["effort"]
         t3("thread", "configure", key, "--provider", INSTANCES[target], "--model", job["model"],
-           "--option", f"{option}={job['effort']}")
+           "--option", f"{option}={effort}")
     messages = messages_of(job["runs"])
     if name in fresh:
         # Each message of a standing worker has its own session, so each open one goes out again on its own.

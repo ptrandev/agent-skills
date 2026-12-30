@@ -65,7 +65,8 @@ elif args[1] == "show":
     ended = (home / "rpc").exists() and "run.interrupt" in (home / "rpc").read_text()
     print(json.dumps({{"thread": {{**found, "status": "interrupted" if ended else found["status"]}}}}))
 elif args[1] == "configure" and args[-1] == "--json":
-    print('{{"options":[{{"id":"effort","value":"medium"}}]}}')
+    found = next(thread for thread in threads if thread["threadId"] == args[2])
+    print(json.dumps({{"options": [{{"id": "effort", "value": found.get("effort", "medium")}}]}}))
 elif args[0] == "auth":
     print("token")
 else:
@@ -109,6 +110,13 @@ else:
         self.usage(94, 17, 0, window=70, reset=60)
         self.workers(("fix", "team", {}))
         self.assertEqual(self.targets(self.run_it("--auto")), {"fix": "codex"})
+
+    def test_codex_effort_keeps_the_claude_tier_rules(self):
+        self.workers(("build", "team", {"effort": "high"}),
+                     ("check", "team", {"model": "claude-sonnet-5-6", "effort": "high"}))
+        choices = {call[1]: (call[5], call[7]) for call in self.run_it("--auto") if call[0] == "configure"}
+        self.assertEqual(choices, {"build": ("gpt-6.3-astra", "reasoningEffort=medium"),
+                                   "check": ("gpt-6.2-sol", "reasoningEffort=high")})
 
     def test_order_of_the_logins(self):
         for room, source, target in (

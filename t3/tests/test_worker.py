@@ -96,10 +96,18 @@ esac""")
                 self.assertEqual(self.launch(*options)["modelSelection"]["instanceId"], instance)
 
     def test_codex_worker(self):
-        launch = self.launch("--agent", "codex")
-        self.assertEqual(launch["modelSelection"], {"instanceId": "codex", "model": "gpt-6.3-astra",
-                                                    "options": [{"id": "reasoningEffort", "value": "high"}]})
-        self.assertIn(f"{self.home}/.t3/setup/session.md", launch["message"])
+        for tier, effort, model, expected in (
+            ("opus", "high", "gpt-6.3-astra", "medium"),
+            ("opus", "low", "gpt-6.3-astra", "low"),
+            ("sonnet", "high", "gpt-6.2-sol", "high"),
+        ):
+            with self.subTest(tier=tier, effort=effort):
+                launch = self.launch("--agent", "codex", "--model", tier, effort=effort)
+                self.assertEqual(launch["modelSelection"], {
+                    "instanceId": "codex", "model": model,
+                    "options": [{"id": "reasoningEffort", "value": expected}],
+                })
+                self.assertIn(f"{self.home}/.t3/setup/session.md", launch["message"])
 
     def test_full_plans_refuse(self):
         self.usage("", codex_room=False)
