@@ -5,6 +5,8 @@
     { "id": "C0C4PLFUP1P", "name": "#pointsgpt-support", "kind": "alerts", "private": true },
     { "id": "C0CBBP4ER1N", "name": "#pointsgpt-feedback", "kind": "feedback", "private": false }
   ],
+  "reviewer": "overwatch",
+  "alarm": { "slackUser": "", "tokenSecret": "SLACK_MONITOR_BOT_TOKEN" },
   "schedule": "41 0-23 * * *",
   "worker": "routines",
   "logins": ["team", "ultra"],

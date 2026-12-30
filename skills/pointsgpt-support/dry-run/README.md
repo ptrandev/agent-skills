@@ -14,6 +14,7 @@ This file owns the test of the workflow. It posts nothing, sends nothing, and st
    | Ask an Opus subagent | Do the check yourself |
    | Post, send, run `t3-note`, or write a final message | Write it to `<home>/dry-out.md`, with the channel and the thread |
    | File a ticket | Write it to `<home>/dry-out.md`. "Facts" has its id. |
+   | Run `watch.mjs` | Write the command to `<home>/dry-out.md`. "Facts" has the output of `status`. |
    | Start a worker | Write the filled brief and the command to `<home>/dry-out.md` |
 
 4. Write the final states in the tracker.

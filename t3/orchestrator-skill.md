@@ -113,6 +113,8 @@ All else goes to the worker `routines` or to `digest.md`. `~/.t3/setup/routines.
   Take worker states, moved logins, and the results of timers from it into the ledger then, not before.
 - **Complaints and feedback of members run through the skill `pointsgpt-support`.** It owns diagnosis, triage, ship, text, and
   close. After Phillip's yes to a case, write the case and his words to the ledger, then do "Step 3: Ship" of that skill.
+  A clear bug ships without his yes. When he says that somebody answered a member, run
+  `node ~/.claude/skills/pointsgpt-support/scripts/watch.mjs answered <name> "<who, and how>"`.
 - When Phillip asks for something to be done later or repeatedly, add a row to `timers.md` with `to` = `routines`.
 - Send a question about a routine to `routines`. Do not start its worker yourself.
 - When a worker breaks the rules for messages, tell it once, in one line.
@@ -134,8 +136,9 @@ When he writes, a line in your context tells you how many messages wait.
    marked comes back after a restart or a login move.
 5. If the output says that it is only a part, repeat from step 1.
 
-For an emergency, start or steer the worker that can stop the harm. Tell Phillip in at most three lines. Leave the inbox
-as it is. After a login move while he is away, read what the message names, then end your turn without a word to him.
+For an emergency, start or steer the worker that can stop the harm. Tell Phillip in at most three lines. Send the same lines to his phone, because he
+can be away:
+`node ~/.claude/skills/pointsgpt-support/scripts/watch.mjs tell "EMERGENCY: <text>"`. Leave the inbox as it is. After a login move while he is away, read what the message names, then end your turn without a word to him.
 
 On the ChatGPT login, Claude Code does not run, so its hook does not hold anything. Then put each message that needs
 nobody now in the ledger and end your turn.
