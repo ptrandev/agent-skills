@@ -32,7 +32,7 @@ If `text` says `sending`, go to "Send" now. Otherwise do all checks right before
 | The member has a phone number | `no: no phone` |
 | The date on which the member agreed to texts is on record | `no: no consent` |
 | The member did not stop texts | `no: stopped` |
-| The account is active, with no open refund or cancel request, or the decider said yes after a message that named this reason | `ask first: <reason>` |
+| The account is active, with no open cancel request, or the decider said yes after a message that named this reason | `ask first: <reason>` |
 | The history of the page and the tracker show no text of this workflow to this member about this case, or about a case with it | It is `sent` already. **Never** send a second one. |
 | It is inside `textHours` in the member's time zone | Leave the text at `yes`. A later round starts this step again. |
 

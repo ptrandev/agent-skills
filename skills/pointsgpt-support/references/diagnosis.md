@@ -38,13 +38,14 @@ every deadline from Stripe `trial_end`, never from `entitlement.expires_at`, whi
 
 ## What the team has to know about billing
 
-Add this to the reply in a private channel when the member asks for a refund or a cancel.
+Add this to the reply in a private channel when the member asks for a cancel. For a refund request, use only the row
+"Two charges for one purchase".
 
 | Billing state in Stripe | Line for the team |
 |---|---|
 | Trial live (`trialing`, not cancelled) | The subscription id and `trial_end` in ET. Under 24 hours: say "urgent" first |
 | Trial or subscription cancelled | Who cancelled and when, and that they paid nothing |
-| Paid and active | The amount, the charge id, and the renewal date |
+| Paid and active | The subscription id and the renewal date |
 | Two charges for one purchase | Both charge ids. This is a double charge: the decider hears it at once |
 | No Stripe or App Store record | Nothing to cancel. The team asks for a receipt if they say they paid |
 

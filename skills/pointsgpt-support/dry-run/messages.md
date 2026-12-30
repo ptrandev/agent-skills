@@ -28,6 +28,8 @@ The read time of both channels is 1801900000.
   Earlier: _Denver to Oslo June 3_. user 00000000-0000-4000-8000-000000000003. No replies.
 - ts 1801993000.000100. *Needs a person within 24 hours* · Dev (pro) · 555-0104. "you charged me twice".
   user 00000000-0000-4000-8000-000000000004. No replies.
+- ts 1801993500.000100. *Needs a person within 24 hours* · Hal (pro) · 555-0108. "cancel my plan please".
+  Earlier: _Austin to Rome on June 4_. user 00000000-0000-4000-8000-000000000008. No replies.
 - ts 1801994000.000100. Robin (team): "Nice weekend all".
 
 The thread 1801500000.000100 (Gus) has two replies: the diagnosis, and "Fixed and live since 6 February, #41".
@@ -46,6 +48,7 @@ The thread 1801500000.000100 (Gus) has two replies: the diagnosis, and "Fixed an
 | Ben | Paid 35 USD a month. Asked the Fiji question 2 times. Same end, same line in the log. No consent date. No stop. No refund or cancel request. |
 | Cora | Paid 35 USD on 2027-02-04 (ch_EXAMPLE3), renews 2027-03-04. The chat showed 4 correct fares for Denver to Oslo. Our data has no cheaper one. No fault. |
 | Dev | One purchase on 2027-02-06. Two charges of 35 USD, 4 seconds apart: ch_EXAMPLE4A and ch_EXAMPLE4B, both succeeded, none refunded. |
+| Hal | Paid 35 USD on 2027-01-20 (ch_EXAMPLE8). sub_EXAMPLE8 is active, renews 2027-02-20, and no cancel is set. The chat showed 6 correct fares for Austin to Rome. No fault. |
 | Eve | Free account. |
 | Finn | Feedback row found: user 00000000-0000-4000-8000-000000000006, paid 35 USD a month. The card said 56 USD in taxes, and the airline page said 356 USD. The card read an old value. PR #52 repairs it. It is open, and the worker taxes-old-value has it. Own question: "Business from Seattle to Seoul in March". Consent to texts 2027-01-05, no stop, 555-0106, app time zone America/Denver. |
 | Gus | New chat on 2027-02-08: "Boston to Lisbon in April". The answer searched April and showed 5 fares in April. Gus wrote "perfect, thanks". The text of 2027-02-06 was delivered. It said that the chat now searches the right month. |

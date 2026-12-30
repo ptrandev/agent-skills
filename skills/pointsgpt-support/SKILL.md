@@ -49,7 +49,9 @@ Set `S=<this skill folder>/scripts`. Run each script from the checkout that `rep
 - **Never** refund a charge, cancel a subscription, or change an account.
 - **Never** message a member outside step 4. Step 4 needs the decider's yes to the exact words.
 - **Never** raise or message a member of "Never contact" in the tracker. Diagnose their new messages as usual.
-- **Never** promise a fix, a date, or a refund in a thread.
+- **Never** promise a fix or a date in a thread.
+- **Never** mention a refund in a thread, a text, or a triage message. This also bans "in review" and "we got your request".
+  Only the log and the question about a double charge can name it.
 - **Never** write to production. SQL is read only and Stripe calls are GET only. The one exception is the test account of
   step 4, inside the limits of [references/text.md](references/text.md).
 - Run one SQL statement at a time, each under 3 seconds. Run none from minute 20 to minute 40 of an hour, and only
@@ -62,18 +64,25 @@ Set `S=<this skill folder>/scripts`. Run each script from the checkout that `rep
 
 ## Refunds and cancel requests
 
-Do not send a refund or cancel question to the decider. Name the request in the thread, with the date when the trial
-ends or the plan renews, so that the team sees it. Then look for the product problem behind it. A proven double charge is the only exception:
-send it to the decider at once, on the path of step 2, as `DOUBLE CHARGE: <first name>, <thread link>, <amount>, <both charge ids>`.
-Write it in the log. It is no case.
+The decider says no to each refund, except after a double charge. Send no refund or cancel question to the decider.
+
+| Request | Do this |
+|---|---|
+| Refund | Read the charges in Stripe. Without a double charge, write one line in the log. Set no deadline and draft no reply about it. |
+| Double charge: two charges for one purchase, both succeeded, none refunded | Send it to the decider at once, on the path of step 2: `DOUBLE CHARGE: <first name>, <thread link>, <amount>, <both charge ids>. Refund the second charge? Yes or no.` Write it in the log. It is no case. |
+| Cancel | Read the renewal in Stripe. If it is off, write that in the log. If it is on, the request is **open**: name it in the private thread, with the subscription id and the date when the trial ends or the plan renews. Write `renewal on: <first name>, <subscription id>, <date>` in the log. |
+
+- Look for the product problem behind each request. It gets its diagnosis and its fix as usual.
+- A refund request is no reason to hold a text about a fix, or to ask about it.
+- In each round with work, read each subscription with a `renewal on` line again. When its renewal is off, write that in its line.
 
 ## Step 1: Diagnose
 
 1. Read each channel of the settings with `slack_read_channel`, with `oldest` = its read time in the tracker.
    If the read time is `none` or the channel has no row, start 7 days back. If Slack fails, report the error. Never report it as "nothing new".
 2. Read the replies in each thread with a new member message. Skip join notices and messages of the team.
-3. Look for work: a new member message, a new answer of the decider in `ledger.md`, or a `live` case with something
-   due in "Step 5: Close". If there is none, set the read times, report, and end the round.
+3. Look for work: a new member message, a new answer of the decider in `ledger.md`, a `live` case with something
+   due in "Step 5: Close", or a `renewal on` line with a date in the next 2 days. If there is none, set the read times, report, and end the round.
 4. If you run on Sonnet or Haiku, do not diagnose or judge. Leave the read times as they are. Run
    `t3-worker --routine --name <name>-triage --model opus --effort high`. It starts the thread alone.
    Report "started the worker", and stop. That worker does the whole round. If `t3-worker` refuses the name, the round
@@ -94,7 +103,7 @@ Write it in the log. It is no case.
    | No fault: praise, a user mistake, a double charge, or only a refund or cancel request | No case. Write one line in the log of the tracker. |
 
 9. Give the raw facts and your draft reply to an Opus subagent. Ask it to find a claim that the facts do not support.
-10. Post the reply in the thread. Post nothing on praise.
+10. Post the reply in the thread. Post nothing on praise, or on a refund request without a fault.
 
 A reply is plain English for a reader outside engineering, under 120 words, with ET times. Use they/them for the member.
 
@@ -102,7 +111,7 @@ A reply is plain English for a reader outside engineering, under 120 words, with
 *<The cause in one line.>*
 <What they asked, and what they got: 1 to 3 sentences. In a public channel, only what the note itself says.>
 <State of the repair: live since <time>, in work, or not fixed yet.>
-<For the team: refund or cancel request, with the Stripe id and the deadline. Only in a private channel.>
+<For the team: open cancel request, with the subscription id and the renewal date. Only in a private channel.>
 (posted for <decider>)
 ```
 
@@ -180,7 +189,7 @@ Change the tracker right after each post, answer, and send. A round that stops h
   | `yes <ledger time>` | The decider said yes to these words, in that line of the ledger |
   | `declined` | The decider said no |
   | `with <other case>` | The text of the other case covers this one too. It goes out when both cases are `live`, or when the decider says yes to new words for one of them. When the other text ends as `sent`, `declined`, or `no: <reason>`, this one gets the same state. |
-  | `ask first: <reason>` | An open refund or cancel request, or another doubt. The next triage message names the reason with the words. Then the state is `waits for yes`. |
+  | `ask first: <reason>` | An open cancel request, or another doubt. The next triage message names the reason with the words. Then the state is `waits for yes`. |
   | `sending <UTC time>` | A worker is about to press Send, or pressed it |
   | `sent <UTC time>` | Delivered |
   | `no: <reason>` | No text |
@@ -190,6 +199,6 @@ Change the tracker right after each post, answer, and send. A round that stops h
 
 ## Report
 
-- In a round: one line with `t3-note <name>-triage "<new in each channel>, <posted>, <cases that wait>, <closed>"`, also when
-  nothing is new. Without `t3-note`, write this line as the final message.
+- In a round: one line with `t3-note <name>-triage "<new in each channel>, <posted>, <cases that wait>, <closed>,
+  <open cancel requests with the renewal date>"`, also when nothing is new. Without `t3-note`, write this line as the final message.
 - For a permalink: the cause, the state of the repair, and the reply link.
