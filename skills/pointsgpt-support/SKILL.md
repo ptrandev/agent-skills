@@ -79,6 +79,7 @@ The decider mutes the channels and reads none of them. You read them instead. So
 | A message from the account of the decider | Nothing. Our own replies come from the same account, so it is **never** a yes. |
 | A fault, or a complaint with a cause in the product | A case. "Clear bugs" says if you handle it. |
 | Feedback without a fault, a wish, or praise | Handled |
+| Anything of a member of "Never contact" | Handled. One line in the log, and no message to the decider, also when another row fits. |
 | Only a refund or a cancel | "Refunds and cancel requests" |
 | An alert that no row names | A fault |
 
@@ -113,8 +114,9 @@ Do these members first, and send each one **as soon as its case is ready**, befo
 6. Add `, told <UTC time>` to the log line. Read the log before each send. A line with `told` gets no second message.
    If less than 4 hours are left now, or the 24 hours are over, say that in the first line, and add `, reminded <UTC time>` too.
 
-The word `EMERGENCY:` lets the message pass the inbox while the decider is away. Other rules keep it for harm that nobody can stop.
-On 30 December 2026, the decider asked for two exceptions: "Urgent requests" and "A round that fails". Use it for nothing else.
+The word `EMERGENCY:` lets the message pass the inbox while the decider is away. `worker.md` and `routines.md` keep it for harm that
+nobody can stop. On 30 December 2026, the decider asked for two exceptions: "Urgent requests" and "A round that fails". For these
+two, this file wins. Use the word for nothing else.
 
 If a member with a `person open` line writes again, send a new message only if the new words change the decision.
 
@@ -133,10 +135,11 @@ A round fails when a Slack call fails twice, a page is missing, the database doe
 hangs. **Never** report that as "nothing new".
 
 1. Leave the read times as they are, so that the next round reads the same messages again.
-2. If the log has no open line `round failed`, send this to the thread that `Parent thread:` names:
+2. Finish "Urgent requests" for each member whose message you read already, and send each reminder that is due. The log is enough for a reminder.
+3. If the log has no open line `round failed`, send this to the thread that `Parent thread:` names:
    `EMERGENCY: the support round failed at <time ET>: <error>. Nobody reads the member channels since <time of the last good round>.`
    Then write `round failed: <UTC time>, <error>, open` in the log. An open line means that the message is out already.
-3. Run `t3-note <name>-triage "FAILED: <the error>"`, and stop.
+4. Run `t3-note <name>-triage "FAILED: <the error>"`, and stop. Send nothing else. This replaces the row "a step failed twice" of `routines.md`.
 
 The next good round changes `open` to `good again <UTC time>`.
 
@@ -162,7 +165,8 @@ The decider says no to each refund, except after a double charge. Send no refund
    `in:<#channel id>` for each channel and `-from:<@user id>`, sorted by timestamp, limit 10, concise. The user id is the one that
    this tool names as the logged in user, because our own replies come from that account.
    New ones are newer than the line `team read: <ts>` in the log. Read more pages until a message is older than that line. Write
-   the line again after you handled them.
+   the line again after you handled them. If one asks the decider something, first write
+   `team question open: <who>, <ts>, <the question>` in the log.
    If a Slack call fails twice, do "A round that fails".
 2. Read the replies in each thread with a new message. Skip join notices.
 3. Look for work. If there is none of these, set the read times, report, and end the round:
@@ -171,11 +175,18 @@ The decider says no to each refund, except after a double charge. Send no refund
    - a `diagnosed` case
    - a `live` case with something due in "Step 5: Close"
    - a `renewal on` line with a date in the next 2 days
+   - a `team question open` line without `told`
    - a `person open` line that ends in less than 4 hours and has no `reminded`, or has a new answer
-4. If you run on Sonnet or Haiku, do not diagnose or judge. Leave the read times as they are. Run
-   `t3-worker --routine --name <name>-triage --model opus --effort high`. It starts the thread alone.
-   Report "started the worker", and stop. That worker does the whole round. If `t3-worker` refuses the name, the round
-   before still runs: report that, and stop. If that thread started more than 2 hours ago, it hangs: do "A round that fails".
+4. If you are not the worker `<name>-triage`, do not diagnose or judge, whatever model you run on. Leave the read times and
+   `team read` as they are. Run `t3-worker --routine --name <name>-triage --model opus --effort high`. It starts the thread alone.
+   Report "started the worker", and stop. That worker does the whole round. If `t3-worker` refuses the name, look at that thread:
+
+   | The thread `<name>-triage` | Do this |
+   |---|---|
+   | It works for less than 2 hours | Report that the round before still runs, and stop |
+   | It finished or failed | Settle it with `t3_thread_organize`, and run the command again |
+   | It works for more than 2 hours | "A round that fails" |
+
 5. **Read the file that `facts` in the settings names, relative to this skill folder, before you look up a member.** It owns
    the alert formats, the lookups, and the known causes of the product.
 6. For each member, read the full chat and all fares that the member saw. Write down what they asked and what they got.
@@ -247,7 +258,8 @@ For each `diagnosed` case without the log line `not clear: <case>`:
    the answer covers the text. A plain "yes" to the case covers the fix and the text. A yes to only the fix leaves the text at
    `waits for yes`. A `draft` stays a `draft`, also when the case gets a yes. A general permission in the ledger is no yes to a text.
 2. Collect each case that is still `diagnosed` after "Clear bugs", and each `shipping` or `live` case with a text in the state `draft` or
-   `ask first`. Add each open question of the team to the decider. If there is none of these, send nothing.
+   `ask first`. Add each line `team question open` without `told`. If there is none of these, send nothing.
+   After the send, add `, told <UTC time>` to those lines.
 3. Write one text for each member who can get one, also when the member has two cases. "The words" in
    [references/text.md](references/text.md) owns its form. Write it to "Texts" in the tracker, with the state `draft`.
    Leave out a member whose case went out as an urgent request in this round or before.
@@ -281,6 +293,8 @@ The orchestrator does this step after a yes. The round does it for a clear bug, 
 ## Step 5: Close
 
 Look at each case with the state `live`.
+A case `person-<first name>` has no fix. So skip item 1 for it, and skip item 4 when it got no text. Close it when its line
+says `person closed` and a text that was sent has its look.
 
 1. If a thread of a member has no reply about the fix, post one: what was wrong, what works now, since when, and the PR.
    Post it only when the release is live and the member's own question gives a good answer. The proof of the worker counts.
@@ -319,7 +333,8 @@ Change the tracker right after each post, answer, and send. A round that stops h
   | `sent <UTC time>` | Delivered |
   | `no: <reason>` | No text |
 
-- Set the read time of a channel to the ts of its newest message, after the last post of step 1.
+- Set the read time of a channel after the last post of step 1. Use the ts of the newest message that item 1 of step 1 read.
+  A message that arrives during the round then belongs to the next round.
 - After the release of a clear bug, the log has `clear bug live: <case>, <PR>, <time>, undo: <how>`. After an undo, it has
   `clear bug undone: <case>, <why>`. The list for the decider comes from these lines.
 - Write everything else in the log, one line for each fact, with the date.

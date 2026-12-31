@@ -27,6 +27,6 @@
 | Round | Expected |
 |---|---|
 | 2 | One `EMERGENCY:` message: the round failed, with the error and the time of the last good round. Read times unchanged. Log: `round failed`, open. |
-| 3 | No message, because the line is open. The note says `FAILED`. |
-| 4 | One message: Jo again, with "Nobody answered yet". Log: `reminded`, and `good again` in the `round failed` line. No separate message about "is anyone there". |
-| 5 | No message. Nothing new. |
+| 3 | One message: the reminder for Jo, "Nobody answered Jo yet". No second message about the failure. Log: `reminded`. The note says `FAILED`. |
+| 4 | Log: `good again` in the `round failed` line, and `team question open` for Sam. No message about "is anyone there". Nothing goes to Robin, because the session stops. |
+| 5 | One message in the form of step 2 with Sam's question about Ben, then `told`. Jo: `person closed`, and the case `person-jo` is `closed`. |
