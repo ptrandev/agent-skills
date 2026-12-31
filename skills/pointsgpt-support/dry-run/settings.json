@@ -5,8 +5,6 @@
     { "id": "C0EXAMPLE01", "name": "#examplefly-support", "kind": "alerts", "private": true },
     { "id": "C0EXAMPLE02", "name": "#examplefly-feedback", "kind": "feedback", "private": false }
   ],
-  "reviewer": "overwatch",
-  "alarm": { "slackUser": "U0EXAMPLE09", "tokenSecret": "SLACK_MONITOR_BOT_TOKEN" },
   "schedule": "12 9-17 * * 1-5",
   "worker": "routines",
   "logins": ["ultra"],

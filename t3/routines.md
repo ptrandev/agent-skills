@@ -19,7 +19,6 @@ The orchestrator reads a very long context at each message. **You exist so that 
 | Phillip must decide or act | Send it to the orchestrator as "DECISION FOR PHILLIP:", with the options and your recommendation. |
 | Members, money, or data are harmed now | Tell the worker that owns it, or overwatch, or start a worker if a standing permission covers the repair. If none of them can stop it or roll it back, send it to the orchestrator as `EMERGENCY:`. |
 | A deadline passes before the next summary | Do the approved step for it. Without an approval, send it to the orchestrator. |
-| A round of `pointsgpt-support` ended with `FAILED` | `t3-note`. `watch.mjs` counts the bad rounds and tells Phillip on the phone after the third. If the error is ours, for example a login, start a worker that repairs it. |
 | You did not do the check, or a step failed twice | Send it to the orchestrator, with the error. **Never** write such a run as "nothing new". |
 
 Send to the orchestrator with `t3_thread_send` and the id after `Parent thread:`. Send one message for each case, in at

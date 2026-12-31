@@ -15,7 +15,7 @@ All members with the same cause are one **case**. Each member of a case gets the
 | Step | Who | Input | Output | Case state after it |
 |---|---|---|---|---|
 | 1. Diagnose | The round, on a timer | New messages in the channels | The cause, posted in each thread | `diagnosed` |
-| 2. Triage | The round for a clear bug, else the decider | One message with each open case | One yes for the fix, the release, and the text | `shipping`, or `waits for yes`, then `yes` or `declined` |
+| 2. Triage | The decider | One message with each open case | One yes for the fix, the release, and the text | `waits for yes`, then `yes` or `declined` |
 | 3. Ship | One worker for each case | The filled worker brief | A release that answers the member's own question | `shipping`, then `live` |
 | 4. Text | One worker for each case | The approved text | One text for each member who can get it | `live` |
 | 5. Close | The round | Live cases | Thread replies, and one look at the member's next chat | `closed` |
@@ -27,13 +27,11 @@ All members with the same cause are one **case**. Each member of a case gets the
 | `round`, or empty | Steps 1, 2, and 5 for all channels |
 | A Slack permalink or message ts | Step 1 for that message only |
 | `text <case>` | **Read [references/text.md](references/text.md) before you open the text page.** It owns step 4. |
-| A question about the messages to the phone | **Read [references/alarm.md](references/alarm.md) before you change or explain them.** It owns `watch.mjs`. |
 | `setup` or `check` | **Read [references/setup.md](references/setup.md) before you run `scripts/flow.mjs`.** It owns the settings and the first start on a machine. |
 | `dry` | **Read [dry-run/README.md](dry-run/README.md) before the round.** It owns the test with made-up members. |
 
 Options: `--home <folder>` (default `~/.herdr/orchestrator`), `--name <name>` (default `support`), and
-`--no-post`. With `--no-post`, write each reply, message, note, ticket, and
-worker command in the final message. Post, send, and start nothing, and leave the tracker as it is.
+`--no-post`. With `--no-post`, write each reply in the final message, and post and send nothing.
 
 ## Files
 
@@ -41,53 +39,28 @@ worker command in the final message. Post, send, and start nothing, and leave th
 |---|---|
 | `<name>-settings.json` | Product, decider, channels, schedule, logins, checkout, text page, and text hours |
 | `<name>-tracker.md` | Each case, each member, their states, and the last read time of each channel |
-| `<name>-watch.json` | The open requests for a person. Only `watch.mjs` writes it. |
 | `ledger.md` | The answers of the decider. Only the orchestrator writes it. |
 
 Read the settings and the tracker first. If one of these two is missing, stop and do `setup`.
 Set `S=<this skill folder>/scripts`. Run each script from the checkout that `repo` in the settings names.
-Set `W="node $S/watch.mjs --home <home> --name <name>"`. It sends messages to the phone of the decider.
 
 ## Hard rules
 
 - **Never** refund a charge, cancel a subscription, or change an account.
 - **Never** message a member outside step 4. Step 4 needs the decider's yes to the exact words.
 - **Never** raise or message a member of "Never contact" in the tracker. Diagnose their new messages as usual.
-- **Never** end a round as good when a Slack call failed or a page is missing. A failed read is an alarm, never "nothing new".
 - **Never** promise a fix or a date in a thread.
 - **Never** mention a refund in a thread, a text, or a triage message. This also bans "in review" and "we got your request".
   Only the log and the question about a double charge can name it.
 - **Never** write to production. SQL is read only and Stripe calls are GET only. The one exception is the test account of
   step 4, inside the limits of [references/text.md](references/text.md).
 - Run one SQL statement at a time, each under 3 seconds. Run none from minute 20 to minute 40 of an hour, and only
-  small ones from 14:00 to 19:00 UTC, because the fare readers need the database then. `watch.mjs` is the exception: it runs at
-  all times, with one statement of a few milliseconds.
+  small ones from 14:00 to 19:00 UTC, because the fare readers need the database then.
 - **Never** put member data in a repository, a PR, or a ticket. It stays on this machine and in private channels.
 - In a channel with `"private": false`, write no email, phone, account id, payment, bank, mail, or chat content.
 - **Never** write a secret to a file, a message, or a log.
 - **Never** mention a person of the team in a thread, and never write that somebody was told.
 - Slack posts cannot be edited. Read the thread before each post, and never post the same fact twice.
-
-## Where each message goes
-
-The decider mutes the channels and reads none of them. So each message needs a place from this table:
-
-| Message | Place |
-|---|---|
-| A member asks for a person, or writes about a charge | `watch.mjs` tells the phone within minutes, day and night. The round diagnoses it as usual. |
-| A double charge, proven in Stripe | The phone at once: `$W tell "<text>"` |
-| A request for a person that `watch.mjs status` does not show, for example in another language | The phone at once, in the same way |
-| A person of the team asks the decider something, or needs an act of the decider | The phone in this round: who, the question, the link |
-| A message from the account of the decider | Nothing. Our own replies come from the same account, so it is **never** a yes. |
-| Another message of the team | The tracker, if it changes a case or answers a member. Else nothing. |
-| A fault, or a complaint with a cause in the product | A case |
-| Feedback without a fault: a wish, an idea, or a question | `t3-note <name>-feedback "<first name>: <the point in one line>, <thread link>" --for-phillip`. The next summary has it. |
-| Praise | The same summary, one line |
-| A refund or a cancel | "Refunds and cancel requests" |
-| An alert that no row names | A fault. If money or data of a member is in danger, also the phone. |
-| A Slack read that fails, or a round that stops | `$W round failed "<error>"`. After 3 bad rounds, the phone gets it. |
-
-Send each of these once. Write a log line right after a `tell`, and read the log before the next one.
 
 ## Refunds and cancel requests
 
@@ -96,7 +69,7 @@ The decider says no to each refund, except after a double charge. Send no refund
 | Request | Do this |
 |---|---|
 | Refund | Read the charges in Stripe. Without a double charge, write one line in the log. Set no deadline and draft no reply about it. |
-| Double charge: two charges for one purchase, both succeeded, none refunded | Send it to the phone at once, and to the thread of step 2, also when no case waits: `DOUBLE CHARGE: <first name>, <thread link>, <amount>, <both charge ids>. Refund the second charge? Yes or no.` Write it in the log. It is no case. |
+| Double charge: two charges for one purchase, both succeeded, none refunded | Send it to the decider at once, on the path of step 2: `DOUBLE CHARGE: <first name>, <thread link>, <amount>, <both charge ids>. Refund the second charge? Yes or no.` Write it in the log. It is no case. |
 | Cancel | Read the renewal in Stripe. If it is off, write that in the log. If it is on, the request is **open**: name it in the private thread, with the subscription id and the date when the trial ends or the plan renews. Write `renewal on: <first name>, <subscription id>, <date>` in the log. |
 
 - Look for the product problem behind each request. It gets its diagnosis and its fix as usual.
@@ -105,21 +78,11 @@ The decider says no to each refund, except after a double charge. Send no refund
 
 ## Step 1: Diagnose
 
-1. Read each channel of the settings with `slack_read_channel`. Set `oldest` to its read time in the tracker, and read all pages.
-   If the read time is `none` or the channel has no row, start 7 days back.
-   Then find the messages of the team, also in old threads: search with `slack_search_public_and_private`, the filter
-   `in:<#channel id>` for each channel and `-from:<@alarm.slackUser of the settings>`, sorted by timestamp, limit 10, concise.
-   New ones are newer than the line `team read: <ts>` in the log. Read more pages until a message is older than that line. Write
-   the line again after you handled them.
-   If a Slack call fails twice, run `$W round failed "<the error>"`, leave the read times as they are, report
-   `FAILED: <the error>`, and stop.
-2. Read the replies in each thread with a new message. Skip join notices.
-3. Look for work. If there is none of these, set the read times, run `$W round ok`, report, and end the round:
-   - a new message of a member or of the team
-   - a new answer of the decider in `ledger.md`
-   - a `diagnosed` case
-   - a `live` case with something due in "Step 5: Close"
-   - a `renewal on` line with a date in the next 2 days
+1. Read each channel of the settings with `slack_read_channel`, with `oldest` = its read time in the tracker.
+   If the read time is `none` or the channel has no row, start 7 days back. If Slack fails, report the error. Never report it as "nothing new".
+2. Read the replies in each thread with a new member message. Skip join notices and messages of the team.
+3. Look for work: a new member message, a new answer of the decider in `ledger.md`, a `live` case with something
+   due in "Step 5: Close", or a `renewal on` line with a date in the next 2 days. If there is none, set the read times, report, and end the round.
 4. If you run on Sonnet or Haiku, do not diagnose or judge. Leave the read times as they are. Run
    `t3-worker --routine --name <name>-triage --model opus --effort high`. It starts the thread alone.
    Report "started the worker", and stop. That worker does the whole round. If `t3-worker` refuses the name, the round
@@ -140,18 +103,9 @@ The decider says no to each refund, except after a double charge. Send no refund
    | No fault: praise, a user mistake, a double charge, or only a refund or cancel request | No case. Write one line in the log of the tracker. |
 
 9. Give the raw facts and your draft reply to an Opus subagent. Ask it to find a claim that the facts do not support.
-10. Post the reply in the thread. Post nothing on praise, a wish, or a refund request without a fault, and
-    nothing in a thread where the team already answered the member.
-11. Run `$W status`. It exits with 1 when the check for the phone does not work. Then name that in your report, and
-    start a worker for it: `t3-worker --routine --name <name>-watch-repair --model opus --effort high`, with the output in its brief.
-    Its brief also says: send the error to the parent thread, with `EMERGENCY:` at the start, because the phone gets nothing.
-12. For each open request in that output, look for an answer of a person. It is a message of the team or a line of `ledger.md`
-    that says so. Make sure that the member wrote nothing after that answer, because the command closes that too.
-    Then run `$W answered <user id> "<who answered, and how>"`.
-    A thread reply with `(posted for <decider>)` is no answer, because the member does not see it.
+10. Post the reply in the thread. Post nothing on praise, or on a refund request without a fault.
 
 A reply is plain English for a reader outside engineering, under 120 words, with ET times. Use they/them for the member.
-Without a fault, write what the data shows, and leave out the state of the repair.
 
 ```
 *<The cause in one line.>*
@@ -163,37 +117,6 @@ Without a fault, write what the data shows, and leave out the state of the repai
 
 If one member wrote in two channels, post the diagnosis in the private one. In the other one, post the cause and the state of the repair only.
 
-## Clear bugs
-
-The decider gave a standing yes on 30 December 2026: a clear bug gets its fix and its release without a question. A bug is clear
-only when all five are true:
-
-1. The product contradicts something that is decided: a written rule, its own text on the screen, or how the feature worked before.
-2. We reproduced it with the steps of the member, and proved the cause. "Likely" is not enough.
-3. There is one right result. If two reasonable people can want different behavior, it is a product choice.
-4. The fix is contained. It does not change how the answers of other members are ranked, worded, or priced.
-5. It is safe to undo. It does not delete or rewrite member data.
-
-The `reviewer` in the settings must agree on all five **before** the release. In doubt, the decider gets the case.
-
-**Always ask the decider** about prices, plans, paywalls, privacy, how long data is kept, new monthly costs, and the exact words
-of each message to a member.
-
-| Problem | Path |
-|---|---|
-| An alert shows the price of one person as the total for four | Clear bug: its own text is wrong |
-| A follow-up calls a finished search incomplete | Clear bug: its own text is wrong |
-| Skip a fare that a member opened | The decider: two behaviors make sense |
-| Which trip is the best deal | The decider: it changes the ranking of other answers |
-
-For each `diagnosed` case without the log line `not clear: <case>`:
-
-1. Write one log line with the answer to each of the five: `clear bug? <case>: 1 <yes or no, why> ... 5 <yes or no, why>`. For
-   number 2, the proven cause is enough here, because the worker reproduces it.
-2. If one answer is no or a doubt, write `not clear: <case>, number <n>`. The case goes to step 2.
-3. If all are yes, do step 3 with the standing yes, and set the case to `shipping`. If no active thread has the name of the
-   reviewer, the case goes to step 2.
-
 ## Step 2: Triage
 
 1. For each case and text that waits, read the lines of `ledger.md` that are newer than the question. Set a case from
@@ -201,11 +124,10 @@ For each `diagnosed` case without the log line `not clear: <case>`:
    `yes <ledger time>` only if its state was `waits for yes`, the answer came after its words were sent to the decider, and
    the answer covers the text. A plain "yes" to the case covers the fix and the text. A yes to only the fix leaves the text at
    `waits for yes`. A `draft` stays a `draft`, also when the case gets a yes. A general permission in the ledger is no yes to a text.
-2. Collect each case that is still `diagnosed` after "Clear bugs", and each `shipping` or `live` case with a text in the state `draft` or
+2. Collect each case with the state `diagnosed`, and each `shipping` or `live` case with a text in the state `draft` or
    `ask first`. If there is none, send nothing.
 3. Write one text for each member who can get one, also when the member has two cases. "The words" in
    [references/text.md](references/text.md) owns its form. Write it to "Texts" in the tracker, with the state `draft`.
-   If the member has an open request for a person, say so beside the text: a text of the team closes that request.
 4. Send **one** message with all of them, with `t3_thread_send`, to the thread that the line `Parent thread:` of your first message
    names. Without that line, put it in your final message. Put harm to paying members first. In the first message of all, say
    that step 4 asks each question in the decider's own account, changes its settings, and puts them back.
@@ -226,11 +148,9 @@ DECISION FOR <decider>: <n> member cases
 
 ## Step 3: Ship
 
-The orchestrator does this step after a yes. The round does it for a clear bug, and when there is no orchestrator.
+The orchestrator does this step after a yes. Without an orchestrator, the round does it.
 
 1. Fill in a copy of [templates/worker-brief.md](templates/worker-brief.md) as `<home>/briefs/<case>.md`. It owns the steps of the worker.
-   `t3-worker` reads briefs only from `~/.herdr/orchestrator/briefs`.
-   For a clear bug, use its line "Clear bug" in place of the line with the yes.
 2. Start one worker for the case: `t3-worker --name <case> --repo <repo> --branch <branch> --model opus --effort high --ship`.
 
 ## Step 5: Close
@@ -275,13 +195,10 @@ Change the tracker right after each post, answer, and send. A round that stops h
   | `no: <reason>` | No text |
 
 - Set the read time of a channel to the ts of its newest message, after the last post of step 1.
-- After the release of a clear bug, the log has `clear bug live: <case>, <PR>, <time>, undo: <how>`. After an undo, it has
-  `clear bug undone: <case>, <why>`. The list for the decider comes from these lines.
 - Write everything else in the log, one line for each fact, with the date.
 
 ## Report
 
-- After a round that read each channel, run `$W round ok`. Without it, the phone gets an alarm.
 - In a round: one line with `t3-note <name>-triage "<new in each channel>, <posted>, <cases that wait>, <closed>,
   <open cancel requests with the renewal date>"`, also when nothing is new. Without `t3-note`, write this line as the final message.
 - For a permalink: the cause, the state of the repair, and the reply link.

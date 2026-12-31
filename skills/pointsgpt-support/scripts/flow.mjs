@@ -1,22 +1,20 @@
 // Usage: node flow.mjs setup|check [--home DIR] [--name NAME] [--settings FILE]
-//   setup  puts the settings, the tracker, the routine brief, the timer row, and the timer of watch.mjs in place. A second run
-//          changes nothing.
+//   setup  puts the settings, the tracker, the routine brief, and the timer row in place. A second run changes nothing.
 //          --settings is the start of the settings when the folder has none.
 //   check  says what is missing. It changes nothing. Exit code 1 means that something is missing.
 // ../references/setup.md owns the settings and the steps that only a person can do.
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { valid } from "./schedule.mjs";
 
 const SKILL = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LIVE = join(homedir(), ".herdr/orchestrator");
 const HEAD = "| name | when | repeat | to | prompt |";
 const LOGINS = { team: ".claude-team", ultra: ".claude-work" };
 const MARK = "`flow.mjs setup` writes this file";
-const TEXTS = ["product", "decider", "reviewer", "schedule", "worker", "repo", "linearTeam", "facts", "textPage", "textHours"];
+const TEXTS = ["product", "decider", "schedule", "worker", "repo", "linearTeam", "facts", "textPage", "textHours"];
 
 const [mode, ...rest] = process.argv.slice(2);
 const options = { home: LIVE, name: "support", settings: join(SKILL, "templates/settings.json") };
@@ -37,9 +35,6 @@ const files = {
   brief: join(home, `briefs/${timer}.md`),
   timers: join(home, "timers.md"),
 };
-const live = home === LIVE;
-const unit = `${name}-watch`;
-const units = join(homedir(), ".config/systemd/user");
 
 function stop(text) {
   console.error(`flow: ${text}`);
@@ -56,6 +51,16 @@ function template(file, values) {
   return text.replace(/\{\{(\w+)\}\}/g, (_, key) => values[key]);
 }
 
+/** True for a schedule that t3-timers can read: one minute, any hours, any days of the week. One wrong row stops all timers. */
+function schedule(text) {
+  const [minute, hour, day, month, weekday, more] = String(text).trim().split(/\s+/);
+  const list = (field, high) => field === "*" || String(field).split(",").every((part) => {
+    const [, first, end = first] = /^(\d+)(?:-(\d+))?$/.exec(part) ?? [];
+    return first !== undefined && +first <= +end && +end <= high;
+  });
+  return more === undefined && /^\d+$/.test(minute) && +minute < 60 && list(hour, 23) && day === "*" && month === "*" && list(weekday, 7);
+}
+
 function read(file) {
   let settings;
   try {
@@ -67,8 +72,7 @@ function read(file) {
   const good = (c) => /^[CG][A-Z0-9]{8,}$/.test(c?.id) && c.name && ["alerts", "feedback"].includes(c.kind) && typeof c.private === "boolean";
   if (!settings.channels?.length || !settings.channels.every(good)) bad.push("channels");
   if (!settings.logins?.length || !settings.logins.every((login) => LOGINS[login])) bad.push("logins");
-  if (!valid(settings.schedule)) bad.push("schedule");
-  if (typeof settings.alarm?.slackUser !== "string" || !/^\w+$/.test(settings.alarm.tokenSecret ?? "")) bad.push("alarm");
+  if (!schedule(settings.schedule)) bad.push("schedule");
   if (bad.length) stop(`${file}: wrong or missing: ${[...new Set(bad)].join(", ")}`);
   return settings;
 }
@@ -76,25 +80,6 @@ function read(file) {
 const row = (settings) =>
   `| ${timer} | ${settings.schedule} | yes | ${settings.worker} | ${settings.product} triage: do ${short(files.brief)} now. |`;
 const brief = () => template("routine-brief.md", { name, home: short(home) });
-const service = (settings) => `[Unit]
-Description=Tell ${settings.decider} on the phone when a member of ${settings.product} asks for a person
-
-[Service]
-Type=oneshot
-TimeoutStartSec=2min
-WorkingDirectory=${full(settings.repo)}
-ExecStart=/bin/bash -lic 'exec node "${join(SKILL, "scripts/watch.mjs")}" run --name ${name}'
-`;
-const clock = `[Unit]
-Description=Look for a request for a person every 3 minutes
-
-[Timer]
-OnCalendar=*-*-* *:0/3
-AccuracySec=10s
-
-[Install]
-WantedBy=timers.target
-`;
 const rowNow = (text) => text.split("\n").find((line) => line.startsWith(`| ${timer} |`));
 
 function put(file, text) {
@@ -135,12 +120,6 @@ function setup() {
     lines.splice(end + 1, 0, row(settings));
   }
   put(files.timers, lines.join("\n"));
-
-  if (live && settings.alarm.slackUser) {
-    put(join(units, `${unit}.service`), service(settings));
-    put(join(units, `${unit}.timer`), clock);
-    for (const args of [["daemon-reload"], ["enable", "--now", `${unit}.timer`]]) execFileSync("systemctl", ["--user", ...args], { stdio: "inherit" });
-  } else console.log(`no phone messages: ${live ? `alarm.slackUser in ${files.settings} is empty` : `only ${short(LIVE)} has a timer for them`}`);
   console.log(`\nNow run: node ${short(join(SKILL, "scripts/flow.mjs"))} check --home ${short(home)} --name ${name}`);
 }
 
@@ -183,6 +162,7 @@ async function check() {
   const inRepo = (command, args) => existsSync(join(repo, ".env")) ? run(command, args, { cwd: repo })
     : { code: 1, out: "needs the checkout first" };
   const node = async (script, arg) => inRepo("node", [join(SKILL, "scripts", script), arg]);
+  const live = home === LIVE;
 
   const checks = [
     ["routine brief", existsSync(files.brief) && readFileSync(files.brief, "utf8") === brief(), "run setup"],
@@ -204,9 +184,6 @@ async function check() {
       live
         ? run("t3-timers", ["--check"]).then(({ code, out }) => [["timer is active in T3 Code", code === 0 && !out.includes(timer), last(out)]])
         : [["timer is active in T3 Code", null, `only ${short(LIVE)} has live timers`]],
-      live
-        ? run("node", [join(SKILL, "scripts/watch.mjs"), "status", "--name", name]).then(({ code, out }) => [["messages to the phone of the decider", code === 0, last(out)]])
-        : [["messages to the phone of the decider", null, `only ${short(LIVE)} sends them`]],
       run("python3", ["-c", "import sys; sys.path.insert(0, sys.argv[1]); from threads import active; print('\\n'.join(t['title'] for t in active()))",
         join(homedir(), ".t3/setup")]).then(({ code, out }) =>
         [[`standing worker ${settings.worker}`, code === 0 && out.split("\n").includes(settings.worker),
