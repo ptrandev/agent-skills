@@ -135,8 +135,9 @@ A round fails when a Slack call fails twice, a page is missing, the database doe
 hangs. **Never** report that as "nothing new".
 
 1. Leave the read times as they are, so that the next round reads the same messages again.
-2. Finish "Urgent requests" for each member whose message you read already, and send each reminder that is due. The log is
-   enough for a reminder. Add to it: "We cannot read Slack now, so a person of the team possibly answered there."
+2. Send each reminder that is due. If you are the worker `<name>-triage`, also finish "Urgent requests" for each member whose
+   message you read already. The log is enough for a reminder. Add to it: "We cannot read Slack now, so a person of the team
+   possibly answered there."
 3. If the log has no open line `round failed`, send this to the thread that `Parent thread:` names:
    `EMERGENCY: the support round failed at <time ET>: <error>. Nobody reads the member channels since <time of the last good round>.`
    Then write `round failed: <UTC time>, <error>, open` in the log. An open line means that the message is out already.
@@ -178,7 +179,7 @@ The decider says no to each refund, except after a double charge. Send no refund
    - a `renewal on` line with a date in the next 2 days
    - a `team question open` line without `told`
    - a `person open` line that ends in less than 4 hours and has no `reminded`, or has a new answer
-4. If you are not the worker `<name>-triage`, do not diagnose or judge, whatever model you run on. Leave the read times and
+4. In a `round`: if you are not the worker `<name>-triage`, do not diagnose or judge, whatever model you run on. Leave the read times and
    `team read` as they are. Run `t3-worker --routine --name <name>-triage --model opus --effort high`. It starts the thread alone.
    Report "started the worker", and stop. That worker does the whole round. If `t3-worker` refuses the name, look at that thread:
 
