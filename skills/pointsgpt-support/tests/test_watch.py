@@ -127,6 +127,15 @@ class Watch(unittest.TestCase):
         self.assertIn("Cora", older)
         self.assertEqual([item["user"] for item in self.state()["open"]], [ADA])
 
+    def test_the_first_run_sends_no_reminder_beside_its_list(self):
+        (self.home / "demo-watch.json").unlink()
+        self.ask("How do I get a refund? Nobody called me", age=21 * 60)  # The reminder time was an hour ago.
+        self.ask("I was overcharged and never refunded", user=BEN, label="Ben (pro)")
+        texts = self.watch("run")
+        self.assertEqual(len(texts), 1)
+        self.assertEqual([line.split()[1] for line in texts[0].splitlines() if "the rule is no refund" in line], ["Ada"])
+        self.assertIn("Nobody answered yet", self.later(hours=4)[0])
+
     def test_two_messages_of_one_member_are_one_request(self):
         self.ask("Talk to a person")
         self.ask("Hello? Anybody there?")

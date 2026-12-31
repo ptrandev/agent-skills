@@ -31,6 +31,7 @@ const PLAIN = new Set((`a account all an and app application at auto back becaus
   period plan please pls pointsgpt premium pro process purchase refund refunded refunds renewal request requesting see service so still
   sub subscription subscriptions thank thanks that the then this to today tool trial turn unsubscribe useful useless waiting wanna want
   was well what's when where where's will with would yes you your`).split(/\s+/));
+const REFUND = /refund|money\s*back/i;
 const isPlain = (text) => MONEY_BACK.test(text) &&
   (text.toLowerCase().replace(/[’‘]/g, "'").match(/[\p{L}\p{N}$']+/gu) ?? []).every((word) => PLAIN.has(word));
 const PERSON = /\bget back to (me|us)\b|\b(person|human|agent|rep|representative|someone|somebody|anyone|anybody|nobody|no one|boss|manager|supervisor|staff|speak|spoke|talk|call(ed|ing)?|phone|contact(ed)?|reach(ed)?|respond(ed)?|respon[sc]e|reply|replied|hear|heard|communicat\w+|ignor\w+|email(ed)?|text(ing|ed)?|help ?desk|customer service|support team|sue|legal|lawyer|attorney|dispute|chargeback|fraud|scam)\b|\b(persona|pessoa|personne|quelqu'un|mensch|jemand|hablar|falar|parler|sprechen)\b/i;
@@ -102,7 +103,7 @@ function digest(text) {
 async function rows(state) {
   if (options.rows) return read(options.rows);
   const since = new Date(Math.min(now - 2 * DAY, state.good ? new Date(state.good) - HOUR : now - 7 * DAY)).toISOString();
-  const open = ["select user_id from support_request where created_at > '" + since + "'",
+  const open = [...["support_request", "feedback", "support_feedback"].map((table) => `select user_id from ${table} where created_at > '${since}'`),
     ...state.open.filter((item) => /^[0-9a-f-]{36}$/.test(item.user)).map((item) => `select '${item.user}'::uuid`)].join(" union ");
   const { sql } = await import("./env.mjs");
   const [row] = await sql(`select
@@ -111,8 +112,10 @@ async function rows(state) {
         s.customer_label as label, s.created_at as at from support_request s where s.created_at > '${since}'
       union all select 'feedback', f.id, f.user_id, f.thread_id, 'form', 'sent', f.body,
         (select w.name from waitlist w where w.user_id = f.user_id limit 1), f.created_at from feedback f where f.created_at > '${since}'
-      union all select 'reason', f.id, s.user_id, s.thread_id, f.kind, f.delivery, f.detail, s.customer_label, coalesce(f.due_at, f.created_at)
-        from support_feedback f join support_request s on s.id = f.id where coalesce(f.due_at, f.created_at) > '${since}' and f.detail <> ''
+      union all select 'reason', f.id, coalesce(f.user_id, s.user_id), coalesce(f.thread_id, s.thread_id), f.kind, f.delivery, f.detail,
+        coalesce(s.customer_label, (select w.name from waitlist w where w.user_id = f.user_id limit 1)), coalesce(f.due_at, f.created_at)
+        from support_feedback f left join support_request s on s.id = f.id  -- A cancel chat has no request.
+        where coalesce(f.due_at, f.created_at) > '${since}' and f.detail <> ''
     ) r) as asked,
     (select coalesce(json_agg(a), '[]') from (
       select user_id as user, 'text' as way, body as words, created_at as at from feedback_support_sms
@@ -249,6 +252,10 @@ async function run() {
 
   // 3. Reminders.
   for (const item of state.open.filter((one) => now >= new Date(one.next))) try {
+    if (first) {  // The list of step 5 names this member already.
+      item.next = nextReminder(item);
+      continue;
+    }
     const late = now >= due(item);
     const sent = await send([`⏰ *${late ? "Nobody answered yet, and the 24 hours are over" : "Nobody answered yet"}* · ${safe(item.name)}`,
       ...item.asks.slice(0, 3).map((ask) => `> ${safe(ask.words)}`), `Asked ${when(item.at)}. The 24 hours ${late ? "ended" : "end"} ${when(due(item))}.`, link(item), DONE].join("\n"));
@@ -276,7 +283,10 @@ async function run() {
 
   // 5. If the runs stop, Slack sends this alarm by itself. So it also comes when this machine is off.
   if (first) {
-    const list = (title, items) => items.length ? [title, ...items.map((item) => `• ${safe(item.name)}, ${when(item.at)}: "${safe(item.asks.map((ask) => ask.words).join(" / ")).slice(0, 200)}"`)] : [];
+    const list = (title, items) => items.length ? [title, ...items.map((item) => {
+      const said = item.asks.map((ask) => ask.words).join(" / ");
+      return `• ${safe(item.name)}, ${when(item.at)}: "${safe(said).slice(0, 200)}"${REFUND.test(said) && !CHARGE.test(said) ? " (wants a refund: the rule is no refund)" : ""}`;
+    })] : [];
     const old = older.filter((item) => !answers.some((one) => one.user === item.user && new Date(one.at) > new Date(item.asks.at(-1).at)));
     const sent = await send([`✅ *The check for member requests runs.* You get a message here when a member asks for a person.`,
       ...list("Open from the last 24 hours, with a reminder:", state.open),
