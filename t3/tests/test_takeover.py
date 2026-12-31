@@ -307,7 +307,7 @@ else:
         self.workers()
         self.run_it("--auto")
         call = (self.home / "hc-calls").read_text()
-        for part in ("t3-takeover far --to chatgpt", "--reason team is full", "--parent me --parent-environment desk"):
+        for part in ("t3-takeover far --to chatgpt", "--reason team is full", "--parent me --parent-environment desk", "--interrupt"):
             self.assertIn(part, call)
         self.assertIn("far: moved from team to chatgpt on the laptop", self.digest())
 
@@ -355,6 +355,7 @@ else:
         self.assertIn("could not move the worker fix (fix) from team to chatgpt, 3 times in a row. The error: ", told["fix"][2])
         self.assertIn("T3 Code is not running", told["fix"][2])
         self.assertIn("t3-timers starts a new one now", told["routines"][2])
+        self.assertIn("could not move the worker routines", self.digest())
         self.assertEqual([call for call in calls if call[0] == "settle"], [["settle", "routines"]])
         self.assertEqual(self.rpc_calls(), [("thread.stop", "routines")])
 
@@ -405,6 +406,37 @@ else:
         calls = self.run_it("fix", "--to", "ultra")
         self.assertEqual(self.targets(calls), {"fix": "claudeAgent"})
         self.assertIn("text 1", self.texts(calls)[0])
+
+    def test_a_full_chatgpt_plan_ends_a_move_that_waits(self):
+        """A move back can wait for a background task. At a full plan it cannot, because each turn takes paid credits."""
+        (self.home / "t3-background").touch()
+        for state in ({"status": "completed"}, {"status": "running", "activeRunId": "fix-9"}):
+            with self.subTest(state=state["status"]):
+                self.state(carried=[], asked={"fix": time.time() - 900}, models={"fix": {"model": "claude-haiku-5-5", "effort": "low"}})
+                self.usage(ROOM, FULL, ROOM)
+                self.workers(("fix", "chatgpt", {"status": "completed", "model": "gpt-6.3-astra"}))
+                self.assertEqual(self.run_it("--auto"), [])
+                self.assertIn("fix moves later", self.output)
+                self.usage(ROOM, FULL, FULL)
+                self.workers(("fix", "chatgpt", {"model": "gpt-6.3-astra", **state}))
+                calls = self.run_it("--auto")
+                self.assertEqual({call[1]: (call[3], call[5]) for call in calls if call[0] == "configure"},
+                                 {"fix": ("claudeAgent", "claude-haiku-5-5")})
+                ended = [("run.interrupt", "fix-9")] if "activeRunId" in state else []
+                self.assertEqual(self.rpc_calls(), [*ended, ("thread.stop", "fix")])
+
+    def test_a_laptop_worker_with_room_keeps_its_background_task(self):
+        far = {"threadId": "far", "title": "far", "status": "completed", "createdBy": "agent", "waitingForInput": False,
+               "providerInstanceId": "codex", "updatedAt": "2026-01-01T00:00:00Z"}
+        self.usage(FULL, ROOM, ROOM)
+        self.state(carried=[], asked={"far": time.time() - 900})
+        self.workers()
+        self.stub("hc", f"""case "$*" in *logins.py*) echo '{json.dumps([far])}' ;; *) printf '%s\n' "$*" >>{self.home}/hc-calls
+            echo "t3-takeover: far moves later, because a background task still runs." >&2; exit 1 ;; esac""")
+        for _ in range(4):  # It is no failure, and nobody asks for a second handoff.
+            self.assertEqual(self.run_it("--auto"), [])
+        calls = (self.home / "hc-calls").read_text().splitlines()
+        self.assertEqual([("t3-takeover far --to team" in call, "--interrupt" in call) for call in calls], [(True, False)] * 4)
 
     def test_by_hand(self):
         self.usage(ROOM, ROOM, FULL)

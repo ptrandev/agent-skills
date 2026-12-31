@@ -39,16 +39,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
 from logins import (BUSY, INSTANCES, ORDER, PINS, RESUME, STATE_FILE, Room, command, end_runs, is_over, load,  # noqa: E402
-                    login_of, messages_of, quoted, save, seconds, standing, with_stops)
+                    login_of, messages_of, quoted, replace_routines, save, seconds, standing, with_stops)
 from threads import (ORCHESTRATOR, ROUTINES, STATE, active, active_on, by_agent, codex_worker_effort,  # noqa: E402
                      for_worker, local_env, note, orchestrator, show, t3)
 
 QUIET = 5 * 60
 LAST_WAIT = 15 * 60  # Then a move back no longer waits for the handoff.
 MOST_FAILURES = 3  # Of the move of one worker, in a row.
-REPLACE = 3600  # The worker `routines` gets a new thread at most this often.
+AGAIN = "has room again"  # The reason of a move that can wait.
 # T3 Code refuses a change of the login with these words.
 BACKGROUND, IN_A_TURN = "still running background agents or commands", "has an active turn"
+LATER = "moves later"  # A move by hand says so when it must wait. The desktop reads it from the laptop.
 SMALL = "gpt-6.2-sol"
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError)
 
@@ -208,7 +209,7 @@ def move(thread, target, reason, state, fresh, args):
     job["runs"] += [run for run in stop.get("runs", []) if run not in job["runs"]]
     if not same and login_of(thread) != target:
         # A full ChatGPT plan takes paid credits, also for a background task.
-        paid = source == "chatgpt" and not reason.endswith("has room again")
+        paid = source == "chatgpt" and not reason.endswith(AGAIN)
         set_login(key, job, bool(job["runs"]) or paid or args.interrupt)
     messages = messages_of(job["runs"])
     if name in fresh:
@@ -227,21 +228,6 @@ def move(thread, target, reason, state, fresh, args):
     print(f"{what}: {name}: {reason}")
     if not args.parent:
         note(name, f"{what}, because {reason}." + (f" {len(messages)} open messages went along." if messages else ""))
-
-
-def replace_routines(thread, job, state):
-    """Settle the thread of `routines`, so that t3-timers starts a new one in the same run of the timer."""
-    key = thread["threadId"]
-    try:
-        command("thread.stop", key, reason="t3-takeover replaces this thread")
-    except ERRORS as error:  # The new thread matters more than a clean end of the old one.
-        print(f"the tasks of the old {ROUTINES} did not end: {error}")
-    t3("thread", "settle", key)
-    runs = [*job.get("runs", []), *(thread.get("stop") or {}).get("runs", [])]
-    state["left"] = list(dict.fromkeys([*state.get("left", []), *runs]))
-    state["replaced"] = time.time()
-    state["moving"].pop(key, None)
-    save(state)
 
 
 def report_failure(thread, error, state, me):
@@ -267,12 +253,21 @@ def give_up(thread, error, state, me):
     text = f"[T3 watch] t3-takeover could not move the worker {name} ({key}){where}, {MOST_FAILURES} times in a row. The error: {error}"
     if name != ROUTINES:
         text += " The worker stands still. Repair the cause, or start a new worker from its handoff."
-    elif time.time() - state.get("replaced", 0) < REPLACE:  # A new one has the same fault, so a third one will not help.
-        text += " It is the second time in an hour, so the timers stand still. Find the cause."
-    else:
-        replace_routines(thread, job, state)
+    elif replace_routines(thread, state):
         text += " Its thread is settled, and t3-timers starts a new one now. The messages without an answer go to the new one."
+        note(name, text)  # The old thread is gone, so no later run can tell it again.
+    else:
+        text += " It is the second time in an hour, so the timers stand still. Find the cause."
     t3("thread", "send", me, text)
+
+
+def close_move(thread, state):
+    """Forget an open move, but keep its messages and the model of the worker for the next one."""
+    key, stop = thread["threadId"], thread.get("stop") or {"login": None, "reset": None}
+    job = state["moving"].pop(key)
+    thread["stop"] = {**stop, "runs": list(dict.fromkeys([*job["runs"], *stop.get("runs", [])]))}
+    if job["source"] == "chatgpt" != job["target"]:
+        state.setdefault("models", {})[key] = {"model": job["model"], "effort": job["effort"]}
 
 
 def on_the_laptop(*command):
@@ -295,8 +290,17 @@ def ask_for_handoff(thread, target, reason, laptop):
 
 
 def move_on_the_laptop(thread, target, reason, args, state):
-    on_the_laptop("t3-takeover", thread["title"], "--to", target, "--reason", reason, "--interrupt", "--parent", orchestrator(),
-                  "--parent-environment", (STATE.parent / "environment-id").read_text().strip())
+    urgent = ["--interrupt"] if thread.get("stop") or not reason.endswith(AGAIN) else []
+    try:
+        on_the_laptop("t3-takeover", thread["title"], "--to", target, "--reason", reason, *urgent, "--parent", orchestrator(),
+                      "--parent-environment", (STATE.parent / "environment-id").read_text().strip())
+    except subprocess.CalledProcessError as error:
+        if LATER not in f"{error.stdout}{error.stderr}":
+            raise
+        # The laptop has no timer. Without the question, the next run asks for a second handoff.
+        state.setdefault("later", {})[thread["threadId"]] = state.get("asked", {}).get(thread["threadId"], time.time())
+        raise Waits("the laptop says that it is busy") from error
+    state.get("later", {}).pop(thread["threadId"], None)
     state.get("failed", {}).pop(thread["threadId"], None)
     print(f"moved on the laptop to {target}: {thread['title']}: {reason}")
     note(thread["title"], f"moved from {login_of(thread)} to {target} on the laptop, because {reason}.")
@@ -345,7 +349,7 @@ def automatic(args, me, state):
         try:
             action()
         except Waits as wait:
-            print(f"{thread['title']} moves later: {wait}")
+            print(f"{thread['title']} {LATER}: {wait}")
         except ERRORS as error:  # One broken move must not stop the others.
             text = f"{error} {getattr(error, 'stderr', '') or ''}".strip()
             errors.append(f"{thread['title']}: {text}")
@@ -357,14 +361,16 @@ def automatic(args, me, state):
     open_moves = []
     for thread in here:
         if job := state.get("moving", {}).get(thread["threadId"]):
-            if login_of(thread) in (job["source"], job["target"]):
+            if login_of(thread) == "chatgpt" and job["reason"].endswith(AGAIN) and room.full("chatgpt"):
+                close_move(thread, state)  # This move could wait. Now each turn takes paid credits, so plan() moves it at once.
+            elif login_of(thread) in (job["source"], job["target"]):
                 open_moves.append(thread)
-            elif not args.dry_run:  # Phillip moved it to a third login.
+            else:  # Phillip moved it to a third login.
                 del state["moving"][thread["threadId"]]
     if not args.dry_run:
         for thread in open_moves:
             attempt(thread, lambda: move(thread, None, None, state, fresh, args), moves=True)
-    asked = state.get("asked", {})
+    asked = {**state.get("asked", {}), **state.get("later", {})}
     moves, asks, waits = plan([thread for thread in here if thread not in open_moves], room, pins, fresh, now, asked)
     far, far_asks, far_waits = plan(laptop, room, pins, set(), now, asked)
     if args.dry_run:
@@ -411,13 +417,11 @@ def by_hand(args, me, state):
     # An open move to another login ends here, but its messages stay.
     job = state.get("moving", {}).get(found[0]["threadId"])
     if job and job["target"] != args.to:
-        stop = found[0]["stop"] or {}
-        found[0]["stop"] = {**stop, "runs": list(dict.fromkeys([*job["runs"], *stop.get("runs", [])]))}
-        del state["moving"][found[0]["threadId"]]
+        close_move(found[0], state)
     try:
         move(found[0], args.to, args.reason or "the orchestrator asked for it", state, fresh, args)
     except Waits as wait:
-        sys.exit(f"t3-takeover: {args.name} moves later, because {wait}. The timer tries again every 5 minutes. "
+        sys.exit(f"t3-takeover: {args.name} {LATER}, because {wait}. The timer tries again every 5 minutes. "
                  "To end the task and move now, add --interrupt")
 
 

@@ -7,11 +7,12 @@ import fcntl
 import json
 import re
 import sqlite3
+import subprocess
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from threads import ORCHESTRATOR, ROUTINES, STATE, TIMERS, active, call, limits, rows, show
+from threads import ORCHESTRATOR, ROUTINES, STATE, TIMERS, active, call, limits, rows, show, t3
 
 INSTANCES = {"team": "claude_team", "ultra": "claudeAgent", "chatgpt": "codex"}
 ORDER = tuple(INSTANCES)
@@ -21,6 +22,7 @@ BUSY = ("preparing", "starting", "running", "waiting", "queued")
 READING_SECONDS = 240
 NO_RESET = 3600  # A limit without a reset time counts for this long.
 RESUME = 10 * 60  # T3 Code continues a thread after the reset. After this time, our scripts do it.
+REPLACE = 3600  # The worker `routines` gets a new thread at most this often.
 OLDEST = timedelta(days=3)
 MOVED = re.compile(r"You are the worker `[^`]+`\. You continue the work|You moved to the login |Automatic message from t3-orchestrator,")
 # A run with only these items did no work. T3 Code ends such a run as "completed", also at a full login.
@@ -215,6 +217,27 @@ def quoted(messages):
 
 def command(kind, thread, **more):
     call(["orchestration.dispatchCommand", {"type": kind, "commandId": f"herdr:{uuid.uuid4()}", "threadId": thread, **more}])
+
+
+def replace_routines(thread, state):
+    """Settle the thread of `routines`, so that t3-timers starts a new one. t3-takeover sends the messages without an answer
+    to the new one. Return False when the last one is less than an hour old: a third one would have the same fault.
+
+    `state` is the one of t3-takeover. The caller holds its lock.
+    """
+    if time.time() - state.get("replaced", 0) < REPLACE:
+        return False
+    key = thread["threadId"]
+    try:
+        command("thread.stop", key, reason="a new thread replaces this one")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:  # The new thread matters more than a clean end of the old one.
+        print(f"the tasks of the old {ROUTINES} did not end: {error}")
+    t3("thread", "settle", key)
+    job = state.get("moving", {}).pop(key, {})
+    runs = [*state.get("left", []), *job.get("runs", []), *(thread.get("stop") or {}).get("runs", [])]
+    state["left"], state["replaced"] = list(dict.fromkeys(runs)), time.time()
+    save(state)
+    return True
 
 
 def end_runs(thread, reason, record):

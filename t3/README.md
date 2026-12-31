@@ -97,6 +97,8 @@ A timer runs `t3-takeover --auto` for the workers and `t3-orchestrator --watch` 
 - A stop at a limit is not a fault, so the watch sends nothing about it. If `t3-takeover` did not move the worker within 30
   minutes of the first stop, `routines` gets one message. For `routines` itself, the orchestrator gets it, and the thread is
   replaced, at most once in an hour.
+- A background task holds a worker that only moves back to a better login, also on the laptop. This is no failure. If the
+  ChatGPT plan gets full in that time, the worker leaves at once.
 - If you move `routines` to another login by hand, the next run of the timer sends the messages again that it did not answer.
 - T3 Code continues a stopped thread after the reset. If it does not do so within 10 minutes, the scripts do it.
 - `t3-takeover` also moves the workers on the laptop. The desktop decides, and the laptop does the move.

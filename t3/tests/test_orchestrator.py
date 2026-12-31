@@ -432,6 +432,7 @@ class Orchestrator(ScratchHome):
         self.assertEqual((settle, call[0]), (["r"], "me"))
         self.assertIn("t3-takeover did not move it", call[1])
         self.assertIn("t3-timers starts a new one", call[1])
+        self.assertEqual(json.loads((self.folder / "t3-takeover.json").read_text())["left"], ["r-0", "r-1", "r-2"])
 
     def test_no_paid_credits(self):
         """At a full ChatGPT plan, the move does not wait for a handoff or for the end of the turn."""
