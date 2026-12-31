@@ -73,6 +73,9 @@ else:
     ended = (home / "rpc").exists() and "thread.stop" in (home / "rpc").read_text()
     if args[1] == "configure" and (home / "t3-background").exists() and not ended:
         sys.exit("The current session is still running background agents or commands, and this change would end them.")
+    interrupted = (home / "rpc").exists() and "run.interrupt" in (home / "rpc").read_text()
+    if args[1] == "configure" and not interrupted and any(thread["threadId"] == args[2] and thread["status"] == "running" for thread in threads):
+        sys.exit("The thread has an active turn.")
     fails = home / "t3-fails"
     if fails.exists() and args[1] in fails.read_text().split():
         sys.exit("T3 Code is not running")
@@ -432,11 +435,42 @@ else:
         self.state(carried=[], asked={"far": time.time() - 900})
         self.workers()
         self.stub("hc", f"""case "$*" in *logins.py*) echo '{json.dumps([far])}' ;; *) printf '%s\n' "$*" >>{self.home}/hc-calls
-            echo "t3-takeover: far moves later, because a background task still runs." >&2; exit 1 ;; esac""")
+            case "$*" in *"t3-takeover far"*) echo "t3-takeover: far moves later, because a background task still runs." >&2; exit 1 ;; esac ;; esac""")
         for _ in range(4):  # It is no failure, and nobody asks for a second handoff.
             self.assertEqual(self.run_it("--auto"), [])
         calls = (self.home / "hc-calls").read_text().splitlines()
         self.assertEqual([("t3-takeover far --to team" in call, "--interrupt" in call) for call in calls], [(True, False)] * 4)
+
+        # Without room on the better login, the move is off. The next one starts with a question again.
+        self.usage(FULL, FULL, ROOM)
+        self.run_it("--auto")
+        self.usage(FULL, ROOM, ROOM)
+        (self.home / "hc-calls").unlink()
+        self.run_it("--auto")
+        self.assertIn("t3 thread send far Automatic message from t3-takeover", (self.home / "hc-calls").read_text())
+
+    def test_interrupt_also_ends_the_turn_of_an_open_move(self):
+        """The laptop call without --interrupt left an open move. The next call has it, because the ChatGPT plan is full."""
+        (self.home / "t3-background").touch()
+        self.usage(ROOM, FULL, ROOM)
+        self.workers(("far", "chatgpt", {"status": "completed", "model": "gpt-6.3-astra"}))
+        self.run_it("far", "--to", "ultra", "--reason", "ultra has room again", exit_code=1)
+        self.workers(("far", "chatgpt", {"status": "running", "activeRunId": "far-9", "model": "gpt-6.3-astra"}))
+        calls = self.run_it("far", "--to", "ultra", "--reason", "the ChatGPT plan is full", "--interrupt")
+        self.assertEqual(self.rpc_calls(), [("run.interrupt", "far-9"), ("thread.stop", "far")])
+        self.assertEqual(self.targets(calls), {"far": "claudeAgent"})
+        self.assertIn("because the ChatGPT plan is full", self.texts(calls)[0])
+
+    def test_interrupt_after_the_login_changed_starts_a_new_session(self):
+        """The first message failed. The next one must not find the conversation of the other login."""
+        self.usage(FULL, ROOM, ROOM)
+        self.workers(("fix", "ultra", {"status": "completed"}))
+        self.write(self.home / "t3-fails", "send")
+        self.assertEqual(self.targets(self.run_it("fix", "--to", "team", exit_code=1)), {"fix": "claude_team"})
+        (self.home / "t3-fails").unlink()
+        self.workers(("fix", "team", {"status": "completed"}))
+        (call,) = self.run_it("fix", "--to", "team", "--interrupt")
+        self.assertEqual(call[:3], ["send", "fix", "--fresh"])
 
     def test_by_hand(self):
         self.usage(ROOM, ROOM, FULL)

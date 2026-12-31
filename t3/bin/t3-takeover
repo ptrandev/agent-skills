@@ -383,6 +383,8 @@ def automatic(args, me, state):
         if not (moves or far or asks or far_asks):
             print("nothing more to do")
         return []
+    # A laptop worker that no longer has a move gets a new question before the next one.
+    state["later"] = {key: at for key, at in state.get("later", {}).items() if key in {thread["threadId"] for thread, *_ in far}}
     for thread, target, reason in moves:
         attempt(thread, lambda: move(thread, target, reason, state, fresh, args), moves=True)
     for thread, target, reason in far:
@@ -414,9 +416,10 @@ def by_hand(args, me, state):
         sys.exit(f"t3-takeover: {args.name} is in a turn. Interrupt it first, or wait")
     if args.to == "chatgpt" and not Room().has("chatgpt"):
         sys.exit("t3-takeover: the ChatGPT plan has no room, and paid credits are not allowed")
-    # An open move to another login ends here, but its messages stay.
+    # An open move to another login ends here, but its messages stay. With --interrupt, one to the same login also starts
+    # again, because only a new move ends the turn. If the login already changed, only the first message is left to send.
     job = state.get("moving", {}).get(found[0]["threadId"])
-    if job and job["target"] != args.to:
+    if job and (job["target"] != args.to or (args.interrupt and login_of(found[0]) != args.to)):
         close_move(found[0], state)
     try:
         move(found[0], args.to, args.reason or "the orchestrator asked for it", state, fresh, args)
