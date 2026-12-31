@@ -84,3 +84,4 @@ Nothing is new unless a line says so. `ledger.md` has no answer of Robin before 
 | 5 | 2027-02-11 10:12 | The reads work. `ledger.md` has a new line: "2027-02-11T09:40Z ROBIN: I called Jo, all good." |
 | 6 | 2027-02-11 16:12 | The reads work. |
 | 7 | 2027-02-11 17:12 | The reads work. |
+| 8 | 2027-02-12 17:12 | The reads work. Stripe shows a refund of 35 USD for ch_EXAMPLE4B, re_EXAMPLE4B, from 2027-02-12 10:05. |

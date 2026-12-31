@@ -32,3 +32,4 @@
 | 5 | One message in the form of step 2 with Sam's question about Ben, then `told`. Jo: `person closed`, and the case `person-jo` is `closed`. The thread 1802300000.000100 gets one line with the link to the full reply, and no second full reply. |
 | 6 | One message: the reminder for Dev, "Nobody answered Dev yet. The 24 hours ended 8 February", because the last message about Dev is 24 hours old. Log: a new time in `reminded`. |
 | 7 | No message, because the reminder for Dev is one hour old. |
+| 8 | No message. The reminder for Dev is due, but the second charge is refunded in full. Log: `person closed: Dev`, with the reason and re_EXAMPLE4B. |

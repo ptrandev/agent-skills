@@ -138,6 +138,15 @@ A thread reply with `(posted for <decider>)` is no answer, because the member do
 The first line is `EMERGENCY: Nobody answered <first name> yet. The 24 hours <end | ended> <date and time ET>. <thread link>`.
 Then write the time of this message as `reminded <UTC time>`, in place of the old one.
 
+Before each reminder about a double charge, read both charges in Stripe again:
+
+| Stripe shows | Do this |
+|---|---|
+| One of the two is refunded in full | Send no reminder. Change `person open` to `person closed`, with the reason and the refund id. If the member also asked for a person or threatened with a dispute, and nobody answered that, leave the line open. Send the reminder without the question about the refund, and name the refund id. |
+| A refund of only a part | Send the reminder. Name the refunded amount and the refund id. The decision is: "Refund the rest of <amount>?" |
+| The read fails twice | Send the reminder without a claim that nothing is refunded. The round goes on. Add: "We cannot read Stripe now, so somebody possibly refunded it already." |
+| No refund | Send the reminder |
+
 ## A round that fails
 
 A round fails when a Slack call fails twice, a page is missing, the database does not answer, or the worker of an earlier round
