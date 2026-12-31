@@ -113,7 +113,8 @@ Do these members first, and send each one **as soon as its case is ready**, befo
    ```
 
    For a double charge, add the amount and both charge ids. If the member also wants a refund, add "Refund wish: the rule is no refund."
-6. Add `, told <UTC time>` to the log line. Read the log before each send. A line with `told` gets no second message.
+6. Add `, told <UTC time>` to the log line. Read the log before each send. A line with `told` gets no second message,
+   except "The reminder".
    If less than 4 hours are left now, or the 24 hours are over, say that in the first line, and add `, reminded <UTC time>` too.
 
 The word `EMERGENCY:` lets the message pass the inbox while the decider is away. `worker.md` and `routines.md` keep it for harm that
@@ -128,8 +129,14 @@ If a person of the team answered the member before this round, send nothing. Wri
 line of `ledger.md` says that a person answered, or when the ledger has the answer to a double charge. Then change `person open` to `person closed`, with the reason.
 A thread reply with `(posted for <decider>)` is no answer, because the member does not see it.
 
-**The reminder**: if an open line ends in less than 4 hours and has no `reminded`, send the same message once more. Its first
-line is `EMERGENCY: Nobody answered <first name> yet. The 24 hours end <time ET>. <thread link>`. Then add `, reminded <UTC time>`.
+**The reminder**: send the same message again when one of these is true for an open line:
+
+- It ends in less than 4 hours and has no `reminded`.
+- Its 24 hours are over, and the newest time in `told` and `reminded` is 24 hours old or older. This repeats each day until the
+  line closes, also when `told` and `reminded` came together.
+
+The first line is `EMERGENCY: Nobody answered <first name> yet. The 24 hours <end | ended> <date and time ET>. <thread link>`.
+Then write the time of this message as `reminded <UTC time>`, in place of the old one.
 
 ## A round that fails
 
@@ -180,7 +187,7 @@ The decider says no to each refund, except after a double charge. Send no refund
    - a `live` case with something due in "Step 5: Close"
    - a `renewal on` line with a date in the next 2 days
    - a `team question open` line without `told`
-   - a `person open` line that ends in less than 4 hours and has no `reminded`, or has a new answer
+   - a `person open` line with a due reminder ("The reminder" in "Urgent requests"), or with a new answer
 4. In a `round`: if you are not the worker `<name>-triage`, do not diagnose or judge, whatever model you run on. Leave the read times and
    `team read` as they are. Run `t3-worker --routine --name <name>-triage --model opus --effort high`. It starts the thread alone.
    Report "started the worker", and stop. That worker does the whole round. If `t3-worker` refuses the name, look at that thread:
@@ -222,6 +229,14 @@ Without a fault, write what the data shows, and leave out the state of the repai
 ```
 
 If one member wrote in two channels, post the diagnosis in the private one. In the other one, post the cause and the state of the repair only.
+
+If one member has two or more alerts in one channel, compare the problems:
+
+- **The same problem**: post the full reply in the newest thread. In each older thread, post one line:
+  `Same problem as in <link to the newest thread>. (posted for <decider>)`. All of these threads then count as answered.
+  If an older thread has the full reply from an earlier round, the new thread gets this line instead, with the link to that thread.
+  A `person open` line names the newest thread, and its 24 hours start at the oldest alert.
+- **Different problems**: post a reply in each thread.
 
 ## Clear bugs
 
