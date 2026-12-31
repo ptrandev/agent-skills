@@ -193,6 +193,78 @@ class Timers(unittest.TestCase):
         self.assertNotIn("| b |", (self.folder / "timers.md").read_text())
         self.assertIn(["scheduledTasks.delete", {"id": ids["b"]}], calls)
 
+    def test_a_silent_support_triage_is_an_emergency(self):
+        """Phillip mutes the member channels, so this row is their only reader. The other messages wait while he is away."""
+        (self.folder / "timers.md").write_text(
+            HEAD + "| support-triage | 41 0-23 * * * | yes | routines | Do it. |\n| a | 41 14 * * * | yes | routines | Do a. |\n")
+        hours = range(9, 20)
+        prompt = sys.modules["threads"].for_worker("routines", "[Timer x] Do it.")
+
+        def task(row, hour):  # The message went out each hour, and nothing answered it.
+            ran = f"{datetime(2026, 12, 28, hour, 41).astimezone(self.timers.timezone.utc):%Y-%m-%dT%H:%M:05Z}"
+            return {"id": f"herdr-timer:{row}:{hour:02}41", "title": row, "schedule": {"type": "fixed_time", "timeOfDay": f"{hour:02}:41"},
+                    "lastRunAt": ran, "createdAt": "2026-12-20T12:00:00Z", "enabled": True, "prompt": prompt, "threadId": "r",
+                    "threadMode": "fresh_session"}
+        every = [*(task("support-triage", hour) for hour in hours), task("a", 14)]
+        (self.folder / "t3-timers.json").write_text(json.dumps(
+            {"watched": {item["id"]: "2026-12-28T06:00:00" for item in every}, "reported": {}}))
+        self.digest("2026-12-28T18:45:00Z support-triage: good")  # 13:45 here. The round of 14:41 is the first without a result.
+
+        sent, moment = [], [None]
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, zone=None):
+                return moment[0]
+
+        def at(hour, minute):
+            sent.clear()
+            moment[0] = datetime(2026, 12, 28, hour, minute)
+            tasks = [item for item in every if self.timers.local(item["lastRunAt"]) <= moment[0]]
+            with mock.patch.multiple(self.timers, call=lambda *requests: [{"tasks": tasks}], t3=lambda *args: sent.append(args),
+                                     datetime=Clock, plan=lambda *args: ([], [], []), standing=lambda check: {"routines": "r"},
+                                     tell_routines=lambda threads, text: None), mock.patch("builtins.print"):
+                self.timers.update("me", False)
+            return [text for *_, text in sent]
+
+        at(16, 20)
+        self.assertEqual(at(17, 40), [])
+        (other,) = at(17, 45)  # The hourly message went out 4 minutes ago, so it can still give a result.
+        self.assertTrue(other.startswith("[T3 watch] These timers left no result within 3 hours, also after a second try: a ("))
+        (alarm,) = at(18, 15)
+        self.assertTrue(alarm.startswith("EMERGENCY: [T3 watch] Nobody reads the member channels. support-triage (2026-12-28T14:41)"))
+        self.assertEqual(at(18, 20), [])
+        self.assertEqual([text[:10] for text in at(18, 50)], ["[T3 watch]"])  # The next hour of the same outage.
+        self.digest("2026-12-28T23:55:00Z support-triage: good")
+        self.assertEqual(at(18, 58), [])
+        self.assertEqual(json.loads((self.folder / "t3-timers.json").read_text())["told"], {"herdr-timer:a:1441": "2026-12-28T14:41:00"})
+
+    def test_a_script_that_always_fails_is_an_emergency(self):
+        sent, broken = [], mock.Mock(side_effect=ValueError("cannot start the worker routines"))
+
+        def run(send, exits=True, **more):
+            with mock.patch.multiple(self.timers, t3=send, **more), mock.patch.object(sys, "argv", ["t3-timers"]):
+                if exits:
+                    with self.assertRaises(SystemExit):
+                        self.timers.main()
+                else:
+                    self.timers.main()
+
+        def refuse(*args):
+            raise OSError("T3 Code is not running")
+        for _ in range(5):
+            run(lambda *args: sent.append(args), update=broken)
+        run(refuse, update=broken)
+        self.assertEqual(sent, [])
+        for _ in range(3):  # It comes once, also when T3 Code did not take it at first.
+            run(lambda *args: sent.append(args), update=broken)
+        ((*_, thread, text),) = sent
+        self.assertEqual(thread, "me")
+        self.assertTrue(text.startswith("EMERGENCY: [T3 watch] t3-timers failed 6 times in a row."))
+        self.assertIn("cannot start the worker routines", text)
+        run(refuse, exits=False, update=lambda *args: None)
+        self.assertFalse((self.folder / "t3-timers.failures").exists())
+
     def test_missed(self):
         def task(row, moment, last=None, created="2026-12-20T12:00:00Z", **schedule):
             return {"id": f"herdr-timer:{row}:{moment.replace(':', '')}", "title": f"{row} {moment}", "createdAt": created,

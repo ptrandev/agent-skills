@@ -96,7 +96,8 @@ A timer runs `t3-takeover --auto` for the workers and `t3-orchestrator --watch` 
   worker is `routines`, its thread is also settled. `t3-timers` starts a new one, and the messages without an answer go to it.
 - A stop at a limit is not a fault, so the watch sends nothing about it. If `t3-takeover` did not move the worker within 30
   minutes of the first stop, `routines` gets one message. For `routines` itself, the orchestrator gets it, and the thread is
-  replaced, at most once in an hour.
+  replaced, at most once in an hour. If it fails again within that hour, the timers stand still, so the message starts with
+  `EMERGENCY:`.
 - A background task holds a worker that only moves back to a better login, also on the laptop. This is no failure. If the
   ChatGPT plan gets full in that time, the worker leaves at once.
 - If you move `routines` to another login by hand, the next run of the timer sends the messages again that it did not answer.
@@ -273,10 +274,12 @@ session for each message. It does a small check itself, and it starts a worker f
 Each result is one line in `~/.herdr/orchestrator/digest.md`. A line that is marked for Phillip goes to the orchestrator
 in a summary at 9:00 and 18:00.
 
-Three messages show a fault, so that silence does not hide a broken check:
+Four messages show a fault, so that silence does not hide a broken check:
 
 - If a timer of a worker leaves no line within 90 minutes, `t3-timers` tells `routines` to run it again. After 3 hours, it
-  tells the orchestrator.
+  tells the orchestrator. For the row `support-triage`, this message starts with `EMERGENCY:`, because nobody else reads the
+  member channels. It comes once for each outage.
+- If `t3-timers` itself fails six times in a row, which is half an hour, the orchestrator gets one `EMERGENCY:` message.
 - If the worker `routines` fails, `t3-orchestrator --watch` settles its thread and tells the orchestrator. `t3-timers` then
   starts a new one.
 - If `t3-orchestrator.timer` stops, a daily check of `routines` finds it. Add a row for this check to `timers.md`.

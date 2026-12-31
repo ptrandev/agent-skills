@@ -136,7 +136,7 @@ def report_workers(me, state, dry):
                 tell(f"{text} Its thread is settled, and t3-timers starts a new one within 5 minutes. The messages that a full login "
                      "stopped go to the new one. What it did at that moment is possibly not finished: read its last messages.", True)
             else:
-                tell(f"{text} It is the second time in an hour, so the timers stand still. Find the cause.", True)
+                tell(f"EMERGENCY: {text} It is the second time in an hour, so the timers stand still. Find the cause.", True)
     state["reported"] = now
     silent, first = {}, "silent" not in state
     for thread in here:

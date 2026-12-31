@@ -10,7 +10,9 @@ This script starts `routines` when no thread has that name.
 
 Each run of a worker leaves a line in the digest (t3-note). If that line is missing 90 minutes after the time of the
 timer, `routines` gets one message to run it again. If the line is still missing 3 hours after that time, the orchestrator
-gets one, because silence must not hide a broken check. A one-time row of a worker
+gets one, because silence must not hide a broken check. Nobody else reads the member channels, so the message about the row
+`support-triage` starts with EMERGENCY and passes the inbox while Phillip is away. It comes once, until the row has a result
+again. A message about this script itself does the same, when it failed for half an hour. A one-time row of a worker
 goes away after its line is there. The orchestrator deletes its own one-time rows.
 """
 
@@ -32,7 +34,13 @@ PREFIX = "herdr-timer:"
 STATE_FILE = ORCHESTRATOR / "t3-timers.json"
 LATE, CATCH_UP = timedelta(minutes=15), timedelta(hours=12)
 NO_RESULT = timedelta(minutes=90)  # A run can wait for the turn before it.
+MEMBERS = "support-triage"  # The only reader of the member channels.
+RUNNING = timedelta(minutes=30)  # A run of it that started this short ago can still give the result.
+MOST_FAILURES = 6  # Runs of this script in a row, one each 5 minutes.
 MOST_TASKS = 24  # For one row. A row with more times is a mistake, or it needs an interval.
+
+
+ERRORS = (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError)
 
 
 def values(field, low, high):
@@ -232,8 +240,25 @@ def main():
         with STATE_FILE.with_suffix(".lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)  # The timer of systemd and a run by hand must not start two workers.
             update(me, check)
-    except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
+            if not check:
+                STATE_FILE.with_suffix(".failures").unlink(missing_ok=True)
+    except ERRORS as error:
+        if not check:
+            count_failure(me, error)
         sys.exit(f"t3-timers: {error}")
+
+
+def count_failure(me, error):
+    """Tell the orchestrator once when this script fails again and again. It cannot find a missing result then."""
+    path = STATE_FILE.with_suffix(".failures")
+    failures = int(path.read_text()) + 1 if path.is_file() else 1
+    if failures == MOST_FAILURES:
+        try:
+            t3("thread", "send", me, f"EMERGENCY: [T3 watch] t3-timers failed {failures} times in a row. A check that stops, also the "
+               f"one that reads the member channels, stays silent now. Start a worker that repairs it. The error: {error}")
+        except ERRORS:
+            return  # The next run tells it.
+    path.write_text(f"{failures}\n")
 
 
 def update(me, check):
@@ -271,15 +296,25 @@ def update(me, check):
         call(*[["scheduledTasks.runNow", {"id": task["id"]}] for task in late])
 
     def names(keys):
-        return ", ".join(f"{key.removeprefix(PREFIX).rpartition(':')[0]} ({broken[key][:16]})" for key in keys)
+        return ", ".join(f"{row_of(key)} ({broken[key][:16]})" for key in keys)
     if new:
         tell_routines([{"title": title, "threadId": thread} for title, thread in threads.items()],
                       f"[T3 watch] These timers left no result in the digest within 90 minutes: {names(new)}. "
                       "Do \"A timer left no result\" in routines.md.")
-    if again := [key for key, due in still.items() if key not in new and told.get(key) != due]:
+    runs = [local(task["lastRunAt"]) for task in tasks if row_of(task["id"]) == MEMBERS and task["lastRunAt"]]
+    waits = bool(late) or any(now - ran < RUNNING for ran in runs)  # For example after a night when the machine was off.
+    # This row has a task for each hour, so an outage has many of them. Only the first message is an emergency.
+    known = any(row_of(key) == MEMBERS for key in told)
+    urgent = [key for key in still if row_of(key) == MEMBERS and key not in new and not known]
+    skipped = urgent if waits else []
+    if urgent and not waits:
+        t3("thread", "send", me, f"EMERGENCY: [T3 watch] Nobody reads the member channels. {names(urgent)} left no result within 3 hours, "
+           "also after a second try. A member who asks for a person gets no answer. Start a worker now that does "
+           "~/.herdr/orchestrator/briefs/support-triage.md and finds out why the timer stopped.")
+    if again := [key for key, due in still.items() if key not in new and key not in urgent and told.get(key) != due]:
         t3("thread", "send", me, f"[T3 watch] These timers left no result within 3 hours, also after a second try: {names(again)}. "
            "Nobody does this check now. Find out why.")
-    state["reported"], state["told"] = broken, {key: due for key, due in still.items() if key not in new}
+    state["reported"], state["told"] = broken, {key: due for key, due in still.items() if key not in new and key not in skipped}
     save_state(state)  # A later error must not repeat the message.
     if save or delete:
         common = {"sendMode": "queue", "workspaceStrategy": {"type": "root"}, "runtimeMode": "full-access",
@@ -299,6 +334,10 @@ def update(me, check):
     for key in delete:
         state["watched"].pop(key, None)
     save_state(state)
+
+
+def row_of(key):
+    return key.removeprefix(PREFIX).rpartition(":")[0]
 
 
 def save_state(state):

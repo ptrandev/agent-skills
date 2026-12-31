@@ -257,7 +257,7 @@ def give_up(thread, error, state, me):
         text += " Its thread is settled, and t3-timers starts a new one now. The messages without an answer go to the new one."
         note(name, text)  # The old thread is gone, so no later run can tell it again.
     else:
-        text += " It is the second time in an hour, so the timers stand still. Find the cause."
+        text = f"EMERGENCY: {text} It is the second time in an hour, so the timers stand still. Find the cause."
     t3("thread", "send", me, text)
 
 

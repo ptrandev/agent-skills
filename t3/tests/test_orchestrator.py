@@ -274,6 +274,7 @@ class Orchestrator(ScratchHome):
         self.me({**routines, "threadId": "r2", "status": "failed"})
         (again,) = self.run_script(T3 / "bin/t3-orchestrator", "--watch") and self.t3_calls("settle", "send")
         self.assertIn("the second time in an hour", again[1])
+        self.assertTrue(again[1].startswith("EMERGENCY: "))  # The timers stand still, so it must pass the inbox.
 
     def test_ignores_own_and_user_threads(self):
         self.me({"threadId": "mine", "createdBy": "user", "status": "failed", "waitingForInput": True}, status="failed")

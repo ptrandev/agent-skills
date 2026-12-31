@@ -379,6 +379,7 @@ else:
         (call,) = self.run_it("--auto", exit_code=1)
         self.assertEqual(call[:2], ["send", "me"])
         self.assertIn("the second time in an hour", call[2])
+        self.assertTrue(call[2].startswith("EMERGENCY: "))
         self.assertEqual(self.run_it("--auto", exit_code=1), [])
 
     def test_a_failure_that_nobody_heard_is_told_again(self):
