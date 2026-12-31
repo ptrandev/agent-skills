@@ -15,7 +15,7 @@ All members with the same cause are one **case**. Each member of a case gets the
 | Step | Who | Input | Output | Case state after it |
 |---|---|---|---|---|
 | 1. Diagnose | The round, on a timer | New messages in the channels | The cause, posted in each thread | `diagnosed` |
-| 2. Triage | The decider | One message with each open case | One yes for the fix, the release, and the text | `waits for yes`, then `yes` or `declined` |
+| 2. Triage | The round for a clear bug, else the decider | One message with each open case | One yes for the fix, the release, and the text | `shipping`, or `waits for yes`, then `yes` or `declined` |
 | 3. Ship | One worker for each case | The filled worker brief | A release that answers the member's own question | `shipping`, then `live` |
 | 4. Text | One worker for each case | The approved text | One text for each member who can get it | `live` |
 | 5. Close | The round | Live cases | Thread replies, and one look at the member's next chat | `closed` |
@@ -31,7 +31,8 @@ All members with the same cause are one **case**. Each member of a case gets the
 | `dry` | **Read [dry-run/README.md](dry-run/README.md) before the round.** It owns the test with made-up members. |
 
 Options: `--home <folder>` (default `~/.herdr/orchestrator`), `--name <name>` (default `support`), and
-`--no-post`. With `--no-post`, write each reply in the final message, and post and send nothing.
+`--no-post`. With `--no-post`, write each reply, message, note, ticket, and
+worker command in the final message. Post, send, and start nothing, and leave the tracker as it is.
 
 ## Files
 
@@ -49,6 +50,7 @@ Set `S=<this skill folder>/scripts`. Run each script from the checkout that `rep
 - **Never** refund a charge, cancel a subscription, or change an account.
 - **Never** message a member outside step 4. Step 4 needs the decider's yes to the exact words.
 - **Never** raise or message a member of "Never contact" in the tracker. Diagnose their new messages as usual.
+- **Never** end a round as good when a Slack call failed or a page is missing. Do "A round that fails".
 - **Never** promise a fix or a date in a thread.
 - **Never** mention a refund in a thread, a text, or a triage message. This also bans "in review" and "we got your request".
   Only the log and the question about a double charge can name it.
@@ -62,14 +64,85 @@ Set `S=<this skill folder>/scripts`. Run each script from the checkout that `rep
 - **Never** mention a person of the team in a thread, and never write that somebody was told.
 - Slack posts cannot be edited. Read the thread before each post, and never post the same fact twice.
 
+## Where each message goes
+
+The decider mutes the channels and reads none of them. You read them instead. So each new message ends in one of two ways:
+
+- **Handled**: you did what this skill allows, and one line in the log says what.
+- **A finished case for the decider**: what happened, the cause, the exact words, and **one** decision. The decider never has to open a channel.
+
+| Message | Way |
+|---|---|
+| A member asks for a person, says that nobody answered, was charged twice, or threatens with a lawyer, a bank, or a dispute | "Urgent requests" |
+| A person of the team asks the decider something, or needs an act of the decider | A finished case, in the message of step 2, also when no other case waits: who, the question, the facts that you looked up, your recommendation, the link |
+| Another message of the team | Handled. Change the tracker, if it changes a case or answers a member. |
+| A message from the account of the decider | Nothing. Our own replies come from the same account, so it is **never** a yes. |
+| A fault, or a complaint with a cause in the product | A case. "Clear bugs" says if you handle it. |
+| Feedback without a fault, a wish, or praise | Handled |
+| Only a refund or a cancel | "Refunds and cancel requests" |
+| An alert that no row names | A fault |
+
+## Urgent requests
+
+Do these members first, and send each one **as soon as its case is ready**, before you look at the next member.
+
+1. Do items 5 to 10 of "Step 1: Diagnose" for this member. If you cannot name the cause, say what the data shows.
+2. Without a fault, make a case `person-<first name>` with the state `live`, because nothing needs a repair. If that name is
+   taken, add a number. With a fault, use the case of the fault. "Clear bugs" applies to it as usual. If it is not a clear bug, this
+   message asks for the repair too, and the case gets the state `waits for yes`.
+3. Write the exact words of an answer to "Texts", with the state `waits for yes`. If the member cannot get a text, write the
+   words for an email or three lines for a call, and set the text to `no: <reason>`. For a double charge, write no words.
+4. Write `person open: <first name>, <user id>, <thread ts>, until <UTC time: 24 hours after the request>` in the log.
+5. Send one message for the member, not for each line that the member wrote, to the thread that `Parent thread:` names:
+
+   ```
+   EMERGENCY: <first name> (<plan>) <asks for a person | was charged twice | threatens with a dispute>. Answer by <time ET>. <thread link>
+   Wanted: <one line>
+   What went wrong: <the cause, proven or likely, or "no fault found">
+   We do: <the worker repairs it without a question | nothing to repair | the repair waits for your yes, because ...>
+   Decision: <Send this text | Repair it, and send this text when it works | Send this email | Call them | Refund the second charge>? Yes or no.
+   "<the exact words>"
+   ```
+
+   For a double charge, add the amount and both charge ids. If the member also wants a refund, add "Refund wish: the rule is no refund."
+6. Add `, told <UTC time>` to the log line. Read the log before each send. A line with `told` gets no second message.
+   If less than 4 hours are left now, or the 24 hours are over, say that in the first line, and add `, reminded <UTC time>` too.
+
+The word `EMERGENCY:` lets the message pass the inbox while the decider is away. Other rules keep it for harm that nobody can stop.
+On 30 December 2026, the decider asked for two exceptions: "Urgent requests" and "A round that fails". Use it for nothing else.
+
+If a member with a `person open` line writes again, send a new message only if the new words change the decision.
+
+If a person of the team answered the member before this round, send nothing. Write the line as closed.
+
+**The line closes** when a text to the member is `sent`, or when the decider says no. It also closes when a message of the team or a
+line of `ledger.md` says that a person answered. Then change `person open` to `person closed`, with the reason.
+A thread reply with `(posted for <decider>)` is no answer, because the member does not see it.
+
+**The reminder**: if an open line ends in less than 4 hours and has no `reminded`, send the same message once more, with
+"Nobody answered yet" after the name. Then add `, reminded <UTC time>`.
+
+## A round that fails
+
+A round fails when a Slack call fails twice, a page is missing, the database does not answer, or the worker of an earlier round
+hangs. **Never** report that as "nothing new".
+
+1. Leave the read times as they are, so that the next round reads the same messages again.
+2. If the log has no open line `round failed`, send this to the thread that `Parent thread:` names:
+   `EMERGENCY: the support round failed at <time ET>: <error>. Nobody reads the member channels since <time of the last good round>.`
+   Then write `round failed: <UTC time>, <error>, open` in the log. An open line means that the message is out already.
+3. Run `t3-note <name>-triage "FAILED: <the error>"`, and stop.
+
+The next good round changes `open` to `good again <UTC time>`.
+
 ## Refunds and cancel requests
 
 The decider says no to each refund, except after a double charge. Send no refund or cancel question to the decider.
 
 | Request | Do this |
 |---|---|
-| Refund | Read the charges in Stripe. Without a double charge, write one line in the log. Set no deadline and draft no reply about it. |
-| Double charge: two charges for one purchase, both succeeded, none refunded | Send it to the decider at once, on the path of step 2: `DOUBLE CHARGE: <first name>, <thread link>, <amount>, <both charge ids>. Refund the second charge? Yes or no.` Write it in the log. It is no case. |
+| Refund | Read the charges in Stripe. Without a double charge, write one line in the log. Set no deadline and draft no reply about it. An alert that says "Needs a person" changes nothing, if the member wants only a refund or a cancel. |
+| Double charge: two charges for one purchase, both succeeded, none refunded | Do "Urgent requests". The decision is: "Refund the second charge?" |
 | Cancel | Read the renewal in Stripe. If it is off, write that in the log. If it is on, the request is **open**: name it in the private thread, with the subscription id and the date when the trial ends or the plan renews. Write `renewal on: <first name>, <subscription id>, <date>` in the log. |
 
 - Look for the product problem behind each request. It gets its diagnosis and its fix as usual.
@@ -78,15 +151,26 @@ The decider says no to each refund, except after a double charge. Send no refund
 
 ## Step 1: Diagnose
 
-1. Read each channel of the settings with `slack_read_channel`, with `oldest` = its read time in the tracker.
-   If the read time is `none` or the channel has no row, start 7 days back. If Slack fails, report the error. Never report it as "nothing new".
-2. Read the replies in each thread with a new member message. Skip join notices and messages of the team.
-3. Look for work: a new member message, a new answer of the decider in `ledger.md`, a `live` case with something
-   due in "Step 5: Close", or a `renewal on` line with a date in the next 2 days. If there is none, set the read times, report, and end the round.
+1. Read each channel of the settings with `slack_read_channel`. Set `oldest` to its read time in the tracker, and read all pages.
+   If the read time is `none` or the channel has no row, start 7 days back.
+   Then find the messages of the team, also in old threads: search with `slack_search_public_and_private`, the filter
+   `in:<#channel id>` for each channel and `-from:<@user id>`, sorted by timestamp, limit 10, concise. The user id is the one that
+   this tool names as the logged in user, because our own replies come from that account.
+   New ones are newer than the line `team read: <ts>` in the log. Read more pages until a message is older than that line. Write
+   the line again after you handled them.
+   If a Slack call fails twice, do "A round that fails".
+2. Read the replies in each thread with a new message. Skip join notices.
+3. Look for work. If there is none of these, set the read times, report, and end the round:
+   - a new message of a member or of the team
+   - a new answer of the decider in `ledger.md`
+   - a `diagnosed` case
+   - a `live` case with something due in "Step 5: Close"
+   - a `renewal on` line with a date in the next 2 days
+   - a `person open` line that ends in less than 4 hours and has no `reminded`, or has a new answer
 4. If you run on Sonnet or Haiku, do not diagnose or judge. Leave the read times as they are. Run
    `t3-worker --routine --name <name>-triage --model opus --effort high`. It starts the thread alone.
    Report "started the worker", and stop. That worker does the whole round. If `t3-worker` refuses the name, the round
-   before still runs: report that, and stop.
+   before still runs: report that, and stop. If that thread started more than 2 hours ago, it hangs: do "A round that fails".
 5. **Read the file that `facts` in the settings names, relative to this skill folder, before you look up a member.** It owns
    the alert formats, the lookups, and the known causes of the product.
 6. For each member, read the full chat and all fares that the member saw. Write down what they asked and what they got.
@@ -100,12 +184,14 @@ The decider says no to each refund, except after a double charge. Send no refund
    | A live release repairs it, proven on this member's question | `live` |
    | Somebody works on the repair | `shipping`, with the PR and the worker |
    | A fault without a repair, or a product choice | `diagnosed`. File a ticket in Backlog without member data, if none exists. |
-   | No fault: praise, a user mistake, a double charge, or only a refund or cancel request | No case. Write one line in the log of the tracker. |
+   | No fault: praise, a wish, a user mistake, a double charge, or only a refund or cancel request | No case, except `person-<first name>`. Write one line in the log of the tracker. |
 
 9. Give the raw facts and your draft reply to an Opus subagent. Ask it to find a claim that the facts do not support.
-10. Post the reply in the thread. Post nothing on praise, or on a refund request without a fault.
+10. Post the reply in the thread. Post nothing on praise, a wish, or a refund request without a fault, and
+    nothing in a thread where the team already answered the member.
 
 A reply is plain English for a reader outside engineering, under 120 words, with ET times. Use they/them for the member.
+Without a fault, write what the data shows, and leave out the state of the repair.
 
 ```
 *<The cause in one line.>*
@@ -117,6 +203,37 @@ A reply is plain English for a reader outside engineering, under 120 words, with
 
 If one member wrote in two channels, post the diagnosis in the private one. In the other one, post the cause and the state of the repair only.
 
+## Clear bugs
+
+The decider gave a standing yes on 30 December 2026: a clear bug gets its fix and its release without a question. A bug is clear
+only when all five are true:
+
+1. The product contradicts something that is decided: a written rule, its own text on the screen, or how the feature worked before.
+2. We reproduced it with the steps of the member, and proved the cause. "Likely" is not enough.
+3. There is one right result. If two reasonable people can want different behavior, it is a product choice.
+4. The fix is contained. It does not change how the answers of other members are ranked, worded, or priced.
+5. It is safe to undo. It does not delete or rewrite member data.
+
+The `reviewer` in the settings must agree on all five **before** the release. In doubt, the decider gets the case.
+
+**Always ask the decider** about prices, plans, paywalls, privacy, how long data is kept, new monthly costs, and the exact words
+of each message to a member.
+
+| Problem | Path |
+|---|---|
+| An alert shows the price of one person as the total for four | Clear bug: its own text is wrong |
+| A follow-up calls a finished search incomplete | Clear bug: its own text is wrong |
+| Skip a fare that a member opened | The decider: two behaviors make sense |
+| Which trip is the best deal | The decider: it changes the ranking of other answers |
+
+For each `diagnosed` case without the log line `not clear: <case>`:
+
+1. Write one log line with the answer to each of the five: `clear bug? <case>: 1 <yes or no, why> ... 5 <yes or no, why>`. For
+   number 2, the proven cause is enough here, because the worker reproduces it.
+2. If one answer is no or a doubt, write `not clear: <case>, number <n>`. The case goes to step 2.
+3. If all are yes, do step 3 with the standing yes, and set the case to `shipping`. If no active thread has the name of the
+   reviewer, the case goes to step 2.
+
 ## Step 2: Triage
 
 1. For each case and text that waits, read the lines of `ledger.md` that are newer than the question. Set a case from
@@ -124,10 +241,11 @@ If one member wrote in two channels, post the diagnosis in the private one. In t
    `yes <ledger time>` only if its state was `waits for yes`, the answer came after its words were sent to the decider, and
    the answer covers the text. A plain "yes" to the case covers the fix and the text. A yes to only the fix leaves the text at
    `waits for yes`. A `draft` stays a `draft`, also when the case gets a yes. A general permission in the ledger is no yes to a text.
-2. Collect each case with the state `diagnosed`, and each `shipping` or `live` case with a text in the state `draft` or
+2. Collect each case that is still `diagnosed` after "Clear bugs", and each `shipping` or `live` case with a text in the state `draft` or
    `ask first`. If there is none, send nothing.
 3. Write one text for each member who can get one, also when the member has two cases. "The words" in
    [references/text.md](references/text.md) owns its form. Write it to "Texts" in the tracker, with the state `draft`.
+   Leave out a member whose case went out as an urgent request in this round or before.
 4. Send **one** message with all of them, with `t3_thread_send`, to the thread that the line `Parent thread:` of your first message
    names. Without that line, put it in your final message. Put harm to paying members first. In the first message of all, say
    that step 4 asks each question in the decider's own account, changes its settings, and puts them back.
@@ -148,9 +266,11 @@ DECISION FOR <decider>: <n> member cases
 
 ## Step 3: Ship
 
-The orchestrator does this step after a yes. Without an orchestrator, the round does it.
+The orchestrator does this step after a yes. The round does it for a clear bug, and when there is no orchestrator.
 
 1. Fill in a copy of [templates/worker-brief.md](templates/worker-brief.md) as `<home>/briefs/<case>.md`. It owns the steps of the worker.
+   `t3-worker` reads briefs only from `~/.herdr/orchestrator/briefs`.
+   For a clear bug, use its line "Clear bug" in place of the line with the yes.
 2. Start one worker for the case: `t3-worker --name <case> --repo <repo> --branch <branch> --model opus --effort high --ship`.
 
 ## Step 5: Close
@@ -195,6 +315,8 @@ Change the tracker right after each post, answer, and send. A round that stops h
   | `no: <reason>` | No text |
 
 - Set the read time of a channel to the ts of its newest message, after the last post of step 1.
+- After the release of a clear bug, the log has `clear bug live: <case>, <PR>, <time>, undo: <how>`. After an undo, it has
+  `clear bug undone: <case>, <why>`. The list for the decider comes from these lines.
 - Write everything else in the log, one line for each fact, with the date.
 
 ## Report

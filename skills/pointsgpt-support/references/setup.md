@@ -36,6 +36,7 @@ in place of `templates/settings.json`.
 |---|---|
 | `product` | The name in texts and in the timer |
 | `decider` | The person who says yes to a fix and to a text |
+| `reviewer` | The thread that must agree that a bug is clear |
 | `channels` | Slack id, name, and `kind`: `alerts` (a bot found a complaint in the chat) or `feedback` (a member wrote a note). `private` decides what a reply can hold. |
 | `schedule` | When a round starts, in local time of the machine: one minute, the hours, `* *`, and the days of the week. Example: `41 8-18 * * 1-5`. `setup` refuses anything else, because one row that `t3-timers` cannot read stops all timers. |
 | `worker` | The T3 thread that gets the timer. `routines` always exists. |

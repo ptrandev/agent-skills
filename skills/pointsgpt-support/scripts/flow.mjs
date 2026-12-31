@@ -14,7 +14,7 @@ const LIVE = join(homedir(), ".herdr/orchestrator");
 const HEAD = "| name | when | repeat | to | prompt |";
 const LOGINS = { team: ".claude-team", ultra: ".claude-work" };
 const MARK = "`flow.mjs setup` writes this file";
-const TEXTS = ["product", "decider", "schedule", "worker", "repo", "linearTeam", "facts", "textPage", "textHours"];
+const TEXTS = ["product", "decider", "reviewer", "schedule", "worker", "repo", "linearTeam", "facts", "textPage", "textHours"];
 
 const [mode, ...rest] = process.argv.slice(2);
 const options = { home: LIVE, name: "support", settings: join(SKILL, "templates/settings.json") };

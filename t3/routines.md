@@ -27,7 +27,7 @@ most six lines. Send every other question or finding to the worker that owns it.
 **While Phillip is away, your message waits in the inbox of the orchestrator until he writes.** Do not wait for an answer.
 Only a message that starts with `EMERGENCY:` wakes the orchestrator. Use it only when the harm happens now, and no
 worker, no overwatch, and no rollback stops it. Say what is harmed, since when, and what you tried. A failed check, a
-question, a deadline, and a yes that is missing are no emergency.
+question, a deadline, and a yes that is missing are no emergency. The skill `pointsgpt-support` names its own two exceptions.
 
 ## Inbox
 

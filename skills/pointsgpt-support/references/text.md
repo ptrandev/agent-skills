@@ -28,7 +28,7 @@ If `text` says `sending`, go to "Send" now. Otherwise do all checks right before
 | The state of the text is `yes <ledger time>`, that line of `ledger.md` is a yes to this member's text, and the words in "Texts" are the ones that the decider saw | Set it back to `waits for yes`, and ask |
 | The member is not in "Never contact" | `no: never contact` |
 | No other case of the member has the state `with <this case>` and is not `live` | Wait until both cases are `live`. If the decider declined the other case, set its text to `no: declined`. If the words of this text name both problems, set it back to `draft`. |
-| The case is `live`, and the member's own question gives a good answer in the live chat now | No text: `no: not better`. Tell the decider why. |
+| The case is `live`, and the member's own question gives a good answer in the live chat now. A case `person-<first name>` needs this only when the words name a question. | No text: `no: not better`. Tell the decider why. |
 | The member has a phone number | `no: no phone` |
 | The date on which the member agreed to texts is on record | `no: no consent` |
 | The member did not stop texts | `no: stopped` |
@@ -76,7 +76,8 @@ set it to `ask first: the send is not clear`.
 ## Members without a text
 
 A member without a phone, without consent, or with stopped texts gets **no** message on another path. The decider did not
-choose one yet. Reply in the thread, set `text` to `no: <reason>`, and close the case as usual. The reason keeps the
+choose one yet. The exception is an urgent request: its message asks for an email or a call, and the orchestrator starts a worker
+for it after the yes. For the others, reply in the thread, set `text` to `no: <reason>`, and close the case as usual. The reason keeps the
 member in the tracker for a later choice.
 
 ## Report
