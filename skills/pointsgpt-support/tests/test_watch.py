@@ -127,6 +127,19 @@ class Watch(unittest.TestCase):
         self.assertIn("Cora", older)
         self.assertEqual([item["user"] for item in self.state()["open"]], [ADA])
 
+    def test_a_failed_first_list_comes_again(self):
+        (self.home / "demo-watch.json").unlink()
+        self.ask("Talk to a person FAIL-THIS-SEND", age=60)
+        self.ask("Talk to a person", age=3 * 24 * 60, user=BEN, label="Ben (pro)")
+        self.assertEqual(self.watch("run", code=1), [])
+        self.assertFalse((self.home / "demo-watch.json").exists())
+        self.rows["asked"][0]["words"] = "Talk to a person"
+        texts = self.watch("run")
+        self.assertEqual(len(texts), 1)
+        self.assertIn("Ada", texts[0])
+        self.assertIn("Ben", texts[0])
+        self.assertEqual(self.watch("run"), [])
+
     def test_the_first_run_sends_no_reminder_beside_its_list(self):
         (self.home / "demo-watch.json").unlink()
         self.ask("How do I get a refund? Nobody called me", age=21 * 60)  # The reminder time was an hour ago.

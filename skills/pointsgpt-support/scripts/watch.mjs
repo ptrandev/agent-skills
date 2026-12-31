@@ -171,7 +171,8 @@ function nextReminder(item) {
 async function run() {
   const first = !existsSync(files.state);
   const state = read(files.state, { good: null, started: now.toISOString(), seen: {}, open: [], guard: null });
-  const save = () => write(files.state, state);
+  let listed = !first;  // Until the first list is out, no state stays. So a failed first run starts again from zero.
+  const save = () => listed && write(files.state, state);
   const { asked, answers, reactions = [] } = await rows(state);
 
   // 1. New messages. All new ones of one member make one message to the phone.
@@ -292,6 +293,8 @@ async function run() {
       ...list("Open from the last 24 hours, with a reminder:", state.open),
       ...list("No reminder follows for these of the last 7 days. They got no text and no email of ours:", old)].join("\n"));
     state.channel = sent.channel;
+    listed = true;
+    save();
   } else if (state.guard && now >= new Date(state.guard.at)) {
     await send(`✅ *The check works again.* It read everything since ${when(state.good)}.`);
     state.guard = null;
