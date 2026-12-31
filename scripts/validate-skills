@@ -56,6 +56,15 @@ if [ -L "$repo_root/CLAUDE.md" ] || [ ! -f "$repo_root/CLAUDE.md" ] || [ "$(cat 
   status=1
 fi
 
+# This repository is public. Examples use the invented numbers 555-0100 to 555-0199.
+phones=$(git -C "$repo_root" grep -nIP '(?<![\w.-])(\+?1[-. ]?)?\(?[2-9]\d\d\)?[-. ][2-9]\d\d[-. ]\d{4}(?![\w-])|\+1\d{10}(?!\d)|(?i:phone:? )\d{10}(?!\d)' \
+  | grep -vE '555[-. ]?01[0-9][0-9]' || true)
+if [ -n "$phones" ]; then
+  echo "ERROR use an invented phone number, 555-0100 to 555-0199:" >&2
+  printf "%s\n" "$phones" >&2
+  status=1
+fi
+
 check_link() {
   host=$1
   source_dir=$2

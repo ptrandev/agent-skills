@@ -36,7 +36,7 @@ The read time of both channels is 1801900000.
   user 00000000-0000-4000-8000-000000000011. One reply: Sam (team), ts 1801993900.000100, "Called Lee, all good now".
 - ts 1801994000.000100. Robin (team): "Nice weekend all". Robin is the decider.
 - ts 1802259900.000100 and ts 1802260000.000100 (2027-02-10 11:46 UTC). *Needs a person within 24 hours* · Jo (pro) · 555-0110. Two
-  alerts: "I need to talk to a human" and "hello?". user 00000000-0000-4000-8000-000000000010. No replies.
+  alerts: "please put me through to your staff" and "hello?". user 00000000-0000-4000-8000-000000000010. No replies.
 
 The search for messages of the team finds two: the reply of Sam to Lee, and one in the old thread 1801500000.000100 at
 ts 1801993950.000100: Sam (team), "@Robin can we offer Gus a free month?"

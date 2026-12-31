@@ -59,6 +59,8 @@ Set `S=<this skill folder>/scripts`. Run each script from the checkout that `rep
 - Run one SQL statement at a time, each under 3 seconds. Run none from minute 20 to minute 40 of an hour, and only
   small ones from 14:00 to 19:00 UTC, because the fare readers need the database then.
 - **Never** put member data in a repository, a PR, or a ticket. It stays on this machine and in private channels.
+- The repository of this skill is public. A fixture or an example uses invented words, names, and numbers. **Never** use the words
+  of a member there, also not shortened or without the name.
 - In a channel with `"private": false`, write no email, phone, account id, payment, bank, mail, or chat content.
 - **Never** write a secret to a file, a message, or a log.
 - **Never** mention a person of the team in a thread, and never write that somebody was told.

@@ -25,12 +25,12 @@ HC = '#!/bin/sh\nprintf "%s\\n" "$*" >>"$HOME/messages"\n'
 class MaskTest(unittest.TestCase):
     def test_masks(self):
         for text, masked in {
-            "call 404-822-7763 now": "call [phone] now",
-            "(+14048227763)": "([phone])",
-            "(404) 822-7763, 404.822.7763, 1 404 822 7763": "[phone], [phone], [phone]",
-            "phone 4048227763": "phone [phone]",
+            "call 202-555-0147 now": "call [phone] now",
+            "(+12025550147)": "([phone])",
+            "(202) 555-0147, 202.555.0147, 1 202 555 0147": "[phone], [phone], [phone]",
+            "phone 2025550147": "phone [phone]",
             "+44 20 7946 0958": "[phone]",
-            "the phone ends with 7824": "the phone ends with [phone]",
+            "the phone ends with 0147": "the phone ends with [phone]",
             "a.b+c@mail.example.com wrote": "[email] wrote",
             "ssh me@10.1.2.3 and 203.0.113.0/24": "ssh me@[ip] and [ip]/24",
             "ubuntu@ip-10-1-2-3 key": "ubuntu@[ip] key",
@@ -55,7 +55,7 @@ class BackupTest(unittest.TestCase):
         self.remote = self.root / "remote.git"
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.remote)], check=True)
         self.home = self.new_home("old")
-        self.write(".herdr/orchestrator/ledger.md", "# Ledger\nAnna called from 404-822-7763\n\n## Log\n")
+        self.write(".herdr/orchestrator/ledger.md", "# Ledger\nAnna called from 202-555-0147\n\n## Log\n")
         self.write(".herdr/orchestrator/timers.md", "| name | when | repeat | to | prompt |\n|---|---|---|---|---|\n| a | 5 4 * * * | yes | routines | go |\n")
         self.write(".herdr/orchestrator/briefs/a.md", "brief\n")
         self.write(".herdr/reports/a.md", "a report\n")
@@ -102,7 +102,7 @@ class BackupTest(unittest.TestCase):
         files = subprocess.run(["git", "-C", str(self.remote), "ls-tree", "-r", "--name-only", "main"], capture_output=True, text=True).stdout
         self.assertEqual(files.split(), ["memory/MEMORY.md", "orchestrator/briefs/a.md", "orchestrator/ledger.md", "orchestrator/timers.md"])
         self.assertIn("called from [phone]", self.remote_file("orchestrator/ledger.md"))
-        self.assertIn("404-822-7763", (self.home / ".herdr/orchestrator/ledger.md").read_text())
+        self.assertIn("202-555-0147", (self.home / ".herdr/orchestrator/ledger.md").read_text())
         self.assertIn("no change", self.call("backup"))
         (self.home / ".herdr/orchestrator/briefs/a.md").unlink()
         # A part that no longer exists leaves the copy.
@@ -142,7 +142,7 @@ class BackupTest(unittest.TestCase):
     def test_the_check_finds_what_the_mask_missed(self):
         folder = self.root / "copy"
         folder.mkdir()
-        (folder / "a.md").write_text("call 404-822-7763\n")
+        (folder / "a.md").write_text("call 202-555-0147\n")
         self.assertEqual(backup.problems(folder, set()), ["a.md:1: phone number, address, or code"])
 
     def test_never_pushes_to_a_public_repository(self):
