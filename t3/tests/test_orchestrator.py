@@ -418,8 +418,20 @@ class Orchestrator(ScratchHome):
         self.write(self.folder / "t3-takeover.json", '{"waits": {"w2": "w2-1"}}')  # It waits for a reset, as it must.
         self.me({"threadId": "w1", "status": "failed"}, {"threadId": "w2", "status": "failed"})
         (call,) = self.watch()
-        self.assertIn("A full login stopped the worker w1 (w1) more than 30 minutes ago", call[1])
+        self.assertIn("The worker w1 (w1) was stopped by a full login more than 30 minutes ago", call[1])
         self.assertEqual(self.watch(), [])
+
+    def test_a_routines_that_nobody_moves_is_replaced(self):
+        """30 Dec 2026, 23:21Z to 00:46Z: each timer was one more stop, so the last stop was never 30 minutes old."""
+        for number, minutes in enumerate((40, 20, 5)):
+            self.run_of("r", number, "failed", "claude_team", reset=200, minutes=minutes)
+        self.me({"threadId": "r", "title": "routines", "createdBy": "user", "status": "failed"})
+        self.t3_calls()
+        self.run_script(T3 / "bin/t3-orchestrator", "--watch")
+        settle, call = self.t3_calls("settle", "send")
+        self.assertEqual((settle, call[0]), (["r"], "me"))
+        self.assertIn("t3-takeover did not move it", call[1])
+        self.assertIn("t3-timers starts a new one", call[1])
 
     def test_no_paid_credits(self):
         """At a full ChatGPT plan, the move does not wait for a handoff or for the end of the turn."""

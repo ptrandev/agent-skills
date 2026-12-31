@@ -107,17 +107,21 @@ def report_workers(me, state, dry):
         waits, stop = thread["waitingForInput"], thread.get("stop")
         if not ours(thread) or (not waits and not stop and thread["status"] not in FAILED):
             continue
-        if stop and (thread["status"] in BUSY or thread["threadId"] in moves.get("waits", {}) or time.time() - stop["at"] < LIMIT_WAIT):
+        if stop and (thread["status"] in BUSY or thread["threadId"] in moves.get("waits", {})
+                     # Each new message to `routines` is one more stop, so only the first one tells how long it stands still.
+                     or time.time() - stop.get("since", stop["at"]) < LIMIT_WAIT):
             continue  # A full login is no fault of the worker. t3-takeover moves it, or it waits for the reset.
-        key = f"{thread['threadId']} {thread['latestRunId']} {'waits' if waits else 'limit' if stop else thread['status']}"
+        run = stop["runs"][0] if stop and not waits else thread["latestRunId"]
+        key = f"{thread['threadId']} {run} {'waits' if waits else 'limit' if stop else thread['status']}"
         now.append(key)
         if key in known:
             continue
-        if stop and not waits:
-            tell(f"[T3 watch] A full login stopped the worker {thread['title']} ({thread['threadId']}) more than 30 minutes ago, and "
-                 "t3-takeover did not move it. Run `t3-takeover --auto` and repair its error.", thread["threadId"] in routines)
+        stopped = "was stopped by a full login more than 30 minutes ago, and t3-takeover did not move it. Run `t3-takeover --auto` " \
+            "and repair its error"
+        if stop and not waits and thread["threadId"] not in routines:
+            tell(f"[T3 watch] The worker {thread['title']} ({thread['threadId']}) {stopped}.", False)
             continue
-        what = "waits for an answer" if waits else f"has the status {thread['status']}"
+        what = "waits for an answer" if waits else stopped if stop else f"has the status {thread['status']}"
         text = f"[T3 watch] The worker {thread['title']} ({thread['threadId']}) {what}."
         if thread["threadId"] not in routines:
             part = "A worker waits for an answer" if waits else "A worker failed"

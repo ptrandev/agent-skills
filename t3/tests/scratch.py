@@ -104,7 +104,7 @@ class ScratchHome(unittest.TestCase):
         path = self.home / "rpc"
         calls = [json.loads(line)[0][1] for line in path.read_text().splitlines()] if path.exists() else []
         path.unlink(missing_ok=True)
-        return [(call["type"], call["runId"]) for call in calls]
+        return [(call["type"], call.get("runId", call["threadId"])) for call in calls]
 
     def stub_t3(self):
         self.write(self.stubs / "t3", T3_STUB, 0o755)

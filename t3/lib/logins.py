@@ -144,8 +144,8 @@ def runs_of(db, thread):
 
 
 def stop_of(db, thread, fresh, state):
-    """What a limit stopped in this thread and nothing continued, or None: {runs, login, reset, at}. The login and the reset
-    are None when t3-takeover ended the runs itself.
+    """What a limit stopped in this thread and nothing continued, or None: {runs, login, reset, at, since}. `since` is the
+    first stop, and `at` is the last one. The login and the reset are None when t3-takeover ended the runs itself.
 
     `fresh`: each message of this thread has its own session, so a later run does not continue an older one.
     """
@@ -163,10 +163,10 @@ def stop_of(db, thread, fresh, state):
     _, run, failure = next((item for item in reversed(found) if item[2].get("class") == "usage_limit"), found[-1])
     names = {instance: name for name, instance in INSTANCES.items()}
     ends = [item[1]["completedAt"] for item in found if item[1].get("completedAt")]
-    at = seconds(max(ends)) if ends else time.time()
+    at, since = (seconds(max(ends)), seconds(min(ends))) if ends else (time.time(), time.time())
     reset = seconds(failure["resetAt"]) if failure.get("resetAt") else at + NO_RESET
     return {"runs": [key for key, *_ in found], "login": names.get(run["providerInstanceId"]) if failure else None,
-            "reset": reset if failure else None, "at": at}
+            "reset": reset if failure else None, "at": at, "since": since}
 
 
 def is_over(stop, wait=0):
@@ -213,9 +213,8 @@ def quoted(messages):
             f"\n\n--- From {message['from']}, {message['at'][:16]}Z:\n{message['text']}" for message in messages)
 
 
-def command(kind, thread, run, **more):
-    call(["orchestration.dispatchCommand", {"type": kind, "commandId": f"herdr:{uuid.uuid4()}", "threadId": thread,
-                                            "runId": run, **more}])
+def command(kind, thread, **more):
+    call(["orchestration.dispatchCommand", {"type": kind, "commandId": f"herdr:{uuid.uuid4()}", "threadId": thread, **more}])
 
 
 def end_runs(thread, reason, record):
@@ -227,12 +226,12 @@ def end_runs(thread, reason, record):
         waiting = [key for key, run, *_ in runs_of(db, thread) if run["status"] == "queued"]
     for key in waiting:
         record(key)
-        command("queued-run.cancel", thread, key)
+        command("queued-run.cancel", thread, runId=key)
     now = show(thread)
     if now["status"] not in BUSY or not now.get("activeRunId"):
         return
     record(now["activeRunId"])
-    command("run.interrupt", thread, now["activeRunId"], reason=reason)
+    command("run.interrupt", thread, runId=now["activeRunId"], reason=reason)
     for _ in range(20):
         time.sleep(1)
         if show(thread)["status"] not in BUSY:

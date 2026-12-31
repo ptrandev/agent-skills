@@ -70,6 +70,9 @@ elif args[1] == "configure" and args[-1] == "--json":
 elif args[0] == "auth":
     print("token")
 else:
+    ended = (home / "rpc").exists() and "thread.stop" in (home / "rpc").read_text()
+    if args[1] == "configure" and (home / "t3-background").exists() and not ended:
+        sys.exit("The current session is still running background agents or commands, and this change would end them.")
     fails = home / "t3-fails"
     if fails.exists() and args[1] in fails.read_text().split():
         sys.exit("T3 Code is not running")
@@ -314,6 +317,94 @@ else:
         text = self.texts(self.run_it("far", "--to", "chatgpt", "--reason", "team is full", "--interrupt", "--parent", "me",
                                       "--parent-environment", "desk"))[0]
         self.assertIn("Parent thread: me. Report with t3_thread_send to that thread, and pass environmentId desk", text)
+
+    def test_a_background_task_does_not_hold_a_stopped_worker(self):
+        """30 Dec 2026, 22:36Z to 00:47Z: a background task of `routines` held the move, so 13 messages got no answer."""
+        (self.home / "t3-background").touch()
+        idle = {"status": "completed"}
+        self.usage(ROOM, FULL, ROOM)
+        self.workers(("routines", "team", idle))
+        for _ in range(4):  # It leaves early. The task can still end by itself, so that is no failure.
+            self.assertEqual(self.run_it("--auto"), [])
+            self.assertIn("routines moves later: a background task still runs", self.output)
+        self.stop("routines", "team", "[Timer a] Do it.", session="s1")
+        self.stop("routines", "team", "[Timer b] Do it.", session="s2")
+        self.workers(("routines", "team", {"status": "failed"}))
+        calls = self.run_it("--auto")
+        self.assertEqual(self.rpc_calls(), [("thread.stop", "routines")])
+        self.assertEqual(self.targets(calls), {"routines": "claudeAgent"})
+        self.assertEqual([text[:9] for text in self.texts(calls)], ["[Timer a]", "[Timer b]"])
+        self.workers(("routines", "ultra", idle))
+        self.assertEqual(self.run_it("--auto"), [])
+
+    def test_a_worker_with_room_keeps_its_background_task(self):
+        (self.home / "t3-background").touch()
+        self.workers(("fix", "team", {"status": "completed"}))
+        self.run_it("fix", "--to", "ultra", exit_code=1)
+        self.assertEqual(self.rpc_calls(), [])
+        self.assertEqual(self.targets(self.run_it("fix", "--to", "ultra", "--interrupt")), {"fix": "claudeAgent"})
+        self.assertEqual(self.rpc_calls(), [("thread.stop", "fix")])
+
+    def test_the_third_failure_reaches_the_orchestrator(self):
+        self.workers(("fix", "team", {}), ("routines", "team", {}))
+        self.write(self.home / "t3-fails", "configure")
+        self.assertEqual([self.run_it("--auto", exit_code=1) for _ in range(2)], [[], []])
+        calls = self.run_it("--auto", exit_code=1)
+        told = {("routines" if "worker routines" in call[2] else "fix"): call for call in calls if call[0] == "send"}
+        self.assertEqual({name: call[1] for name, call in told.items()}, {"routines": "me", "fix": "me"})
+        self.assertIn("could not move the worker fix (fix) from team to chatgpt, 3 times in a row. The error: ", told["fix"][2])
+        self.assertIn("T3 Code is not running", told["fix"][2])
+        self.assertIn("t3-timers starts a new one now", told["routines"][2])
+        self.assertEqual([call for call in calls if call[0] == "settle"], [["settle", "routines"]])
+        self.assertEqual(self.rpc_calls(), [("thread.stop", "routines")])
+
+        # The new thread gets what the old one did not answer. The orchestrator hears nothing more.
+        (self.home / "t3-fails").unlink()
+        self.workers(("new", "chatgpt", {"status": "completed", "title": "routines"}))
+        (call,) = self.run_it("--auto")
+        self.assertEqual(call[:3], ["send", "new", "--fresh"])
+        self.assertIn("text 2", call[3])
+        self.assertEqual(self.run_it("--auto"), [])
+
+    def test_a_second_broken_routines_is_not_replaced(self):
+        self.state(carried=[], replaced=time.time() - 600)
+        self.workers(("routines", "team", {}))
+        self.write(self.home / "t3-fails", "configure")
+        for _ in range(2):
+            self.run_it("--auto", exit_code=1)
+        (call,) = self.run_it("--auto", exit_code=1)
+        self.assertEqual(call[:2], ["send", "me"])
+        self.assertIn("the second time in an hour", call[2])
+        self.assertEqual(self.run_it("--auto", exit_code=1), [])
+
+    def test_a_failure_that_nobody_heard_is_told_again(self):
+        self.workers(("routines", "team", {}))
+        self.write(self.home / "t3-fails", "configure settle")
+        for _ in range(3):
+            self.assertEqual(self.run_it("--auto", exit_code=1), [])
+        self.write(self.home / "t3-fails", "configure")
+        self.assertEqual([call[0] for call in self.run_it("--auto", exit_code=1)], ["settle", "send"])
+
+    def test_phillip_moved_it_by_hand(self):
+        """31 Dec 2026, 00:47Z: `routines` was on ultra, but its old stops on team counted as a stop of ultra."""
+        self.usage(ROOM, FULL, ROOM)
+        self.stop("routines", "team", "[Timer a] Do it.", session="s1")
+        self.stop("fix", "team", "Do this.")
+        idle = {"status": "completed"}
+        self.workers(("routines", "ultra", idle), ("fix", "ultra", idle))
+        (call,) = self.run_it("--auto")  # `fix` keeps its conversation. Phillip's next message continues it.
+        self.assertEqual(call[:3], ["send", "routines", "--fresh"])
+        self.assertTrue(call[3].startswith("[Timer a] Do it."))
+        self.assertEqual(self.run_it("--auto"), [])
+
+    def test_by_hand_to_another_login_than_the_open_move(self):
+        self.usage(ROOM, FULL, ROOM)
+        self.state(carried=[], moving={"fix": {"source": "team", "target": "chatgpt", "reason": "team is full", "runs": ["fix-1"],
+                                               "model": "gpt-6.3-astra", "effort": "medium"}})
+        self.workers(("fix", "team", {}))
+        calls = self.run_it("fix", "--to", "ultra")
+        self.assertEqual(self.targets(calls), {"fix": "claudeAgent"})
+        self.assertIn("text 1", self.texts(calls)[0])
 
     def test_by_hand(self):
         self.usage(ROOM, ROOM, FULL)

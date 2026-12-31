@@ -81,7 +81,7 @@ A timer runs `t3-takeover --auto` for the workers and `t3-orchestrator --watch` 
 
 | When | What happens |
 |---|---|
-| A limit stopped a worker | It moves to the first login with room, also when the reset is near. Its unanswered messages go along. |
+| A limit stopped a worker | It moves to the first login with room, also when the reset is near. Its unanswered messages go along. The script ends its background tasks first, because T3 Code refuses the move until then. |
 | A limit stopped a worker that needs Claude Ultra | It waits for the reset. The digest says until when. |
 | A login is over its limit for new work | The workers that `timers.md` names leave it before they stop, because each of their runs is a fresh session. Other workers stay until a limit stops them. |
 | A better login has clear room again | Each worker that was quiet for five minutes writes its handoff, then moves. A worker in a turn or with a background task waits. |
@@ -92,14 +92,19 @@ A timer runs `t3-takeover --auto` for the workers and `t3-orchestrator --watch` 
 
 - A move keeps the thread, its name, and its folder. It starts a new session, because the conversation of one organization
   must not go to another.
+- If the move of a worker fails three times in a row, the orchestrator gets one `[T3 watch]` message with the error. If the
+  worker is `routines`, its thread is also settled. `t3-timers` starts a new one, and the messages without an answer go to it.
 - A stop at a limit is not a fault, so the watch sends nothing about it. If `t3-takeover` did not move the worker within 30
-  minutes, `routines` gets one message.
+  minutes of the first stop, `routines` gets one message. For `routines` itself, the orchestrator gets it, and the thread is
+  replaced, at most once in an hour.
+- If you move `routines` to another login by hand, the next run of the timer sends the messages again that it did not answer.
 - T3 Code continues a stopped thread after the reset. If it does not do so within 10 minutes, the scripts do it.
 - `t3-takeover` also moves the workers on the laptop. The desktop decides, and the laptop does the move.
 - If a script cannot read a limit, it does not count that login as full.
 
 To see the next action without a change, run `t3-takeover --dry-run` or `t3-orchestrator --dry-run`. To move by hand, run
-`t3-takeover <name> --to ultra` or `t3-orchestrator --to ultra`. If a better login has clear room, the timer moves it back later.
+`t3-takeover <name> --to ultra` or `t3-orchestrator --to ultra`. A background task of the worker holds the move. To end the
+task, add `--interrupt` to `t3-takeover`. If a better login has clear room, the timer moves it back later.
 
 The watch also reports each worker once that waits for an answer, failed for another reason, or ended without a report. The
 worker `routines` gets these reports. The watch ignores threads that you started by hand.
