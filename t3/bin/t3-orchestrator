@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path.home() / ".t3/setup"))
 from inbox import phillip_is_away  # noqa: E402
 from logins import (BUSY, INSTANCES, ORDER, RESUME, STATE_FILE as TAKEOVER_FILE, Room, end_runs, is_over,  # noqa: E402
                     load as takeover_state, login_of, messages_of, quoted, replace_routines, with_stops)
-from threads import (ORCHESTRATOR, ROUTINES, THREAD_FILE, active, active_on, by_agent, projects,  # noqa: E402
+from threads import (ORCHESTRATOR, ROUTINES, THREAD_FILE, active, active_on, by_agent, note, projects,  # noqa: E402
                      report_dead_starts, show, t3, tell_routines, wrote_since_its_run)
 
 MODELS = {"team": ("claude-opus-5-6", "effort"), "ultra": ("claude-opus-5-6", "effort"), "chatgpt": ("gpt-6.2-sol", "reasoningEffort")}
@@ -94,14 +94,25 @@ def report_workers(me, state, dry):
     def ours(thread):
         return thread["threadId"] != me and (by_agent(thread) or thread["threadId"] in routines)
 
-    def tell(text, orchestrator):
+    def tell(text, orchestrator, key=None):
+        """Return True when the message went out. T3 Code can refuse one, for example while `routines` waits for a background
+        task. The next run sends it again, and the rest of this run goes on."""
         print(text)
         if dry:
-            return
-        if orchestrator:
-            t3("thread", "send", me, text)
-        else:
-            tell_routines(here, text)
+            return True
+        try:
+            if orchestrator:
+                t3("thread", "send", me, text)
+            else:
+                tell_routines(here, text)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"t3-orchestrator: this message waits for the next run: {error} {getattr(error, 'stderr', '') or ''}".strip(), file=sys.stderr)
+            return False
+        if key:
+            now.append(key)
+            state["reported"] = [*known, *now]
+            save(state)  # A later error must not repeat the message.
+        return True
 
     for thread in [*here, *active_on("laptop")]:
         waits, stop = thread["waitingForInput"], thread.get("stop")
@@ -113,19 +124,19 @@ def report_workers(me, state, dry):
             continue  # A full login is no fault of the worker. t3-takeover moves it, or it waits for the reset.
         run = stop["runs"][0] if stop and not waits else thread["latestRunId"]
         key = f"{thread['threadId']} {run} {'waits' if waits else 'limit' if stop else thread['status']}"
-        now.append(key)
         if key in known:
+            now.append(key)
             continue
         stopped = "was stopped by a full login more than 30 minutes ago, and t3-takeover did not move it. Run `t3-takeover --auto` " \
             "and repair its error"
         if stop and not waits and thread["threadId"] not in routines:
-            tell(f"[T3 watch] The worker {thread['title']} ({thread['threadId']}) {stopped}.", False)
+            tell(f"[T3 watch] The worker {thread['title']} ({thread['threadId']}) {stopped}.", False, key)
             continue
         what = "waits for an answer" if waits else stopped if stop else f"has the status {thread['status']}"
         text = f"[T3 watch] The worker {thread['title']} ({thread['threadId']}) {what}."
         if thread["threadId"] not in routines:
             part = "A worker waits for an answer" if waits else "A worker failed"
-            tell(f'{text} Do "{part}" in routines.md.', False)
+            tell(f'{text} Do "{part}" in routines.md.', False, key)
         elif dry:
             print(f"{text} Its thread would be settled now, but at most once in an hour.")
         else:
@@ -133,10 +144,12 @@ def report_workers(me, state, dry):
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 replaced = replace_routines(thread, takeover_state())
             if replaced:
-                tell(f"{text} Its thread is settled, and t3-timers starts a new one within 5 minutes. The messages that a full login "
-                     "stopped go to the new one. What it did at that moment is possibly not finished: read its last messages.", True)
+                text += " Its thread is settled, and t3-timers starts a new one within 5 minutes. The messages that a full login " \
+                    "stopped go to the new one. What it did at that moment is possibly not finished: read its last messages."
+                if not tell(text, True, key):
+                    note(ROUTINES, text)  # The old thread is gone, so no later run can tell it again.
             else:
-                tell(f"EMERGENCY: {text} It is the second time in an hour, so the timers stand still. Find the cause.", True)
+                tell(f"EMERGENCY: {text} It is the second time in an hour, so the timers stand still. Find the cause.", True, key)
     state["reported"] = now
     silent, first = {}, "silent" not in state
     for thread in here:
@@ -147,9 +160,9 @@ def report_workers(me, state, dry):
             silent[thread["threadId"]] = thread["latestRunId"]
     new = [f"{thread['title']} ({thread['threadId']})" for thread in here if thread["threadId"] in silent
            and state.get("silent", {}).get(thread["threadId"]) != silent[thread["threadId"]]]
-    if new and not first:
-        tell(f"[T3 watch] These workers ended a turn without a report: {', '.join(new)}. "
-             "Do \"A worker ended without a report\" in routines.md.", False)
+    if new and not first and not tell(f"[T3 watch] These workers ended a turn without a report: {', '.join(new)}. "
+                                      "Do \"A worker ended without a report\" in routines.md.", False):
+        silent = {thread: run for thread, run in silent.items() if state["silent"].get(thread) == run}
     state["silent"] = silent
     if not dry:
         save(state)  # A later error must not repeat the reports.

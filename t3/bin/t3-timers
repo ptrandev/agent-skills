@@ -19,6 +19,7 @@ goes away after its line is there. The orchestrator deletes its own one-time row
 import fcntl
 import json
 import re
+import signal
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -245,6 +246,12 @@ def main():
         sys.exit(f"t3-timers: {text}")
 
 
+def end_by_signal(number, frame):
+    """The service ends a run that hangs, and kills it 10 seconds later. This run must still count as a failure."""
+    signal.signal(number, signal.SIG_IGN)  # `timeout` sends the signal twice.
+    raise TimeoutError("it did not end in time")
+
+
 def count_failure(me, error):
     """Tell the orchestrator once when this script fails again and again. It cannot find a missing result then."""
     path = STATE_FILE.with_suffix(".failures")
@@ -253,7 +260,7 @@ def count_failure(me, error):
     if failures == MOST_FAILURES:
         try:
             t3("thread", "send", me, f"EMERGENCY: [T3 watch] t3-timers failed {failures} times in a row. A check that stops, also the "
-               f"one that reads the member channels, stays silent now. Start a worker that repairs it. The error: {error}")
+               f"one that reads the member channels, stays silent now. Start a worker that repairs it. The error: {error}", timeout=8)
         except Exception:
             return  # The next run tells it.
     path.write_text(f"{failures}\n")
@@ -295,10 +302,6 @@ def update(me, check):
 
     def names(keys):
         return ", ".join(f"{row_of(key)} ({broken[key][:16]})" for key in keys)
-    if new:
-        tell_routines([{"title": title, "threadId": thread} for title, thread in threads.items()],
-                      f"[T3 watch] These timers left no result in the digest within 90 minutes: {names(new)}. "
-                      "Do \"A timer left no result\" in routines.md.")
     runs = [local(task["lastRunAt"]) for task in tasks if row_of(task["id"]) == MEMBERS and task["lastRunAt"]]
     # This row has a task for each hour, so an outage has many of them. Only the first message is an emergency.
     known = any(row_of(key) == MEMBERS for key in told)
@@ -317,6 +320,14 @@ def update(me, check):
         t3("thread", "send", me, f"EMERGENCY: [T3 watch] Nobody reads the member channels. {names(urgent)} left no result within 3 hours, "
            "also after a second try. A member who asks for a person gets no answer. Start a worker now that does "
            "~/.herdr/orchestrator/briefs/support-triage.md and finds out why the timer stopped.")
+        state["told"] = {**told, **{key: still[key] for key in urgent}}
+        save_state(state)  # The next message can fail, for example while `routines` waits in the background.
+    if new:
+        tell_routines([{"title": title, "threadId": thread} for title, thread in threads.items()],
+                      f"[T3 watch] These timers left no result in the digest within 90 minutes: {names(new)}. "
+                      "Do \"A timer left no result\" in routines.md.")
+        state["reported"] = broken
+        save_state(state)
     if again := [key for key, due in still.items() if key not in new and key not in urgent and told.get(key) != due]:
         t3("thread", "send", me, f"[T3 watch] These timers left no result within 3 hours, also after a second try: {names(again)}. "
            "Nobody does this check now. Find out why.")
@@ -355,4 +366,5 @@ def save_state(state):
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, end_by_signal)
     main()

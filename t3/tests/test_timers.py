@@ -1,7 +1,10 @@
+import fcntl
 import importlib.machinery
 import importlib.util
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -295,6 +298,53 @@ class Timers(unittest.TestCase):
         with self.subTest("T3 Code starts nothing, and it does not note the run of the script either"):
             self.assertEqual(self.outage(scheduled=False, marks=False), ["10:45"])
 
+    def test_a_refused_message_does_not_repeat_the_emergency(self):
+        sent = []
+
+        def refuse(*args):
+            raise OSError("The current session is still running background agents or commands")
+        text = HEAD + "| support-triage | 41 0-23 * * * | yes | routines | Do it. |\n"
+        (self.folder / "timers.md").write_text(text)
+        utc = self.timers.utc
+        tasks = [{"id": f"herdr-timer:support-triage:{hour}41", "title": "x", "createdAt": "2026-12-20T12:00:00Z", "enabled": True,
+                  "lastRunAt": utc(datetime(2026, 12, 28, hour, 41)), "schedule": {"type": "fixed_time", "timeOfDay": f"{hour}:41"}}
+                 for hour in (16, 18)]
+        (self.folder / "t3-timers.json").write_text(json.dumps({
+            "watched": {task["id"]: "2026-12-28T06:00:00" for task in tasks},
+            "reported": {tasks[0]["id"]: "2026-12-28T16:41:00"}}))
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, zone=None):
+                return datetime(2026, 12, 28, 20, 15)
+        with mock.patch.multiple(self.timers, call=lambda *requests: [{"tasks": tasks}], t3=lambda *args: sent.append(args),
+                                 datetime=Clock, plan=lambda *args: ([], [], []), standing=lambda check: {"routines": "r"},
+                                 tell_routines=refuse), mock.patch("builtins.print"):
+            for _ in range(3):
+                with self.assertRaises(OSError):
+                    self.timers.update("me", False)
+        self.assertEqual([args[-1][:10] for args in sent], ["EMERGENCY:"])
+
+    def test_a_run_that_hangs_counts_as_a_failure(self):
+        """The service ends it with `timeout`. The lock is the one step without a limit of its own."""
+        home, stubs = self.folder / "home", self.folder / "stubs"
+        setup, state = home / ".t3/setup", home / ".herdr/orchestrator"
+        for folder in (setup, state, stubs):
+            folder.mkdir(parents=True)
+        for name in ("threads", "logins"):
+            shutil.copyfile(T3 / f"lib/{name}.py", setup / f"{name}.py")
+        (state / "t3-thread").write_text("me\n")
+        (state / "t3-timers.failures").write_text("5\n")
+        (stubs / "t3").write_text(f'#!/bin/sh\nprintf "%s\\n" "$4" >>{home}/sent\n')
+        (stubs / "t3").chmod(0o755)
+        with (state / "t3-timers.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            result = subprocess.run(["timeout", "-k", "10", "2", sys.executable, str(T3 / "bin/t3-timers")], capture_output=True, text=True,
+                                    timeout=30, env={**os.environ, "HOME": str(home), "PATH": f"{stubs}:{os.environ['PATH']}"})
+        self.assertIn("t3-timers: TimeoutError: it did not end in time", result.stderr)
+        self.assertEqual((state / "t3-timers.failures").read_text(), "6\n")
+        self.assertTrue((home / "sent").read_text().startswith("EMERGENCY: [T3 watch] t3-timers failed 6 times in a row."))
+
     def test_a_machine_that_was_off_is_no_outage(self):
         """At the start, the round waits behind other timers for 50 minutes."""
         self.assertEqual(self.outage(off=(7, 12), result="12:50"), [])
@@ -311,14 +361,14 @@ class Timers(unittest.TestCase):
                 else:
                     self.timers.main()
 
-        def refuse(*args):
+        def refuse(*args, **more):
             raise OSError("T3 Code is not running")
         for _ in range(5):
-            run(lambda *args: sent.append(args), update=broken)
+            run(lambda *args, **more: sent.append(args), update=broken)
         run(refuse, update=broken)
         self.assertEqual(sent, [])
         for _ in range(3):  # It comes once, also when T3 Code did not take it at first.
-            run(lambda *args: sent.append(args), update=broken)
+            run(lambda *args, **more: sent.append(args), update=broken)
         ((*_, thread, text),) = sent
         self.assertEqual(thread, "me")
         self.assertTrue(text.startswith("EMERGENCY: [T3 watch] t3-timers failed 6 times in a row."))
@@ -328,7 +378,7 @@ class Timers(unittest.TestCase):
                 sent.clear()
                 self.write(before)
                 for _ in range(8):
-                    run(lambda *args: sent.append(args), update=mock.Mock(side_effect=error))
+                    run(lambda *args, **more: sent.append(args), update=mock.Mock(side_effect=error))
                 self.assertIn(type(error).__name__, sent[0][-1])
                 self.assertEqual(len(sent), 1)
         run(refuse, exits=False, update=lambda *args: None)

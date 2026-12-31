@@ -276,6 +276,34 @@ class Orchestrator(ScratchHome):
         self.assertIn("the second time in an hour", again[1])
         self.assertTrue(again[1].startswith("EMERGENCY: "))  # The timers stand still, so it must pass the inbox.
 
+    def test_a_refused_message_stops_nothing_and_repeats_nothing(self):
+        """While `routines` waits for a background task, T3 Code refuses a message with --fresh."""
+        old = datetime.fromtimestamp(time.time() - 900, timezone.utc).isoformat().replace("+00:00", "Z")
+        routines = {"threadId": "r", "title": "routines", "projectId": "p-shop", "createdBy": "user", "waitingForInput": True}
+        workers = [{"threadId": "w1", "status": "failed"},
+                   {"threadId": "w2", "projectId": "p-shop", "status": "completed", "latestRunId": "r2", "updatedAt": old}]
+        self.state.write_text(json.dumps({"silent": {}}))
+        self.write(self.folder / "timers.md", "")
+        self.message("other", sender="other")
+        self.usage(FULL, ROOM)
+        stub = self.stubs / "t3"
+        works = stub.read_text()
+        stub.write_text(works.replace('if fails.exists()', 'if "--fresh" in args and args[2] == "r":\n    sys.exit("still running")\nif fails.exists()', 1))
+        self.me(routines, *workers)
+        self.t3_calls()
+        output, calls = self.run_it("--watch")
+        self.assertIn("this message waits for the next run", output)
+        calls = [call for call in calls if call[0] == "me"]
+        self.assertIn("The worker routines (r) waits for an answer", calls[0][1])
+        self.assertIn("Automatic message from t3-orchestrator", calls[1][1])  # The step after the reports still runs.
+        self.assertEqual([call for call in self.watch() if call[0] == "me"], [])
+
+        stub.write_text(works)
+        failed, silent = self.watch()
+        self.assertIn("The worker w1", failed[2])
+        self.assertIn("ended a turn without a report: w2", silent[2])
+        self.assertEqual(self.watch(), [])
+
     def test_ignores_own_and_user_threads(self):
         self.me({"threadId": "mine", "createdBy": "user", "status": "failed", "waitingForInput": True}, status="failed")
         self.assertEqual(self.watch(), [])
