@@ -105,7 +105,7 @@ Do these members first, and send each one **as soon as its case is ready**, befo
    EMERGENCY: <first name> (<plan>) <asks for a person | was charged twice | threatens with a dispute>. Answer by <time ET>. <thread link>
    Wanted: <one line>
    What went wrong: <the cause, proven or likely, or "no fault found">
-   We do: <the worker repairs it without a question | nothing to repair | the repair waits for your yes, because ...>
+   We do: <the worker repairs it without a question | nothing to repair | nothing before your answer | the repair waits for your yes, because ...>
    Decision: <Send this text | Repair it, and send this text when it works | Send this email | Call them | Refund the second charge>? Yes or no.
    "<the exact words>"
    ```
@@ -135,13 +135,14 @@ A round fails when a Slack call fails twice, a page is missing, the database doe
 hangs. **Never** report that as "nothing new".
 
 1. Leave the read times as they are, so that the next round reads the same messages again.
-2. Finish "Urgent requests" for each member whose message you read already, and send each reminder that is due. The log is enough for a reminder.
+2. Finish "Urgent requests" for each member whose message you read already, and send each reminder that is due. The log is
+   enough for a reminder. Add to it: "We cannot read Slack now, so a person of the team possibly answered there."
 3. If the log has no open line `round failed`, send this to the thread that `Parent thread:` names:
    `EMERGENCY: the support round failed at <time ET>: <error>. Nobody reads the member channels since <time of the last good round>.`
    Then write `round failed: <UTC time>, <error>, open` in the log. An open line means that the message is out already.
 4. Run `t3-note <name>-triage "FAILED: <the error>"`, and stop. Send nothing else. This replaces the row "a step failed twice" of `routines.md`.
 
-The next good round changes `open` to `good again <UTC time>`.
+As soon as all reads of a later round work, change `open` to `good again <UTC time>`.
 
 ## Refunds and cancel requests
 
@@ -270,7 +271,7 @@ For each `diagnosed` case without the log line `not clear: <case>`:
    a new member has the same cause, or its facts changed.
 
 ```
-DECISION FOR <decider>: <n> member cases
+DECISION FOR <decider>: <n> member cases, <n> questions of the team
 1. <case>: <first name>, <plan>, <paid or free>. <thread link>
    Asked: <the member's own question>. Got: <what the chat did>.
    Cause (<proven or likely>): <one line>. Others with it in 7 days: <n>.
@@ -279,6 +280,7 @@ DECISION FOR <decider>: <n> member cases
    Text to <first name>: "<text>"
    No text to <first name>: <no consent, stopped texts, or no phone>.
    <Repeat the "Asked" line and a text line for each other member of the case.>
+2. <Who> of the team asks: <the question>. <thread link>. Facts: <what you looked up>. I recommend <answer>. Yes or no?
 ```
 
 ## Step 3: Ship
