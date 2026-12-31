@@ -361,8 +361,8 @@ def automatic(args, me, state):
     open_moves = []
     for thread in here:
         if job := state.get("moving", {}).get(thread["threadId"]):
-            if login_of(thread) == "chatgpt" and job["reason"].endswith(AGAIN) and room.full("chatgpt"):
-                close_move(thread, state)  # This move could wait. Now each turn takes paid credits, so plan() moves it at once.
+            if login_of(thread) == "chatgpt" and room.full("chatgpt") and not thread["waitingForInput"]:
+                close_move(thread, state)  # Each turn takes paid credits, so plan() moves it at once, and a new move ends the turn.
             elif login_of(thread) in (job["source"], job["target"]):
                 open_moves.append(thread)
             else:  # Phillip moved it to a third login.

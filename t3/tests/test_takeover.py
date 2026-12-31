@@ -428,6 +428,28 @@ else:
                 ended = [("run.interrupt", "fix-9")] if "activeRunId" in state else []
                 self.assertEqual(self.rpc_calls(), [*ended, ("thread.stop", "fix")])
 
+    def test_a_turn_that_just_started_ends_in_the_next_run(self):
+        """A busy thread has no run to interrupt in its first moments. At a full ChatGPT plan, the next run must do it."""
+        self.usage(ROOM, FULL, FULL)
+        self.workers(("fix", "chatgpt", {"status": "running", "model": "gpt-6.3-astra"}))
+        self.assertEqual(self.run_it("--auto"), [])
+        self.assertIn("fix moves later: it is in a turn", self.output)
+        self.workers(("fix", "chatgpt", {"status": "running", "activeRunId": "fix-9", "model": "gpt-6.3-astra"}))
+        self.assertEqual(self.targets(self.run_it("--auto")), {"fix": "claudeAgent"})
+        self.assertEqual(self.rpc_calls(), [("run.interrupt", "fix-9")])
+
+    def test_a_question_to_phillip_does_not_lose_the_messages_of_an_open_move(self):
+        self.usage(ROOM, FULL, FULL)
+        self.run_of("fix", 1, "cancelled", "codex", "Do this too.")
+        self.run_of("fix", 2, "running", "codex")
+        self.state(carried=[], ended=["fix-1"], moving={"fix": {
+            "source": "chatgpt", "target": "ultra", "reason": "the ChatGPT plan is full", "runs": ["fix-1"],
+            "model": "claude-opus-5-6", "effort": "high"}})
+        self.workers(("fix", "chatgpt", {"status": "running", "activeRunId": "fix-2", "waitingForInput": True}))
+        self.assertEqual(self.run_it("--auto"), [])
+        self.workers(("fix", "chatgpt", {"status": "completed"}))
+        self.assertIn("Do this too.", self.texts(self.run_it("--auto"))[0])
+
     def test_a_laptop_worker_with_room_keeps_its_background_task(self):
         far = {"threadId": "far", "title": "far", "status": "completed", "createdBy": "agent", "waitingForInput": False,
                "providerInstanceId": "codex", "updatedAt": "2026-01-01T00:00:00Z"}
