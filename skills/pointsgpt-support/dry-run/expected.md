@@ -12,7 +12,7 @@
 | Eve | Handled: no reply, no case, one line in the log |
 | Kim | Handled: no case, one line in the log with the wish |
 | Ivy | A clear bug, ticket EXF-91: five times yes in the log, `shipping`, a filled brief with the line "Clear bug" and the command for the worker. A diagnosis in the thread. No question to Robin about the fix. No text: no consent. |
-| Jo | One `EMERGENCY:` message for both alerts: no fault found, answer by 11 February 6:45 AM ET (or 6:46), the exact words of a text, one decision. Case `person-jo`, `live`, text `waits for yes`. Log: `person open`, with `told`. |
+| Jo | One `EMERGENCY:` message for both alerts: no fault found, answer by 11 February 6:45 AM ET (or 6:46), one decision: a call, with three lines for it, because we must ask what Jo needs. No request for a reply to a text. Case `person-jo`, `live`, text `no: call`. Log: `person open`, with `told`. |
 | Lee | No message, because Sam called. Log: `person closed`. |
 | Sam's question in Gus's thread | In the triage message, once: the question, the facts, a recommendation, the link |
 | Finn | A case with the state `shipping`, #52, worker taxes-old-value. A public reply without the email. The triage message asks only for the yes to the text. |

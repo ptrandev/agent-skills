@@ -32,7 +32,7 @@ All members with the same cause are one **case**. Each member of a case gets the
 
 Options: `--home <folder>` (default `~/.herdr/orchestrator`), `--name <name>` (default `support`), and
 `--no-post`. With `--no-post`, write each reply, message, note, ticket, and
-worker command in the final message. Post, send, and start nothing, and leave the tracker as it is.
+worker command in the final message. Post, send, and start nothing, and leave the tracker as it is. A dry run does write its own tracker.
 
 ## Files
 
@@ -87,13 +87,18 @@ The decider mutes the channels and reads none of them. You read them instead. So
 Do these members first, and send each one **as soon as its case is ready**, before you look at the next member.
 
 1. Do items 5 to 10 of "Step 1: Diagnose" for this member. If you cannot name the cause, say what the data shows.
-2. Without a fault, make a case `person-<first name>` with the state `live`, because nothing needs a repair. If that name is
-   taken, add a number. With a fault, use the case of the fault. "Clear bugs" applies to it as usual. If it is not a clear bug, this
-   message asks for the repair too, and the case gets the state `waits for yes`.
+2. Choose the case:
+   - A double charge alone: no case and no words, only the log line.
+   - No fault: a case `person-<first name>` with the state `live`, because nothing needs a repair. If that name is taken, add a number.
+   - A fault: the case of the fault. "Clear bugs" applies as usual. If it is not a clear bug, this message asks for the repair too,
+     and the case gets the state `waits for yes`.
 3. Write the exact words of an answer to "Texts", with the state `waits for yes`. If the member cannot get a text, write the
-   words for an email or three lines for a call, and set the text to `no: <reason>`. For a double charge, write no words.
+   words for an email or three lines for a call, and set the text to `no: <reason>`.
+   **Never** ask for a reply to a text or a mail, because no round reads them yet. If you must ask the member something, recommend a
+   call, with the state `no: call`.
 4. Write `person open: <first name>, <user id>, <thread ts>, until <UTC time: 24 hours after the request>` in the log.
-5. Send one message for the member, not for each line that the member wrote, to the thread that `Parent thread:` names:
+5. Send one message for the member, not for each line that the member wrote, to the thread that `Parent thread:` names.
+   Without that line, put it in your final message.
 
    ```
    EMERGENCY: <first name> (<plan>) <asks for a person | was charged twice | threatens with a dispute>. Answer by <time ET>. <thread link>
@@ -116,11 +121,11 @@ If a member with a `person open` line writes again, send a new message only if t
 If a person of the team answered the member before this round, send nothing. Write the line as closed.
 
 **The line closes** when a text to the member is `sent`, or when the decider says no. It also closes when a message of the team or a
-line of `ledger.md` says that a person answered. Then change `person open` to `person closed`, with the reason.
+line of `ledger.md` says that a person answered, or when the ledger has the answer to a double charge. Then change `person open` to `person closed`, with the reason.
 A thread reply with `(posted for <decider>)` is no answer, because the member does not see it.
 
-**The reminder**: if an open line ends in less than 4 hours and has no `reminded`, send the same message once more, with
-"Nobody answered yet" after the name. Then add `, reminded <UTC time>`.
+**The reminder**: if an open line ends in less than 4 hours and has no `reminded`, send the same message once more. Its first
+line is `EMERGENCY: Nobody answered <first name> yet. The 24 hours end <time ET>. <thread link>`. Then add `, reminded <UTC time>`.
 
 ## A round that fails
 
@@ -184,7 +189,7 @@ The decider says no to each refund, except after a double charge. Send no refund
    | A live release repairs it, proven on this member's question | `live` |
    | Somebody works on the repair | `shipping`, with the PR and the worker |
    | A fault without a repair, or a product choice | `diagnosed`. File a ticket in Backlog without member data, if none exists. |
-   | No fault: praise, a wish, a user mistake, a double charge, or only a refund or cancel request | No case, except `person-<first name>`. Write one line in the log of the tracker. |
+   | No fault: praise, a wish, a user mistake, a double charge, or only a refund or cancel request | No case, except `person-<first name>` of "Urgent requests". Write one line in the log of the tracker. |
 
 9. Give the raw facts and your draft reply to an Opus subagent. Ask it to find a claim that the facts do not support.
 10. Post the reply in the thread. Post nothing on praise, a wish, or a refund request without a fault, and
@@ -242,7 +247,7 @@ For each `diagnosed` case without the log line `not clear: <case>`:
    the answer covers the text. A plain "yes" to the case covers the fix and the text. A yes to only the fix leaves the text at
    `waits for yes`. A `draft` stays a `draft`, also when the case gets a yes. A general permission in the ledger is no yes to a text.
 2. Collect each case that is still `diagnosed` after "Clear bugs", and each `shipping` or `live` case with a text in the state `draft` or
-   `ask first`. If there is none, send nothing.
+   `ask first`. Add each open question of the team to the decider. If there is none of these, send nothing.
 3. Write one text for each member who can get one, also when the member has two cases. "The words" in
    [references/text.md](references/text.md) owns its form. Write it to "Texts" in the tracker, with the state `draft`.
    Leave out a member whose case went out as an urgent request in this round or before.
