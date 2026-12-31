@@ -280,6 +280,7 @@ Four messages show a fault, so that silence does not hide a broken check:
   tells the orchestrator. For the row `support-triage`, this message starts with `EMERGENCY:`, because nobody else reads the
   member channels. It comes once for each outage.
 - If `t3-timers` itself fails six times in a row, which is half an hour, the orchestrator gets one `EMERGENCY:` message.
+- A step of `t3-orchestrator.service` that hangs ends after some minutes, so that the later steps and the next runs start.
 - If the worker `routines` fails, `t3-orchestrator --watch` settles its thread and tells the orchestrator. `t3-timers` then
   starts a new one.
 - If `t3-orchestrator.timer` stops, a daily check of `routines` finds it. Add a row for this check to `timers.md`.

@@ -19,8 +19,6 @@ goes away after its line is there. The orchestrator deletes its own one-time row
 import fcntl
 import json
 import re
-import sqlite3
-import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -36,11 +34,9 @@ LATE, CATCH_UP = timedelta(minutes=15), timedelta(hours=12)
 NO_RESULT = timedelta(minutes=90)  # A run can wait for the turn before it.
 MEMBERS = "support-triage"  # The only reader of the member channels.
 RUNNING = timedelta(minutes=30)  # A run of it that started this short ago can still give the result.
+MOST_HOLD = timedelta(minutes=60)  # After a night when the machine was off, its run can wait behind others. Then it is an outage.
 MOST_FAILURES = 6  # Runs of this script in a row, one each 5 minutes.
 MOST_TASKS = 24  # For one row. A row with more times is a mistake, or it needs an interval.
-
-
-ERRORS = (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError)
 
 
 def values(field, low, high):
@@ -242,21 +238,23 @@ def main():
             update(me, check)
             if not check:
                 STATE_FILE.with_suffix(".failures").unlink(missing_ok=True)
-    except ERRORS as error:
+    except Exception as error:  # Also a mistake in this script. A check that nobody runs must not stay silent.
+        text = f"{type(error).__name__}: {error}"
         if not check:
-            count_failure(me, error)
-        sys.exit(f"t3-timers: {error}")
+            count_failure(me, text)
+        sys.exit(f"t3-timers: {text}")
 
 
 def count_failure(me, error):
     """Tell the orchestrator once when this script fails again and again. It cannot find a missing result then."""
     path = STATE_FILE.with_suffix(".failures")
-    failures = int(path.read_text()) + 1 if path.is_file() else 1
+    before = path.read_text().strip() if path.is_file() else ""
+    failures = int(before) + 1 if before.isdecimal() else 1
     if failures == MOST_FAILURES:
         try:
             t3("thread", "send", me, f"EMERGENCY: [T3 watch] t3-timers failed {failures} times in a row. A check that stops, also the "
                f"one that reads the member channels, stays silent now. Start a worker that repairs it. The error: {error}")
-        except ERRORS:
+        except Exception:
             return  # The next run tells it.
     path.write_text(f"{failures}\n")
 
@@ -302,10 +300,18 @@ def update(me, check):
                       f"[T3 watch] These timers left no result in the digest within 90 minutes: {names(new)}. "
                       "Do \"A timer left no result\" in routines.md.")
     runs = [local(task["lastRunAt"]) for task in tasks if row_of(task["id"]) == MEMBERS and task["lastRunAt"]]
-    waits = bool(late) or any(now - ran < RUNNING for ran in runs)  # For example after a night when the machine was off.
     # This row has a task for each hour, so an outage has many of them. Only the first message is an emergency.
     known = any(row_of(key) == MEMBERS for key in told)
     urgent = [key for key in still if row_of(key) == MEMBERS and key not in new and not known]
+    # A run that can still give the result holds the message, but only for a while, because a dead timer can look like a new run.
+    if late:
+        state["caught_up"] = now.isoformat()
+    if urgent:
+        since = datetime.fromisoformat(state.setdefault("held", now.isoformat()))
+    else:
+        state.pop("held", None)
+    caught_up = datetime.fromisoformat(state.get("caught_up", "2000-01-01"))
+    waits = bool(urgent) and now - since < MOST_HOLD and (now - caught_up < MOST_HOLD or any(now - ran < RUNNING for ran in runs))
     skipped = urgent if waits else []
     if urgent and not waits:
         t3("thread", "send", me, f"EMERGENCY: [T3 watch] Nobody reads the member channels. {names(urgent)} left no result within 3 hours, "
@@ -328,9 +334,11 @@ def update(me, check):
     else:
         print("timers: no change")
     for task in save:
-        state["watched"].pop(task["id"], None)
-        if task["threadId"] != me:
-            state["watched"][task["id"]] = now.isoformat()
+        # A new `routines` gets the rows of the old one. An outage that began before must not start to count again.
+        if task["threadId"] == me:
+            state["watched"].pop(task["id"], None)
+        else:
+            state["watched"].setdefault(task["id"], now.isoformat())
     for key in delete:
         state["watched"].pop(key, None)
     save_state(state)

@@ -193,6 +193,9 @@ class Timers(unittest.TestCase):
         self.assertNotIn("| b |", (self.folder / "timers.md").read_text())
         self.assertIn(["scheduledTasks.delete", {"id": ids["b"]}], calls)
 
+    def write(self, text):
+        (self.folder / "t3-timers.failures").write_text(text)
+
     def test_a_silent_support_triage_is_an_emergency(self):
         """Phillip mutes the member channels, so this row is their only reader. The other messages wait while he is away."""
         (self.folder / "timers.md").write_text(
@@ -239,6 +242,64 @@ class Timers(unittest.TestCase):
         self.assertEqual(at(18, 58), [])
         self.assertEqual(json.loads((self.folder / "t3-timers.json").read_text())["told"], {"herdr-timer:a:1441": "2026-12-28T14:41:00"})
 
+    def outage(self, replaced=None, scheduled=True, marks=True, hours=8, off=None, result=None):
+        """Run update() each 5 minutes from 06:00, after a last good result at 05:45. Return the times of the emergencies.
+
+        `replaced`: `routines` gets a new thread each so many minutes. `scheduled`: T3 Code starts the tasks. `marks`: it notes a
+        run that the script started. `off`: the hours without the machine. `result`: the time of the next good result.
+        """
+        (self.folder / "timers.md").write_text(HEAD + "| support-triage | 41 0-23 * * * | yes | routines | Do it. |\n")
+        (self.folder / "t3-timers.json").unlink(missing_ok=True)
+        self.digest("2026-12-28T10:45:00Z support-triage: good")
+        start, tasks, sent, state = datetime(2026, 12, 28, 6, 0), {}, [], {"now": None, "thread": "r0"}
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, zone=None):
+                return state["now"]
+
+        def call(*requests):
+            for kind, value in requests:
+                if kind == "scheduledTasks.subscribe":
+                    return [{"tasks": [dict(task) for task in tasks.values()]}]
+                if kind == "scheduledTasks.runNow" and marks:
+                    tasks[value["id"]]["lastRunAt"] = self.timers.utc(state["now"])
+                elif kind == "scheduledTasks.upsert":
+                    new = {"createdAt": self.timers.utc(state["now"]), "lastRunAt": None}
+                    tasks[value["id"]] = {**new, **tasks.get(value["id"], {}), **value}
+        for minutes in range(0, hours * 60, 5):
+            now = state["now"] = start + timedelta(minutes=minutes)
+            if off and off[0] <= now.hour < off[1]:
+                continue
+            if replaced and minutes and minutes % replaced == 0:
+                state["thread"] = f"r{minutes}"
+            for task in tasks.values() if scheduled else ():
+                hour, minute = map(int, task["schedule"]["timeOfDay"].split(":"))
+                due = now.replace(hour=hour, minute=minute)
+                if timedelta(0) <= now - due < timedelta(minutes=5):
+                    task["lastRunAt"] = self.timers.utc(due)
+            if result and f"{now:%H:%M}" == result:
+                self.digest("2026-12-28T10:45:00Z support-triage: good", f"{self.timers.utc(now)} support-triage: good")
+            with mock.patch.multiple(self.timers, call=call, t3=lambda *args: sent.append((f"{now:%H:%M}", args[-1])), datetime=Clock,
+                                     standing=lambda check: {"routines": state["thread"]}, tell_routines=lambda threads, text: None,
+                                     show=lambda thread: {"projectId": "p", "providerInstanceId": "i", "model": "m"}), \
+                    mock.patch("builtins.print"):
+                self.timers.update("me", False)
+        return [when for when, text in sent if text.startswith("EMERGENCY:")]
+
+    def test_each_outage_of_support_triage_gives_one_emergency(self):
+        self.assertEqual(self.outage(), ["10:15"])
+        for minutes in (65, 120, 175, 240):  # Each new thread got the 24 tasks, and the 3 hours started again.
+            with self.subTest(replaced=minutes):
+                self.assertEqual(self.outage(replaced=minutes), ["10:15"])
+        with self.subTest("T3 Code starts nothing, and it does not note the run of the script either"):
+            self.assertEqual(self.outage(scheduled=False, marks=False), ["10:45"])
+
+    def test_a_machine_that_was_off_is_no_outage(self):
+        """At the start, the round waits behind other timers for 50 minutes."""
+        self.assertEqual(self.outage(off=(7, 12), result="12:50"), [])
+        self.assertEqual(self.outage(off=(7, 12)), ["13:05"])
+
     def test_a_script_that_always_fails_is_an_emergency(self):
         sent, broken = [], mock.Mock(side_effect=ValueError("cannot start the worker routines"))
 
@@ -262,6 +323,14 @@ class Timers(unittest.TestCase):
         self.assertEqual(thread, "me")
         self.assertTrue(text.startswith("EMERGENCY: [T3 watch] t3-timers failed 6 times in a row."))
         self.assertIn("cannot start the worker routines", text)
+        for error in (TypeError("x"), IndexError("x"), AttributeError("x")):
+            for before in ("", "?"):  # A crash can leave an empty file.
+                sent.clear()
+                self.write(before)
+                for _ in range(8):
+                    run(lambda *args: sent.append(args), update=mock.Mock(side_effect=error))
+                self.assertIn(type(error).__name__, sent[0][-1])
+                self.assertEqual(len(sent), 1)
         run(refuse, exits=False, update=lambda *args: None)
         self.assertFalse((self.folder / "t3-timers.failures").exists())
 

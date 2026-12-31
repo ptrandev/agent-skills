@@ -4,4 +4,6 @@ After=t3code.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash -lic 't3-hc on; t3-codex on; t3-takeover --auto; t3-timers; t3-note --send; t3-inbox --pass-on; exec t3-orchestrator --watch'
+# A step that hangs must not stop the later ones, and a run that hangs must not stop the next runs. A move of 16 workers took 47 s.
+TimeoutStartSec=20min
+ExecStart=/bin/bash -lic 't3-hc on; t3-codex on; timeout -k 10 10m t3-takeover --auto; timeout -k 10 5m t3-timers; t3-note --send; t3-inbox --pass-on; exec t3-orchestrator --watch'
