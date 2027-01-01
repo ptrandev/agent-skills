@@ -296,6 +296,18 @@ When Phillip explicitly approves a gated action for a named thing:
 4. The worker does the action and verifies the result. For a deploy, it uses the repo's documented deploy
    path, with the merge and ready step it needs.
 
+### Release at once
+
+**Release approved work as soon as it is ready, then monitor.** Spaced releases slow the work down for no reason.
+
+- Ready means that the checks pass and the reviewer agrees.
+- **Never** set or accept a release slot, a quiet window, or a wait for another release's watch to end.
+- Release unrelated changes side by side. Watch each one by its own numbers, and keep its way back.
+- A wait needs a concrete harm: a merge conflict, a failing check, a broken way back, or a live fault that the
+  release hides. Name the harm and the first moment when it ends.
+- When a worker reports a planned time without such a harm, tell it to release now.
+- Put this rule in the brief of each worker that orders releases.
+
 ## Replies and availability
 
 Write each reply to Phillip so that he understands it on one read.
