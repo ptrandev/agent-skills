@@ -37,9 +37,13 @@ class Retry(unittest.TestCase):
         (self.home / "t3").chmod(0o755)
         self.threads = module_of("threads_alone", T3 / "lib/threads.py")
         for patch in (mock.patch.dict(os.environ, PATH=f"{self.home}:{os.environ['PATH']}"),
-                      mock.patch.object(self.threads.time, "sleep")):
+                      mock.patch.object(self.threads.time, "monotonic", lambda: self.clock),
+                      mock.patch.object(self.threads.time, "sleep", side_effect=self.pass_time)):
             self.sleep = patch.start()
             self.addCleanup(patch.stop)
+
+    def pass_time(self, pause):
+        self.clock += pause + 5  # t3 itself waits 5 seconds for the lock.
 
     def run_t3(self, fails, error, *args, **more):
         """Return the answer, or the error, and the number of calls."""
@@ -47,6 +51,7 @@ class Retry(unittest.TestCase):
         (self.home / "fails").write_text(str(fails))
         (self.home / "error").write_text(error)
         self.sleep.reset_mock()
+        self.clock = 0
         try:
             answer = self.threads.t3(*args, **more)
         except subprocess.CalledProcessError as failure:
@@ -61,12 +66,12 @@ class Retry(unittest.TestCase):
     def test_a_lock_at_the_token_step_gets_more_tries(self):
         for args in (("auth", "session", "issue", "--token-only"), ("thread", "send", "me", "text")):
             with self.subTest(args):
-                self.assertEqual(self.run_t3(2, LOCKED, *args), ("answer\n", 3))
-                self.assertEqual(self.waits(), [2, 5])
+                self.assertEqual(self.run_t3(8, LOCKED, *args), ("answer\n", 9))  # A lock of 80 seconds.
+                self.assertEqual(self.waits(), [5] * 8)
 
     def test_it_gives_up_and_keeps_the_error(self):
         error, calls = self.run_t3(99, LOCKED, "thread", "list")
-        self.assertEqual((calls, self.waits()), (4, [2, 5, 10]))
+        self.assertEqual((calls, self.clock), (19, 180))
         self.assertIn("database is locked", error.stderr)
 
     def test_no_second_try_after_another_error(self):
@@ -77,9 +82,10 @@ class Retry(unittest.TestCase):
                 answer, calls = self.run_t3(1, error, "thread", "start", "folder", "text")
                 self.assertEqual((type(answer), calls, self.waits()), (subprocess.CalledProcessError, 1, []))
 
-    def test_a_short_time_limit_allows_no_long_wait(self):
-        _, calls = self.run_t3(99, LOCKED, "thread", "send", "me", "text", timeout=4)
-        self.assertEqual((calls, self.waits()), (2, [2]))
+    def test_a_caller_in_a_hurry_gets_the_error_sooner(self):
+        for patience, tries in ((0, 1), (30, 4)):
+            with self.subTest(patience):
+                self.assertEqual(self.run_t3(99, LOCKED, "thread", "list", patience=patience)[1], tries)
 
 
 if __name__ == "__main__":

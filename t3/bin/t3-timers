@@ -260,7 +260,8 @@ def count_failure(me, error):
     if failures == MOST_FAILURES:
         try:
             t3("thread", "send", me, f"EMERGENCY: [T3 watch] t3-timers failed {failures} times in a row. A check that stops, also the "
-               f"one that reads the member channels, stays silent now. Start a worker that repairs it. The error: {error}", timeout=8)
+               f"one that reads the member channels, stays silent now. Start a worker that repairs it. The error: {error}",
+               timeout=8, patience=0)
         except Exception:
             return  # The next run tells it.
     path.write_text(f"{failures}\n")

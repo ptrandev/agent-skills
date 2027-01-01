@@ -217,7 +217,7 @@ def main():
         die(f"a start of {args.name} runs now")
     try:
         with contextlib.suppress(OSError, sqlite3.Error, subprocess.SubprocessError):
-            if any(thread["title"] == args.name for thread in active()):
+            if any(thread["title"] == args.name for thread in active(patience=30)):  # The caller waits.
                 die(f"an active thread has the name {args.name}. Settle it first, or pick another name")
         # Every check that can fail comes before the worktree, so a refusal leaves nothing behind.
         start = here(args, brief, keeps) if args.on == "local" else anywhere(args, brief, keeps)
