@@ -60,6 +60,11 @@ beside it. It removes both after a success.
 If the start fails, one message goes to the parent thread, or to the worker `routines` for a routine check. If the process dies
 or T3 Code does not answer, the file stays without a lock, and `t3-orchestrator --watch` sends the message on the desktop.
 
+When the disk is busy, T3 Code can keep its database locked for longer than the 5 seconds that a `t3` command waits. The
+command then ends with `Failed to issue session token` and `database is locked`, before it sends anything. `t3()` in
+`lib/threads.py` tries again after 2, 5, and 10 seconds. It never repeats a command after another error, because the server
+can have that command already.
+
 T3 Code writes `user` as the creator of such a thread, with the source `server`. `by_agent` in `lib/threads.py` tells it from
 a thread that Phillip started.
 

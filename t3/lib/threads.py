@@ -7,6 +7,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -25,6 +26,7 @@ HEAD = "| name | when | repeat | to | prompt |"  # The first line of its table.
 STARTING = ORCHESTRATOR / "starting"  # One locked file for each worker that t3-worker starts now, and its log.
 MOVED_FILE = ORCHESTRATOR / "t3-moved.json"  # {old Herdr address: name}, for `hc send t1ab`.
 STATE = Path(os.environ.get("T3CODE_HOME", HOME / ".t3")) / "userdata/statev2.sqlite"
+TOKEN_WAITS = (2, 5, 10)  # Seconds before each new try. t3 itself waits 5 seconds for the lock in each try.
 
 
 def local_env(name, default=""):
@@ -52,8 +54,21 @@ def limits():
 
 
 def t3(*args, timeout=60):
-    """Run a t3 command. It raises CalledProcessError when T3 Code does not answer."""
-    return subprocess.run(["t3", *args], capture_output=True, text=True, check=True, timeout=timeout).stdout
+    """Run a t3 command. It raises CalledProcessError when T3 Code does not answer.
+
+    A command first writes its token to the database, and it sends nothing without one. So only a lock at that step
+    gets another try. After any other error, the server may have the command already, and a second one could start a
+    thread twice."""
+    start = time.monotonic()
+    for wait in (*TOKEN_WAITS, None):
+        try:
+            return subprocess.run(["t3", *args], capture_output=True, text=True, check=True, timeout=timeout).stdout
+        except subprocess.CalledProcessError as error:
+            output = error.stdout + error.stderr
+            locked = "Failed to issue session token" in output and "database is locked" in output
+            if not locked or wait is None or time.monotonic() - start + wait >= timeout:
+                raise
+        time.sleep(wait)
 
 
 def projects():
