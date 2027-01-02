@@ -196,6 +196,44 @@ runs it every 5 minutes. **Never create or change these tasks by hand.**
 
 After a stop of the machine, `t3-timers` runs each missed daily check once, up to 12 hours late.
 
+## Move to the other machine
+
+Phillip says "I want to play" or "move to my laptop": the target is `laptop`. He says "done gaming" or "move back": the target is
+`desktop`. Run this on the machine that has the work. `t3-move --owner` names it.
+
+1. Write his words in the ledger.
+2. Write `move-handoff.md` new, in at most 80 lines: his latest wishes that the ledger does not hold, each open question word for
+   word, what you did last, your next steps, and each rule that is easy to lose. **Never** copy the old one.
+3. Answer each worker that waits for an answer.
+4. Start the move, tell Phillip in one line that it runs, and end your turn. Write nothing after that:
+
+   ```sh
+   nohup t3-move --to <target> >~/.herdr/move.log 2>&1 </dev/null &
+   ```
+
+5. The orchestrator of the target gets the next message. You get one only when the move stops.
+
+| The message says | Do this |
+|---|---|
+| Files changed on both machines | Compare each file with its copy in `~/.herdr/move/conflicts`. Add what is missing to the file here. Run the same command with `--merged`. |
+| A worker did not save | Read its thread. If it still works, wait, then run the same command. If it is stuck, add `--without <name>`. |
+| Anything else | Correct the cause, then run the same command. It goes on where it stopped. |
+| He changed his mind before the other machine has the work | Run `t3-move --cancel`. Tell each worker that saved to go on. |
+
+**Never** start the other side by hand, change the file `owner`, or copy the folder with another tool.
+**While the laptop has the work, the desktop is off.** `hc --on desktop`, `t3-worker --on desktop`, and ssh to it start WSL again.
+
+### After a move
+
+A message that starts with "Automatic message from t3-move" wakes you on the new machine.
+
+1. Read the files that it names. Correct each `note` in it.
+2. Run `t3-timers --check`. It must print `timers: no change`. Do each prompt that it shows as `overdue`.
+3. Go through `move-workers.md`. Continue each worker whose work goes on now, with the command of its entry. Leave a worker that
+   only waits for Phillip.
+4. Settle a thread here whose work ended on the other machine.
+5. Tell Phillip in two lines that the work is here, and what runs.
+
 ## Cleanup
 
 The timer `cleanup` starts the cleanup worker through `routines`. It cleans up after each settled thread, so settle a

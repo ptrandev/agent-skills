@@ -17,6 +17,7 @@ NOW = 1_800_000_000 // 86400 * 86400 + 12 * HOUR  # Noon of a day.
 
 def load():
     sys.path.insert(0, str(T3 / "lib"))
+    importlib.import_module("threads")  # The script prefers the installed one.
     loader = importlib.machinery.SourceFileLoader("openai_watch", str(T3 / "bin/t3-openai-watch"))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader("openai_watch", loader))
     loader.exec_module(module)

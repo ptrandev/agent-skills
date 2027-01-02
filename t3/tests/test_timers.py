@@ -124,6 +124,14 @@ class Timers(unittest.TestCase):
         self.digest("2026-12-28T23:59:00Z old: too early for due", "2026-12-29T00:03:00Z due: good")
         self.assertEqual(self.timers.finished(text, self.now), ["due", "old"])
 
+    def test_a_daily_check_that_was_due_during_a_move(self):
+        text = HEAD + "| morning | 41 7 * * * | yes | routines | x |\n| evening | 41 17,19 * * * | yes | routines | x |\n| hourly | 5 * * * * | yes | routines | x |\n"
+        stopped = datetime(2026, 12, 28, 19, 30)
+        self.assertEqual(self.timers.due_in_the_move(text, stopped, self.now), ["herdr-timer:evening:1941"])
+        self.assertEqual(self.timers.due_in_the_move(text, datetime(2026, 12, 28, 19, 50), self.now), [])
+        self.digest("2026-12-29T00:45:00Z evening: good")  # 19:45 here.
+        self.assertEqual(self.timers.due_in_the_move(text, stopped, self.now), [])
+
     def test_owner_of_a_row(self):
         text = HEAD + "| a | 23 10 * * * | yes | routines | Do a. |\n| b | 24 10 * * * | yes | watch | Do b. |\n" \
             "| c | 25 10 * * * | yes | gone | Do c. |\n"

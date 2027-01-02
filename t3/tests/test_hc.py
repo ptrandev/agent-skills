@@ -37,6 +37,16 @@ class FrontOfHc(ScratchHome):
         self.assertEqual(self.out("send", "--force", "worker", "x"), "core send --force worker x")
         self.assertEqual(self.out("send", "broken", "x", exit_code=1), "")
 
+    def test_the_file_owner_decides(self):
+        self.write(self.home / ".herdr/orchestrator/t3-thread", "me\n")
+        self.write(self.home / ".config/herdr-core/local.env", "HERDR_ROLE=laptop\n")
+        self.run_script(self.bin / "t3-hc", "on")
+        owner = self.write(self.home / ".herdr/orchestrator/owner", "laptop 2027-01-02T00:00:00Z\n")
+        self.assertEqual(self.out("send", "worker", "x"), "t3 worker: x")
+        self.assertEqual(self.out("send", "laptop/worker", "x"), "t3 worker: x")
+        owner.write_text("desktop 2027-01-03T00:00:00Z\n")
+        self.assertIn("core exec --on desktop", self.out("send", "orchestrator", "x"))
+
     def test_another_home(self):
         self.run_script(self.bin / "t3-hc", "on")
         self.env["HOME"] = str(self.home / "elsewhere")

@@ -1,0 +1,689 @@
+#!/usr/bin/env python3
+"""Move all work between the laptop and the desktop, without loss. Run it on the machine that has the work now.
+
+  t3-move --to laptop|desktop          the whole move. After a stop, run the same command again: it goes on
+  t3-move --to laptop|desktop --check  show what a move copies, and each file that changed on both sides. It changes nothing
+  t3-move --cancel                     take back a move that did not reach the other machine: the timers run here again
+  t3-move --apply [FOLDER]             bring commits, edits, and notes of the other machine into this worktree
+  t3-move --owner                      print the machine that has the work. Exit code 1 when that is not this one
+
+The order: stop the timers here, let each worker save and write its handoff, copy the state, prove that it is equal, write
+the file `owner` on both machines, start the timers and wake the orchestrator there, then end the old side. `owner` names one
+machine at any time, and the scripts of the other one refuse to run. On the way to the laptop, Docker and WSL of the desktop
+end. On the way to the desktop, they start again.
+
+Options of a move:
+  --without NAME   do not wait for this worker. Its files go along as they are
+  --merged         the files that changed on both sides are merged by hand here, so the version here wins
+"""
+
+import argparse
+import base64
+import fcntl
+import json
+import os
+import re
+import shlex
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path.home() / ".t3/setup"))
+import move_state as state  # noqa: E402
+from move_state import MOVE, Stop  # noqa: E402
+from threads import (HOME, ORCHESTRATOR, OWNER, ROUTINES, STATE, THREAD_FILE, active, by_agent, elsewhere, local_env,  # noqa: E402
+                     orchestrator, owner, projects, steer, t3)
+
+ROLES = ("laptop", "desktop")
+FILE = MOVE / "state.json"  # A move that runs or stopped: {to, stamp, stopped_at, asked: {thread: time}}
+JOBS = MOVE / "jobs"  # The launchd files of the laptop while the desktop has the work.
+UNITS = ORCHESTRATOR / "desktop-timers-off.txt"
+CONTAINERS = ORCHESTRATOR / "gaming-stopped-containers.txt"
+HANDOFF = ORCHESTRATOR / "move-handoff.md"
+WORKERS = ORCHESTRATOR / "move-workers.json"
+RECORDS = ("ledger.md", "digest.md", "support-tracker.md")
+TASKS = '"WSL keep-alive","WSL keepalive"'  # herdr/windows-setup.ps1 makes them. Without them, WSL stops.
+BUSY = ("preparing", "starting", "running", "queued")
+SAVE_TIME = int(os.environ.get("T3_MOVE_SAVE_SECONDS", 15 * 60))  # For the handoffs of the workers.
+PAUSE = float(os.environ.get("T3_MOVE_PAUSE", 10))
+ANSWER = "T3MOVE "  # A login shell can print more lines before this one.
+
+
+def say(text):
+    print(f"{datetime.now():%H:%M:%S} {text}", flush=True)
+
+
+def now():
+    return f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+
+
+def run(*command, check=True, timeout=600, **more):
+    result = subprocess.run([str(part) for part in command], capture_output=True, text=True, timeout=timeout, **more)
+    if check and result.returncode:
+        raise Stop(f"{' '.join(map(str, command[:4]))} failed: {(result.stderr or result.stdout).strip()[-400:]}")
+    return result
+
+
+def load():
+    return json.loads(FILE.read_text()) if FILE.is_file() else {}
+
+
+def save(move):
+    MOVE.mkdir(parents=True, exist_ok=True)
+    new = FILE.with_suffix(".new")
+    new.write_text(json.dumps(move, indent=1))
+    new.replace(FILE)
+
+
+# The other machine
+
+class Peer:
+    def __init__(self, name):
+        self.name = name
+        # It gets one line for a shell on the other machine as its last argument.
+        self.command = shlex.split(local_env("HERDR_MOVE_SHELL")) or ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", name]
+        if self.name == "desktop" and self.command[0] == "ssh":
+            raise Stop("set HERDR_MOVE_SHELL in ~/.config/herdr-core/local.env first. herdr/local.env.example shows it.")
+
+    def shell(self, line, stdin=None, data=None, timeout=900):
+        line = f'PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"; {line}'
+        if self.name == "desktop":  # Only an interactive shell there has the path of node.
+            line = f'export XDG_RUNTIME_DIR="${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}"; exec bash -lic {shlex.quote(line)}'
+        source = {"stdin": stdin} if stdin else {"input": data or b""}
+        try:
+            return subprocess.run([*self.command, line], capture_output=True, timeout=timeout, **source)
+        except subprocess.TimeoutExpired as error:
+            raise Stop(f"the {self.name} did not answer in {timeout // 60} minutes") from error
+
+    def ask(self, what, *args, stdin=None, data=None):
+        """Run `t3-move --there` on the other machine, and return its answer."""
+        raw = json.dumps(data).encode() if data is not None else None
+        result = self.shell(shlex.join(["t3-move", "--there", what, *args]), stdin, raw)
+        answers = [line for line in result.stdout.decode(errors="replace").splitlines() if line.startswith(ANSWER)]
+        if result.returncode or not answers:
+            raise Stop(f"the {self.name} says about `{what}`: {(result.stderr or result.stdout).decode(errors='replace').strip()[-600:]}")
+        return json.loads(answers[-1][len(ANSWER):])
+
+
+def windows(script):
+    """Run PowerShell on the Windows side of the desktop. This does not start WSL."""
+    host = local_env("HERDR_WINDOWS_SSH")
+    if not host:
+        raise Stop("set HERDR_WINDOWS_SSH in ~/.config/herdr-core/local.env first. herdr/local.env.example shows it.")
+    code = base64.b64encode(f"$ProgressPreference='SilentlyContinue'; {script}".encode("utf-16-le")).decode()
+    result = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host, f"powershell -NoProfile -EncodedCommand {code}"],
+                            capture_output=True, timeout=180)
+    if result.returncode:
+        raise Stop(f"Windows on the desktop did not answer: {result.stderr.decode(errors='replace').strip()[-300:]}")
+    return result.stdout.decode(errors="replace").replace("\0", "")  # wsl.exe writes UTF-16.
+
+
+def wake_desktop(peer, has_the_work):
+    """Start WSL. T3 Code starts with it, and it still has the tasks of an earlier time, so it stops at once again."""
+    say("start WSL on the desktop")
+    windows(f"{TASKS} | % {{ Enable-ScheduledTask $_ | Out-Null; Start-ScheduledTask $_ }}")
+    first = "true" if has_the_work else "systemctl --user stop t3-orchestrator.timer t3-orchestrator.service t3code.service"
+    for attempt in range(30):
+        result = peer.shell(first, timeout=120)
+        if not result.returncode:
+            break
+        if attempt == 5:  # After some starts, WSL has no session for the user.
+            windows("wsl.exe -u root -- sh -c 'systemctl restart user@1000'")
+        time.sleep(PAUSE)
+    else:
+        raise Stop(f"Ubuntu on the desktop does not answer: {result.stderr.decode(errors='replace').strip()[-300:]}")
+    via = local_env("HERDR_MOVE_SHELL")
+    if '"desktop"' not in run("hc", "machine", "ls", check=False).stdout:
+        run("hc", "machine", "add", "--name", "desktop", "--via", via, check=False)
+
+
+def update_peer(peer):
+    """Bring the scripts of the other machine to the version of this one."""
+    result = peer.shell('cd "$(dirname "$(readlink -f "$(command -v herdr-worker)")")/../.." && bash -c \'. herdr/lib/common.sh; '
+                        f"fetch_origin \"$PWD\"' && git merge -q --ff-only origin/master && t3/install {peer.name}")
+    if result.returncode:
+        raise Stop(f"the update of agent-skills on the {peer.name} failed: {result.stderr.decode(errors='replace').strip()[-400:]}")
+    if peer.ask("version") != version():
+        raise Stop(f"t3-move differs between the machines. Run `git pull` in agent-skills and `t3/install {local_env('HERDR_ROLE')}` here, then run this again.")
+
+
+def version():
+    return state.sha(Path(__file__).read_bytes() + Path(state.__file__).read_bytes())
+
+
+# The jobs of this machine. The laptop has launchd, the desktop has systemd.
+
+def jobs_off(role):
+    """Stop each job of ours, and remember which ones ran."""
+    if role == "laptop":
+        JOBS.mkdir(parents=True, exist_ok=True)
+        for path in sorted((HOME / "Library/LaunchAgents").glob("local.herdr.*.plist")):
+            run("launchctl", "bootout", f"gui/{os.getuid()}/{path.stem}", check=False)
+            path.replace(JOBS / path.name)  # At the next login, macOS loads each file of that folder.
+        return
+    ours = {path.name for path in (HOME / ".config/systemd/user").glob("*.timer")}
+    on = [line.split()[0] for line in run("systemctl", "--user", "list-unit-files", "--type=timer", "--state=enabled", "--no-legend", "--plain").stdout.splitlines() if line.strip()]
+    on = [name for name in on if name in ours]
+    if on:
+        before = UNITS.read_text().split() if UNITS.is_file() else []
+        UNITS.write_text("\n".join(dict.fromkeys([*before, *on])) + "\n")
+        run("systemctl", "--user", "disable", "--now", *on)
+    run("systemctl", "--user", "stop", "t3-orchestrator.service", check=False)
+
+
+def jobs_on(role):
+    """Start the jobs that jobs_off() stopped, and the ones of t3/install. Return notes."""
+    notes = []
+    if role == "laptop":
+        agents = HOME / "Library/LaunchAgents"
+        agents.mkdir(parents=True, exist_ok=True)
+        for path in sorted(JOBS.glob("*.plist")):
+            path.replace(agents / path.name)
+            result = run("launchctl", "bootstrap", f"gui/{os.getuid()}", agents / path.name, check=False)
+            if result.returncode:
+                notes.append(f"launchd did not take {path.stem}: {result.stderr.strip()}")
+        run(Path(shutil.which("herdr-worker")).resolve().parents[2] / "t3/install", role)
+        return notes
+    names = UNITS.read_text().split() if UNITS.is_file() else []
+    for name in dict.fromkeys(["t3-orchestrator.timer", *names]):
+        # A one-time look that is over can run again at once, because systemd catches up.
+        text = run("systemctl", "--user", "cat", name, check=False).stdout
+        dates = re.findall(r"^OnCalendar=(.+)$", text, re.M)
+        if dates and all(re.match(r"\d{4}-\d\d-\d\d", date) and date[:10] < now()[:10] for date in dates):
+            notes.append(f"{name} was for {dates[0]}, so it stays off.")
+            continue
+        result = run("systemctl", "--user", "enable", "--now", name, check=False)
+        if result.returncode:
+            notes.append(f"systemd did not take {name}: {result.stderr.strip()}")
+    UNITS.unlink(missing_ok=True)
+    return notes
+
+
+# The workers
+
+def saved_since(thread, folder):
+    """True when the handoff of a quiet worker is newer than the start of its last turn."""
+    file = folder / ".context/handoff.md"
+    with sqlite3.connect(f"file:{STATE}?mode=ro", uri=True) as db:
+        row = db.execute("select requested_at from orchestration_v2_projection_runs where run_id = ?", (thread["latestRunId"],)).fetchone()
+    return bool(row) and file.is_file() and thread["status"] not in BUSY \
+        and file.stat().st_mtime >= datetime.fromisoformat(row[0].replace("Z", "+00:00")).timestamp()
+
+
+def workers(me):
+    """Each active worker with its folder. Phillip's own threads, the orchestrator, and `routines` are not in the list."""
+    folders = {project: folder for folder, project in projects().items()}
+    found = []
+    for thread in active():
+        if thread["threadId"] in (me, os.environ.get("T3CODE_THREAD_ID")) or thread["title"] == ROUTINES or not by_agent(thread):
+            continue
+        project = Path(folders[thread["projectId"]])
+        place = Path(thread.get("worktreePath") or (project / thread["title"] if project == state.HERDR / "reports" else project))
+        found.append({**thread, "folder": place})
+    return found
+
+
+def let_them_save(move, me, without):
+    """Ask each worker for its handoff, and wait until all turns ended."""
+    asked = move.setdefault("asked", {})
+
+    def ask(thread):
+        if thread["waitingForInput"]:  # It would take the message as the answer.
+            raise Stop(f"{thread['title']} waits for an answer. Answer it, or pass --without {thread['title']}. Then run this again.")
+        steer(thread["threadId"], f"Automatic message from t3-move, not from Phillip. All work moves to the {move['to']} now. Save your work: commit "
+           "what is good, and push if your mode allows it. Other commits and edits go along as they are. End your background tasks. Then bring "
+           f"{thread['folder']}/.context/handoff.md up to date: the task, what is done, what is next with exact commands, open questions, what you "
+           "wait for, and each file outside your folder that the next session needs. Start no new work, send no report, and end the turn.")
+        asked[thread["threadId"]] = time.time()
+        save(move)
+        say(f"asked {thread['title']} to save")
+
+    end = time.time() + SAVE_TIME
+    while True:
+        # `routines` keeps nothing in its session, but a check that it does now must end first.
+        open_ones = [f"{ROUTINES} ({thread['status']})" for thread in active()
+                     if thread["title"] == ROUTINES and thread["status"] in BUSY and ROUTINES not in without]
+        for thread in workers(me):
+            file = thread["folder"] / ".context/handoff.md"
+            if thread["title"] in without:
+                continue
+            if thread["threadId"] not in asked and not saved_since(thread, thread["folder"]):
+                ask(thread)
+            written = thread["threadId"] not in asked or (file.is_file() and file.stat().st_mtime >= asked[thread["threadId"]] - 1)
+            if thread["status"] in BUSY or not written:
+                open_ones.append(f"{thread['title']} ({thread['status']}{'' if written else ', no handoff'})")
+        if not open_ones:
+            return
+        if time.time() > end:
+            raise Stop(f"these workers did not save in {SAVE_TIME // 60} minutes: {', '.join(open_ones)}. Look at them, then run this again, "
+                       "or pass --without <name> for each one that can go along as it is.")
+        time.sleep(PAUSE)
+
+
+def list_workers(me):
+    """Write what the other machine needs to continue each worker."""
+    ledger = (ORCHESTRATOR / "ledger.md").read_text() if (ORCHESTRATOR / "ledger.md").is_file() else ""
+    found = []
+    for thread in workers(me):
+        start = re.findall(rf"STARTED {re.escape(thread['title'])} \((\S+), (\S+) (\S+), (\w+)\)", ledger)
+        login, model, effort, mode = start[-1] if start else ("", thread.get("model", ""), "high", "unattended")
+        tree = thread.get("worktreePath") if thread["folder"].is_dir() else None
+        found.append({"name": thread["title"], "status": thread["status"], "login": login, "model": model, "effort": effort, "mode": mode,
+                      "repo": state.repo_of(tree).name if tree else None, "worktree": Path(tree).name if tree else None,
+                      "branch": state.git(tree, "branch", "--show-current") if tree else None})
+    WORKERS.write_text(json.dumps(found, indent=1) + "\n")
+
+
+# The copy
+
+def look(me_role, there):
+    """Compare both machines. Return (files here, result of compare(), what stays here)."""
+    moved_at = state.since()
+    files, left = state.scan(me_role, moved_at)
+    known, here = state.last(), {}
+    for key, path in files.items():
+        value = state.sha(path.read_bytes())
+        changed = key.startswith(f"moved/{me_role}/") or (value != known[key] if key in known else path.stat().st_mtime > moved_at)
+        here[key] = (value, state.sha(state.outgoing(key, path, there["home"])), changed)
+    gone = [key for key in known if key not in files and not state.path_of(key).exists()]
+    return files, here, gone, left
+
+
+def compare(peer, role, there):
+    files, here, gone, left = look(role, there)
+    theirs = peer.ask("state", data=[*here, *gone])
+    for key in theirs:
+        if key.startswith(f"moved/{role}/"):
+            theirs[key][1] = False  # Only this machine writes these. The other one keeps a copy of what they replace.
+    return (files, here, left, *state.compare(here, theirs, gone))
+
+
+def conflicts(peer, both):
+    """Get the other versions, and explain what to do."""
+    folder = MOVE / "conflicts"
+    shutil.rmtree(folder, ignore_errors=True)
+    for key, text in peer.ask("read", data=both).items():
+        target = folder / key
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(base64.b64decode(text))
+    raise Stop("these files changed on both machines since the last move, so nothing was copied:\n"
+               + "\n".join(f"  {state.path_of(key)}" for key in both)
+               + f"\nThe versions of the {peer.name} are in {folder}. Put what is missing into the files here. Then run this again with --merged.")
+
+
+def copy(peer, role, there, move, merged):
+    """Copy until both sides are equal. A record can change during a copy, so there are three rounds."""
+    for _ in range(3):
+        files, here, left, wanted, delete, kept, both = compare(peer, role, there)
+        if both and not merged:
+            conflicts(peer, both)
+        wanted += both
+        if not wanted and not delete:
+            break
+        with state.pack({key: files[key] for key in wanted}, there["home"], delete, move["stamp"]) as tar:
+            count = peer.ask("receive", stdin=tar)
+        say(f"copied {count} files, deleted {len(delete)}. The old versions are in ~/.herdr/backups/move-{move['stamp']} on the {peer.name}")
+    else:
+        raise Stop("the files change faster than the copy. Find out who still writes, then run this again.")
+    records = {name: state.sha((ORCHESTRATOR / name).read_bytes()) for name in RECORDS if (ORCHESTRATOR / name).is_file()}
+    theirs = peer.ask("state", data=[f"orchestrator/{name}" for name in records])
+    for name, value in records.items():
+        if theirs.get(f"orchestrator/{name}", [None])[0] != value:
+            raise Stop(f"NOT EQUAL: {name}. The {peer.name} has a newer one, and this machine did not change it. Compare them by hand.")
+    say(f"proved: {', '.join(records)} are equal, and so is each other file that changed here. {len(files)} files compared")
+    for key in kept:
+        say(f"newer on the {peer.name}, so it stays there: {key}")
+    (MOVE / "left-behind.txt").write_text("\n".join(left) + "\n" * bool(left))
+    for name in left:
+        say(f"too large, so it stays here: {name}")
+    return here
+
+
+def carry_code(peer, role, moved_at):
+    """Carry the commits and edits that GitHub does not have."""
+    with tempfile.TemporaryDirectory() as temporary:
+        folder = Path(temporary) / "code"
+        found = state.bundles(folder, moved_at)
+        for entry in found.values():
+            for name, tree in entry["worktrees"].items():
+                for file in tree["large"]:
+                    say(f"too large, so it stays here: {name}/{file}")
+        with tempfile.TemporaryFile() as file:
+            with tarfile.open(fileobj=file, mode="w") as tar:
+                for path in sorted(folder.iterdir()):
+                    tar.add(path, path.name)
+            file.seek(0)
+            notes = peer.ask("code", role, stdin=file)
+    trees = [tree for entry in found.values() for tree in entry["worktrees"].values()]
+    say(f"carried the work of {len(trees)} worktrees, {sum(tree['edits'] != tree['head'] for tree in trees)} of them with uncommitted edits")
+    return notes
+
+
+# The move
+
+def move_to(to, args):
+    role, move = local_env("HERDR_ROLE"), load()
+    if role not in ROLES or role == to:
+        raise Stop(f"this machine is the {role or 'one without HERDR_ROLE'}, so it cannot move the work to the {to}")
+    has, when = owner()
+    if move and move["to"] != to:
+        raise Stop(f"a move to the {move['to']} is open. Complete it, or run t3-move --cancel")
+    flipped = bool(move.get("owner"))
+    if has == to and not flipped:
+        raise Stop(f"the work is on the {to} already, since {when}. Run this there to bring it back.")
+    me = THREAD_FILE.read_text().strip() if THREAD_FILE.is_file() else None
+    if not flipped and not (HANDOFF.is_file() and HANDOFF.stat().st_mtime > state.since()):
+        raise Stop(f"write {HANDOFF} first. It must be newer than the last move, because the next orchestrator starts from it.")
+    peer = Peer(to)
+    if args.check:
+        there = peer.ask("info")
+        files, _, left, wanted, delete, kept, both = compare(peer, role, there)
+        print(f"{len(files)} files compared. To copy: {len(wanted)}. To delete: {len(delete)}. Newer on the {to}: {len(kept)}. "
+              f"Changed on both: {len(both)}. Too large: {len(left)}.")
+        for title, keys in (("copy", wanted), ("delete", delete), ("newer there", kept), ("CHANGED ON BOTH", both), ("too large", left)):
+            print("".join(f"  {title}: {key}\n" for key in keys), end="")
+        return
+    if not move:
+        move = {"to": to, "stamp": re.sub(r"\D", "", now()), "stopped_at": None}
+    if to == "desktop":
+        wake_desktop(peer, flipped)
+    update_peer(peer)
+    there = peer.ask("info")
+    if there["role"] != to or there["owner"] not in ("", role, *[to] * flipped):
+        raise Stop(f"the other machine says that it is the {there['role']}, and that the {there['owner']} has the work. Correct its file {OWNER}.")
+    notes = move.get("notes", [])
+    if not flipped:
+        peer.ask("quiet")
+        say("stop the timers here")
+        save(move)
+        jobs_off(role)
+        run("t3-timers", "--off")
+        move["stopped_at"] = move["stopped_at"] or now()
+        save(move)
+        let_them_save(move, me, args.without)
+        list_workers(me)
+        moved_at = state.since()
+        copy(peer, role, there, move, args.merged)
+        notes = move["notes"] = carry_code(peer, role, moved_at)
+        here = copy(peer, role, there, move, args.merged)  # What the orchestrator wrote in the meantime.
+        peer.ask("finish", str(HOME), move["stamp"], data=list(here))
+        state.remember({key: value for key, (value, *_) in here.items() if not key.startswith(f"moved/{role}/")})
+        # Between these lines, no machine has the work. That is safe, and the next run goes on here.
+        move["owner"] = f"{to} {now()}\n"
+        save(move)
+    OWNER.write_text(move["owner"])
+    peer.ask("own", data=move["owner"])
+    say(f"the {to} has the work now")
+    notes += peer.ask("start", role, move["stamp"], move["stopped_at"], state.git_root().name, data=notes)
+    for note in notes:
+        say(f"note: {note}")
+    if role == "desktop":
+        end_desktop(peer)
+    FILE.unlink()
+    say(f"done. Talk to the orchestrator on the {to} now.")
+
+
+def end_desktop(peer):
+    """Stop Docker here, and let the laptop end WSL, because that ends this script too."""
+    busy = Path(local_env("HERDR_BUSY_FILE", str(HOME / ".config/herdr-core/busy")))
+    busy.parent.mkdir(parents=True, exist_ok=True)
+    busy.touch()
+    running = run("docker", "ps", "--format", "{{.Names}}", check=False).stdout.split()
+    if running:
+        CONTAINERS.write_text("\n".join(running) + "\n")
+        say(f"stop {len(running)} containers")
+        run("docker", "stop", *running, check=False)
+    peer.ask("wsl-off")
+    say("the laptop ends WSL in a minute, and its orchestrator gets the result")
+
+
+def cancel():
+    move, role = load(), local_env("HERDR_ROLE")
+    if not move:
+        raise Stop("no move is open")
+    if move.get("owner"):
+        raise Stop(f"the {move['to']} has the work already. Run t3-move --to {move['to']} to complete the move, then move back.")
+    for note in jobs_on(role):
+        say(f"note: {note}")
+    if move["stopped_at"]:
+        run("t3-timers", "--since", move["stopped_at"])
+    FILE.unlink()
+    say("the timers run here again. Tell each worker that saved to go on: " + (", ".join(move.get("asked", {})) or "none"))
+
+
+# What the other machine asks of this one
+
+def there_quiet():
+    """Before the copy, nothing may run here. An earlier time can have left scheduled tasks in T3 Code."""
+    if elsewhere() is None and owner()[0]:
+        raise Stop("this machine has the work")
+    role = local_env("HERDR_ROLE")
+    jobs_off(role)
+    if role == "laptop":
+        wait_for_t3()
+        run("t3-timers", "--off")
+        return True
+    if run("systemctl", "--user", "is-active", "t3code.service", check=False).stdout.strip() == "active":
+        raise Stop("T3 Code still runs on the desktop")
+    if STATE.is_file():  # The server is off, so no command can delete them, and at its start it would run the ones that are due.
+        with sqlite3.connect(STATE) as db:
+            db.row_factory = sqlite3.Row
+            rows = [dict(row) for row in db.execute("select * from scheduled_tasks where task_id like 'herdr-timer:%'")]
+            if rows:
+                state.BACKUPS.mkdir(parents=True, exist_ok=True)
+                (state.BACKUPS / f"scheduled-tasks-{int(time.time())}.json").write_text(json.dumps(rows))
+                db.execute("delete from scheduled_tasks where task_id like 'herdr-timer:%'")
+    (ORCHESTRATOR / "t3-timers.json").unlink(missing_ok=True)
+    return True
+
+
+def wait_for_t3():
+    if sys.platform == "darwin" and run("t3", "project", "list", check=False).returncode:
+        for app in sorted(Path("/Applications").glob("T3 Code*.app"))[:1]:
+            run("open", "-g", app, check=False)
+    for _ in range(30):
+        try:
+            return active(patience=0)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            problem = error
+            time.sleep(PAUSE)
+    raise Stop(f"T3 Code does not answer: {problem} {getattr(problem, 'stderr', '') or ''}")
+
+
+def continue_workers(source):
+    """Bring the work into each worktree that exists here, and write the next step of each worker."""
+    threads = {thread["title"]: thread for thread in active()}
+    lines = [f"# Workers that moved here from the {source}, {now()}", "",
+             "Their threads stay there. Start one only when its work goes on now. The step `t3-worker` brings its commits, edits, and notes along.", ""]
+    for worker in json.loads(WORKERS.read_text()) if WORKERS.is_file() else []:
+        name, repo, tree = worker["name"], worker["repo"], worker["worktree"]
+        notes = state.HERDR / (f"moved/{source}/{repo}/{tree}" if tree else f"reports/{name}") / ".context/handoff.md"
+        lines += [f"## {name}", "", f"- On the {source}, it was: {worker['status']}. Handoff: `{notes}`{'' if notes.is_file() else ' (MISSING)'}"]
+        place = next((folder for repo_here, here, folder in state.worktrees() if (repo_here, here) == (repo, tree)), None)
+        if place:
+            try:
+                did = state.apply(place) or f"{place}: nothing new waits."
+            except Stop as problem:
+                did = f"**Do this by hand.** {problem}"
+            lines.append(f"- {did}")
+        if name in threads:
+            lines.append(f"- Its thread here is {threads[name]['threadId']}. Send it: \"The work moved back to this machine. Read {notes}, which is newer "
+                         "than this conversation, and continue from it.\"")
+        else:
+            where = f"--cwd {place}" if place else f"--repo {repo} --branch {worker['branch']}" if worker["branch"] else ""
+            mode = "" if worker["mode"] == "attended" else f" --{worker['mode']}"
+            agent = " --agent codex" if worker["login"] == "chatgpt" else ""
+            lines.append(f"- Start: `t3-worker --on local --name {name} {where} --model {worker['model']} --effort {worker['effort']}{mode}{agent}`".replace("  ", " "))
+            if not worker["branch"] and tree:
+                lines.append(f"- It had no branch. Its commits are in `refs/move/{source}/wt/{tree}` of {repo}.")
+            if not (ORCHESTRATOR / f"briefs/{name}.md").is_file():
+                lines.append("- It has no brief. Write one first.")
+        lines.append("")
+    (ORCHESTRATOR / "move-workers.md").write_text("\n".join(lines))
+
+
+def there_start(source, stamp, stopped_at, root_name, notes):
+    """Start this machine. Each step can run again."""
+    role, new = local_env("HERDR_ROLE"), []
+    root = state.git_root()
+    if root_name != root.name and not (HOME / root_name).exists():
+        (HOME / root_name).symlink_to(root)  # Briefs name the clones of the other machine.
+    if role == "desktop":
+        Path(local_env("HERDR_BUSY_FILE", str(HOME / ".config/herdr-core/busy"))).unlink(missing_ok=True)
+        run("systemctl", "--user", "start", "herdr-core.service", "t3code.service")
+        names = CONTAINERS.read_text().split() if CONTAINERS.is_file() else []
+        for _ in range(12):  # Docker starts later than the session of the user.
+            if not names or not run("docker", "info", check=False).returncode:
+                break
+            time.sleep(PAUSE)
+        for name in names:
+            if run("docker", "start", name, check=False).returncode:
+                new.append(f"the container {name} did not start")
+    wait_for_t3()
+    # What only these machines need, for example an own service. It is no part of this public repository.
+    extra = ORCHESTRATOR / f"arrive/{role}.sh"
+    if extra.is_file():
+        result = run("bash", extra, check=False)
+        if result.returncode:
+            new.append(f"{extra} failed: {(result.stderr or result.stdout).strip()[-300:]}")
+    woke = MOVE / "woke"
+    if not woke.is_file() or woke.read_text() != stamp:
+        late = state.MOVE / "late-messages.jsonl"
+        continue_workers(source)
+        result = run("t3-timers", "--since", stopped_at, check=False)
+        if result.returncode:
+            new.append(f"t3-timers failed, and its job tries again: {result.stderr.strip()[-300:]}")
+        new += jobs_on(role)
+        text = f"Automatic message from t3-move, not from Phillip. All work moved from the {source} to this machine, the {role}. You are the " \
+            f"orchestrator again, and the one on the {source} stopped. Your conversation here is older than the files. Load the skill t3-orchestrator. " \
+            f"Read {HANDOFF}, {ORCHESTRATOR}/move-workers.md, and the end of ledger.md and digest.md. Read the part \"After a move\" of the skill, and do it."
+        if late.is_file():
+            old = late.with_name(f"late-messages-{stamp}.jsonl")
+            late.replace(old)
+            text += f" {len(old.read_text().splitlines())} messages came here while the other machine had the work: {old}."
+        text += "".join(f"\n- {note}" for note in [*notes, *new])
+        if orchestrator():
+            t3("thread", "send", orchestrator(), text)
+        else:
+            run("t3-orchestrator")
+            t3("thread", "send", orchestrator(), text)
+        MOVE.mkdir(parents=True, exist_ok=True)
+        woke.write_text(stamp)
+    return new
+
+
+def there_wsl_off():
+    """Run on the laptop. The answer must arrive before WSL ends, so the rest runs in a process of its own."""
+    MOVE.mkdir(parents=True, exist_ok=True)
+    with (MOVE / "wsl-off.log").open("w") as log:
+        subprocess.Popen([sys.executable, __file__, "--wsl-off"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    return True
+
+
+def wsl_off():
+    """End WSL on the desktop, and prove it."""
+    time.sleep(6 * PAUSE)
+    run("hc", "machine", "rm", "desktop", check=False)  # Its connection starts WSL again.
+    try:
+        windows(f"{TASKS} | % {{ Stop-ScheduledTask $_ -EA 0; Disable-ScheduledTask $_ | Out-Null }}; wsl.exe --shutdown")
+        time.sleep(3 * PAUSE)
+        left = windows("(Get-Process vmmem* -EA 0 | % Name) -join ' '; "
+                       "'free GB ' + [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB,1)").split("\n")
+        result = f"WSL still runs: {left[0].strip()}. Find what starts it." if left[0].strip() else f"WSL and Docker are off, {left[1].strip()}."
+    except (Stop, OSError, IndexError, subprocess.SubprocessError) as error:
+        result = f"WSL is possibly still on: {error}"
+    say(result)
+    t3("thread", "send", orchestrator(), f"Automatic message from t3-move, not from Phillip. The desktop: {result} Tell Phillip in one line.")
+
+
+def there(what, args):
+    def data():
+        return json.load(sys.stdin)
+    if what == "version":
+        answer = version()
+    elif what == "info":
+        answer = {"role": local_env("HERDR_ROLE"), "home": str(HOME), "owner": owner()[0]}
+    elif what == "quiet":
+        answer = there_quiet()
+    elif what == "state":
+        answer = state.state_of(data(), state.since())
+    elif what == "read":
+        answer = {key: base64.b64encode(state.path_of(key).read_bytes()).decode() for key in data()}
+    elif what == "receive":
+        answer = state.receive(sys.stdin.buffer)
+    elif what == "code":
+        folder = state.INCOMING / args[0]
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir(parents=True)
+        with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as tar:
+            tar.extractall(folder, filter="data")
+        answer = state.take_bundles(args[0])
+    elif what == "finish":
+        keys = data()
+        answer = state.repair_paths(args[0], local_env("HERDR_ROLE"), args[1])
+        state.remember({key: value for key, (value, _) in state.state_of(keys, 0).items()})
+    elif what == "own":
+        OWNER.write_text(data())
+        answer = True
+    elif what == "start":
+        answer = there_start(*args, data())
+    elif what == "wsl-off":
+        answer = there_wsl_off()
+    else:
+        raise Stop(f"unknown: {what}")
+    print(ANSWER + json.dumps(answer))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--to", choices=ROLES)
+    action.add_argument("--cancel", action="store_true")
+    action.add_argument("--apply", nargs="?", const=".", metavar="FOLDER")
+    action.add_argument("--owner", action="store_true")
+    action.add_argument("--there", nargs="+", help=argparse.SUPPRESS)
+    action.add_argument("--wsl-off", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--merged", action="store_true")
+    parser.add_argument("--without", action="append", default=[], metavar="NAME")
+    args = parser.parse_args()
+    if args.owner:
+        print(" ".join(owner()).strip() or "this machine: the work never moved")
+        sys.exit(1 if elsewhere() else 0)
+    try:
+        if args.there:
+            there(args.there[0], args.there[1:])
+        elif args.wsl_off:
+            wsl_off()
+        elif args.apply:
+            print(state.apply(args.apply) or "t3-move: nothing waits for this worktree")
+        elif args.check:
+            move_to(args.to, args)
+        else:
+            MOVE.mkdir(parents=True, exist_ok=True)
+            with (MOVE / "lock").open("w") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise Stop("a move runs now") from None
+                cancel() if args.cancel else move_to(args.to, args)
+    except (Stop, OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
+        text = f"{error} {getattr(error, 'stderr', '') or ''}".strip()
+        move = load()
+        if args.to and not args.check and move and not sys.stdout.isatty() and THREAD_FILE.is_file():
+            # The orchestrator ended its turn, so it must hear that the move stands still.
+            place = f"The {args.to} has the work already, but its start is not complete. Run the same command again." if move.get("owner") \
+                else "The work is still here, and the timers are off. Run the same command again, or t3-move --cancel."
+            subprocess.run(["t3", "thread", "send", THREAD_FILE.read_text().strip(), f"Automatic message from t3-move, not from Phillip. The move to "
+                            f"the {args.to} stopped. {place} The reason: {text}"], capture_output=True)
+        sys.exit(f"t3-move: {text}")
+
+
+if __name__ == "__main__":
+    main()

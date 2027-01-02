@@ -3,6 +3,8 @@
 
   t3-timers            create, change, and delete tasks until they match the file
   t3-timers --check    print the differences, and change nothing
+  t3-timers --since T  the same as without an option, after a move of the work: a daily check that was due since the UTC time T
+                       did not run on the other machine, so it runs now
   t3-timers --off      delete our scheduled tasks, because the work moves to the other machine. timers.md stays
 
 T3 Code has no cron, so one row can become more than one task. The column `to` names the thread that gets the prompt.
@@ -236,7 +238,8 @@ def main():
     check = sys.argv[1:] == ["--check"]
     if sys.argv[1:] == ["--off"]:
         return off()
-    if sys.argv[1:] and not check:
+    since = datetime.fromisoformat(sys.argv[2].replace("Z", "+00:00")) if sys.argv[1:2] == ["--since"] and len(sys.argv) == 3 else None
+    if sys.argv[1:] and not check and not since:
         sys.exit(__doc__)
     only_the_owner("t3-timers")
     me = orchestrator()
@@ -245,6 +248,8 @@ def main():
     try:
         with STATE_FILE.with_suffix(".lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)  # The timer of systemd and a run by hand must not start two workers.
+            if since:  # A later run does it when this one fails.
+                save_state({**load_state(), "since": since.isoformat()})
             update(me, check)
             if not check:
                 STATE_FILE.with_suffix(".failures").unlink(missing_ok=True)
@@ -278,7 +283,7 @@ def count_failure(me, error):
 
 def update(me, check):
     now = datetime.now()
-    state = json.loads(STATE_FILE.read_text()) if STATE_FILE.is_file() else {"watched": {}, "reported": {}}
+    state = load_state()
     done = finished(TIMERS.read_text(), now)
     for name in done:
         print(f"done {name}, so its row goes away")
@@ -362,7 +367,23 @@ def update(me, check):
             state["watched"].setdefault(task["id"], now.isoformat())
     for key in delete:
         state["watched"].pop(key, None)
+    if since := state.pop("since", None):
+        if keys := due_in_the_move(text, local(since), now):
+            print(f"due during the move, so it runs now: {', '.join(map(row_of, keys))}")
+            call(*[["scheduledTasks.runNow", {"id": key}] for key in keys])
     save_state(state)
+
+
+def due_in_the_move(text, since, now):
+    """The task of each daily row that was due while no machine had the work. Of one row, only the newest time counts."""
+    found = []
+    for name, when, _, _ in rows(text):
+        daily = [schedule for schedule in schedules(when, now) if schedule["type"] == "fixed_time"]
+        times = [(due, schedule) for schedule in daily if (due := last_due({"schedule": schedule}, now))]
+        due, schedule = max(times, key=lambda item: item[0], default=(None, None))
+        if due and since <= due and now - due < CATCH_UP and not noted(name, utc(due)):
+            found.append(f"{PREFIX}{name}:{suffix(schedule)}")
+    return found
 
 
 def off():
@@ -378,6 +399,11 @@ def off():
 
 def row_of(key):
     return key.removeprefix(PREFIX).rpartition(":")[0]
+
+
+def load_state():
+    state = json.loads(STATE_FILE.read_text()) if STATE_FILE.is_file() else {}
+    return {"watched": {}, "reported": {}, **state}
 
 
 def save_state(state):

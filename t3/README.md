@@ -7,9 +7,11 @@ The T3 setup uses the `herdr-*` scripts, worktrees, briefs, ledger, and worker r
 
 The setup has two machines:
 
-- The **desktop** runs Linux in WSL. The service `t3code.service` runs T3 Code there. The orchestrator and its workers
-  run on this machine.
-- The **laptop** runs the T3 Code app. The orchestrator can start a worker there with `t3-worker --on laptop`.
+- The **desktop** runs Linux in WSL. The service `t3code.service` runs T3 Code there.
+- The **laptop** runs the T3 Code app.
+
+One of them has the work: the orchestrator, its timers, and its records. That is normally the desktop, and it can start a
+worker on the laptop with `t3-worker --on laptop`. `t3-move` brings all work to the other machine. See "Move the work".
 
 `t3/install` does not install T3 Code or create `t3code.service`.
 
@@ -27,6 +29,7 @@ The setup has two machines:
 | `routines.md` | The rules for the worker `routines` and each other standing worker that a timer starts. |
 | `bin/t3-timers` | Makes the scheduled tasks equal to `timers.md`, starts the worker `routines`, and reports a timer without a result. |
 | `bin/t3-inbox` | Holds the messages to the orchestrator while Phillip is away, and prints them when he is back. See "Inbox". |
+| `bin/t3-move` | Moves all work between the two machines. See "Move the work". |
 | `bin/t3-note` | Writes one line to the digest. With `--send`, it sends the results for Phillip at 9:00 and 18:00. |
 | `bin/t3-openai-watch` | Tells the worker `routines` once about each jump in the OpenAI spend. It uses no model. See "OpenAI watch". |
 | `bin/t3-from-herdr` | Moves one live Claude Code session from a Herdr terminal into T3 Code, with its conversation. |
@@ -188,6 +191,47 @@ one machine full access to T3 Code on the other. Do these steps once for each di
 3. Run `t3 environment list`. It must show `reachable`.
 
 A link expires after 30 days. The list shows the date. To end a link, run `t3 environment unlink <id>`.
+
+## Move the work
+
+`t3-move --to laptop` and `t3-move --to desktop` move all work, for example when Phillip wants the memory of the desktop for a
+game. The command runs on the machine that has the work. The steps for the orchestrator are in `orchestrator-skill.md`.
+
+The file `~/.herdr/orchestrator/owner` names the machine that has the work. On the other machine, `t3-round`, `t3-timers`,
+`t3-takeover --auto`, `t3-orchestrator`, `t3-worker`, and `t3-openai-watch` refuse to run. `t3-note` and `hc send orchestrator` go to
+the machine with the work. Without this file, nothing changes.
+
+| Step | What `t3-move` does |
+|---|---|
+| 1 | On the way to the desktop, it starts WSL, and stops T3 Code there at once. |
+| 2 | It brings `agent-skills` on the other machine up to date and runs `t3/install` there. |
+| 3 | It deletes the scheduled tasks that an earlier time left on the other machine. A copy goes to `~/.herdr/backups`. |
+| 4 | It stops the timers on this machine, and asks each worker to save and to write `.context/handoff.md`. It waits up to 15 minutes. |
+| 5 | It copies the files, and compares them by hash. |
+| 6 | It carries the commits and edits of each worktree that GitHub does not have. |
+| 7 | It writes `owner` on both machines. |
+| 8 | It starts the timers on the other machine, runs each daily check that was due in between, and wakes the orchestrator. |
+| 9 | On the way to the laptop, it stops Docker and WSL, and the laptop sends the free memory to its orchestrator. |
+
+**Files.** The orchestrator folder, the memory of Claude Code, the top three levels of the reports, and `.context` of each worktree go
+along. Of the reports, a file over 1 MB or a picture goes along only when it changed since the last move. A file over 20 MB stays. The output
+names it. Each version that the move replaces is in `~/.herdr/backups/move-<time>` on the other machine.
+
+**Changes on both sides.** `~/.herdr/move/last.jsonl` has the hash of each file after the last move. When both machines changed a
+file, the move stops before it copies anything, and puts the other versions in `~/.herdr/move/conflicts`.
+
+**Paths.** The home folder changes in each text file, also in a file that no run copied. Three things stay as they are: the ledger, the digest, and the
+support tracker, a line that names both home folders, and a line with `rhome=`. A paragraph that starts with `**LAPTOP NOTE`, `**DESKTOP NOTE`, or
+`**MOVE NOTE` is only true on one machine, so it does not go along.
+
+**Commits and edits.** They travel as a Git bundle, so merges and hashes stay the same. The worktree of the worker does not
+change. On the other machine, `t3-worker` applies them when it creates the worktree, and `t3-move` applies them to a worktree that
+exists. To do it by hand, run `t3-move --apply <folder>`. It refuses when that worktree has other work.
+
+**What only your machines need.** A script `~/.herdr/orchestrator/arrive/laptop.sh` or `arrive/desktop.sh` runs on that machine before its timers
+start, for example to install an own service.
+
+Before the first move, set `HERDR_MOVE_SHELL` and `HERDR_WINDOWS_SSH` on the laptop. `herdr/local.env.example` shows them.
 
 ## Move from Herdr
 

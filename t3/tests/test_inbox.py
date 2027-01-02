@@ -44,6 +44,20 @@ class Inbox(ScratchHome):
     def typed(self, age):
         self.message("Do this.", TYPED, age, run="typed")
 
+    def test_messages_after_the_work_moved_away(self):
+        self.write(self.home / ".config/herdr-core/local.env", "HERDR_ROLE=laptop\n")
+        self.write(self.folder / "owner", "desktop 2027-01-03T00:00:00Z\n")
+        self.message("A late report", AGENT)
+        self.assertEqual(self.hook("A late report"), "held")
+        late = self.home / ".herdr/move/late-messages.jsonl"
+        self.assertEqual(json.loads(late.read_text())["text"], "A late report")
+        self.message("I write here.", TYPED)
+        self.assertEqual(self.hook("I write here."), "passed")
+        self.assertFalse((self.folder / "inbox.jsonl").exists())
+        self.write(self.folder / "owner", "laptop 2027-01-04T00:00:00Z\n")
+        self.message("Automatic message from t3-move, not from Phillip. All work moved.", AGENT)
+        self.assertEqual(self.hook("Automatic message from t3-move, not from Phillip. All work moved."), "passed")
+
     def hook(self, prompt, session="s1"):
         """Return "held", "passed", or the text that the hook adds."""
         data = json.dumps({"prompt": prompt, "session_id": session})

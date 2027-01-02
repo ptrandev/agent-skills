@@ -66,7 +66,11 @@ def inbox_hook(path):
 
 
 def launch_agents():
-    """Put the jobs of launchd in place, and load each one that changed. launchd reads a file only when it loads it."""
+    """Put the jobs of launchd in place, and load each one that changed. launchd reads a file only when it loads it.
+    While the desktop has the work, no job runs here. t3-move runs this again when the work comes back."""
+    owner = HOME / ".herdr/orchestrator/owner"
+    if owner.is_file() and owner.read_text().split()[:1] == ["desktop"]:
+        return
     (HOME / ".herdr/logs").mkdir(parents=True, exist_ok=True)
     for source in sorted((HERE / "launchd").iterdir()):
         target = HOME / "Library/LaunchAgents" / source.name
@@ -96,7 +100,7 @@ def main():
     copy(HERE / "session.md", SETUP / "session.md")
     copy(HERE / "cleanup.md", SETUP / "cleanup.md")
     copy(HERE / "routines.md", SETUP / "routines.md")
-    for name in ("threads.py", "logins.py", "inbox.py", "rpc.mjs"):
+    for name in ("threads.py", "logins.py", "inbox.py", "move_state.py", "rpc.mjs"):
         copy(HERE / "lib" / name, SETUP / name)
     if name := browser():
         with (SETUP / "session.md").open("a") as rules:
@@ -104,7 +108,7 @@ def main():
                 "\n**Claude in Chrome.** It works only with the login Claude Ultra, because the extension is signed in to "
                 f'that account. Select the browser before your first browser action: the one named "{name}", else the one '
                 "with `isLocal` true, else another connected one. Name the browser in your report.\n")
-    for name in ("model-gate", "t3-backup", "t3-codex", "t3-from-herdr", "t3-hc", "t3-inbox", "t3-note", "t3-openai-watch", "t3-orchestrator",
+    for name in ("model-gate", "t3-backup", "t3-codex", "t3-from-herdr", "t3-hc", "t3-inbox", "t3-move", "t3-note", "t3-openai-watch", "t3-orchestrator",
                  "t3-round", "t3-takeover", "t3-tell", "t3-timers", "t3-worker", "t3-worktree-setup", "t3-wt-archive"):
         copy(HERE / "bin" / name, HOME / ".local/bin" / name, 0o755)
     for agent in (".claude", ".agents"):

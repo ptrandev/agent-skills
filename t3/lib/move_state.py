@@ -144,11 +144,11 @@ def homes(text, old, new):
     """Change the paths of one home folder to those of the other one. A line that names both homes explains a move, and a
     line with `rhome=` belongs to a move script, so both stay."""
     old, new = str(old).encode(), str(new).encode()
-    plain = re.compile(re.escape(old) + rb"(?![\w-])")
+    plain, other = (re.compile(re.escape(home) + rb"(?![\w-])") for home in (old, new))
     folder = re.compile(rb"(?<!\w)" + re.escape(encoded(old.decode()).encode()) + rb"(?=-)")
     if not plain.search(text) and not folder.search(text):
         return text
-    return b"".join(line if b"rhome=" in line or (new in line and old in line)
+    return b"".join(line if b"rhome=" in line or (plain.search(line) and other.search(line))
                     else folder.sub(encoded(new.decode()).encode(), plain.sub(new, line)) for line in text.splitlines(keepends=True))
 
 
@@ -240,8 +240,10 @@ def receive(stream):
     BACKUPS.mkdir(parents=True, exist_ok=True)
     MOVE.mkdir(parents=True, exist_ok=True)
     with tarfile.open(fileobj=stream, mode="r|gz") as tar, LAST.open("a") as journal:
-        orders = json.loads(tar.extractfile(tar.next()).read())
         for member in tar:
+            if member.name == "orders.json":  # It comes first.
+                orders = json.loads(tar.extractfile(member).read())
+                continue
             key = member.name.removeprefix("files/")
             path, data = path_of(key), tar.extractfile(member).read()
             back_up(key, path, orders["stamp"])
@@ -309,7 +311,9 @@ def snapshot(folder):
 
 def on_server(clone):
     """The commits that the other machine can fetch."""
-    result = subprocess.run(["git", "-C", str(clone), "ls-remote", "--heads", "origin"], capture_output=True, text=True,
+    # As in herdr/lib/common.sh: in WSL, the helper of Git is a Windows program that waits for a click.
+    login = ["-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential"]
+    result = subprocess.run(["git", "-C", str(clone), *(login if shutil.which("gh") else []), "ls-remote", "--heads", "origin"], capture_output=True, text=True,
                             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
     if result.returncode:
         raise Stop(f"origin of {clone} does not answer: {result.stderr.strip()[-300:]}")
@@ -348,12 +352,12 @@ def bundles(folder, moved_at):
         entry["bundle"] = bool(new)
         if not new:
             continue
-        orders = "\n".join(f"update {ref} {commit}" for ref, commit in new.items())
+        orders = "".join(f"update {ref} {commit}\n" for ref, commit in new.items())
         git(clone, "update-ref", "--stdin", data=orders.encode())
         try:
             git(clone, "bundle", "create", str(folder / f"{name}.bundle"), "--stdin", data="\n".join([*new, *unknown]).encode())
         finally:
-            git(clone, "update-ref", "--stdin", data="\n".join(f"delete {ref}" for ref in new).encode())
+            git(clone, "update-ref", "--stdin", data="".join(f"delete {ref}\n" for ref in new).encode())
     (folder / "code.json").write_text(json.dumps(found, indent=1))
     return found
 
