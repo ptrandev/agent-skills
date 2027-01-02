@@ -301,7 +301,9 @@ def snapshot(folder):
         env = {"GIT_INDEX_FILE": f"{temporary}/index"}
         if index.is_file():
             shutil.copy2(index, env["GIT_INDEX_FILE"])  # Git then reads only the files that changed.
-        git(folder, "add", "-A", "--", ".", ":(exclude,top).context", *[f":(exclude,top,literal){name}" for name in large], env=env)
+        # Git refuses an exclude that names an ignored folder, and it skips an ignored folder anyway.
+        ignored = not subprocess.run(["git", "-C", str(folder), "check-ignore", "-q", ".context"], capture_output=True).returncode
+        git(folder, "add", "-A", "--", ".", *([] if ignored else [":(exclude,top).context"]), *[f":(exclude,top,literal){name}" for name in large], env=env)
         tree = git(folder, "write-tree", env=env)
     if tree == git(folder, "rev-parse", "HEAD^{tree}"):
         return head, head, large

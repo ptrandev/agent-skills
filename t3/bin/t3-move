@@ -168,7 +168,10 @@ def jobs_off(role):
             path.replace(JOBS / path.name)  # At the next login, macOS loads each file of that folder.
         return
     ours = {path.name for path in (HOME / ".config/systemd/user").glob("*.timer")}
-    on = [line.split()[0] for line in run("systemctl", "--user", "list-unit-files", "--type=timer", "--state=enabled", "--no-legend", "--plain").stdout.splitlines() if line.strip()]
+    listed = run("systemctl", "--user", "list-unit-files", "--type=timer", "--state=enabled", "--no-legend", "--plain", check=False)
+    if listed.returncode and listed.stderr.strip():  # An empty list also returns 1, without a message.
+        raise Stop(f"systemctl --user list-unit-files failed: {listed.stderr.strip()[-400:]}")
+    on = [line.split()[0] for line in listed.stdout.splitlines() if line.strip()]
     on = [name for name in on if name in ours]
     if on:
         before = UNITS.read_text().split() if UNITS.is_file() else []
