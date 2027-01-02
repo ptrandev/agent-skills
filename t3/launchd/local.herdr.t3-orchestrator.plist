@@ -6,6 +6,7 @@
 	<string>local.herdr.t3-orchestrator</string>
 	<key>ProgramArguments</key>
 	<array>
+		<string>@HOME@/.local/bin/no-icloud</string>
 		<string>@HOME@/.local/bin/t3-round</string>
 	</array>
 	<key>EnvironmentVariables</key>

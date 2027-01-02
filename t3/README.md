@@ -34,6 +34,7 @@ worker on the laptop with `t3-worker --on laptop`. `t3-move` brings all work to 
 | `bin/t3-openai-watch` | Tells the worker `routines` once about each jump in the OpenAI spend. It uses no model. See "OpenAI watch". |
 | `bin/t3-from-herdr` | Moves one live Claude Code session from a Herdr terminal into T3 Code, with its conversation. |
 | `bin/t3-tell` | Sends a message to a thread by its name. |
+| `bin/no-icloud` | Runs a command that cannot open iCloud Drive. See "iCloud Drive". |
 | `bin/t3-hc` | Stands in front of `hc`, so that `hc send <name>` also reaches T3 threads. |
 | `bin/t3-wt-archive` | Removes a worktree with `herdr-wt-archive`. It refuses the worktree of an active thread. |
 | `bin/t3-worktree-setup` | Copies the ignored env files into a worktree that T3 Code creates, and runs the setup hook of the repo. |
@@ -179,6 +180,30 @@ loads each one that changed. The logs are in `~/.herdr/logs`.
 
 `install` keeps each setting that it does not own. Before its first change of `~/.t3/userdata/settings.json`, it copies the file to
 `settings.json.before-herdr-setup` in the same folder. Later runs keep that copy.
+
+## iCloud Drive
+
+On 2 January 2027, a worker ran `find /`. macOS then downloaded 29 GB of old iCloud files onto an almost full disk. Since then,
+`no-icloud` starts the commands of the agents on a Mac in a sandbox of macOS. Inside it, `~/Library/Mobile Documents`, `~/Desktop`,
+and `~/Documents` answer "Operation not permitted", also through a link. iCloud syncs all three. `~/Downloads` stays open.
+Put a file for an agent there.
+
+| Start | Where the block is |
+|---|---|
+| Each shell command, hook, and MCP server of Claude Code, on every login | `CLAUDE_CODE_SHELL_PREFIX` in `settings.json`, from `scripts/link-skills` |
+| The Read tool of Claude Code | The deny rules in `settings.json`, from `scripts/link-skills` |
+| Claude Code and Codex in a Herdr terminal | `herdr/lib/worker-terminal.sh` |
+| The two jobs in `launchd/` | `ProgramArguments` in each file |
+| `codex` on the laptop, also from T3 Code | The last line of `~/.local/bin/codex`, which is not in this repository |
+
+- macOS has no privacy switch for iCloud Drive that stops T3 Code. Full Disk Access is off for it, and it still read the folder.
+- The setting `binaryPath` in T3 Code does the same for a whole session. A change of it stops every running session of that login.
+- These ways go around the block: a program that starts `sandbox-exec` itself (`codex exec -s read-only` does), a command that `hc`,
+  `launchctl`, or another service starts, the Codex in the ChatGPT app and in VS Code, and a session in the Claude app.
+  So the rule stays: never search `/`, `~`, or `~/Library` as a whole.
+- To make sure that the block works, run `ls "$HOME/Library/Mobile Documents"` in a session. It must fail.
+- To turn it off, remove `CLAUDE_CODE_SHELL_PREFIX` and the three `deny` rules from each `settings.json`. Running sessions keep
+  the prefix until they end, so leave `~/.local/bin/no-icloud` in place.
 
 ## Link the machines
 

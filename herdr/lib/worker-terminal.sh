@@ -40,6 +40,11 @@ print(json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "com
     [ -z "$session" ] || command+=(--resume "$session")
   fi
 
+  # Agents must not open iCloud Drive. t3/README.md, "iCloud Drive", owns the reason.
+  if [ -x "$HOME/.local/bin/no-icloud" ]; then
+    command=("$HOME/.local/bin/no-icloud" "${command[@]}")
+  fi
+
   RESUME_ARGV=("$worker" --resume)
   if [ -n "$session" ]; then
     exec_resumable "${command[@]}" "$restarted"

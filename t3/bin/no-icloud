@@ -1,0 +1,25 @@
+#!/bin/bash
+# Runs a command that cannot read, list, or change iCloud Drive, or the Desktop and Documents folders that iCloud syncs.
+# Its child processes cannot either. On a system without iCloud, it runs the command unchanged.
+#
+#   no-icloud COMMAND ARG...     run a program (Herdr, codex, and launchd use this form)
+#   no-icloud 'COMMAND LINE'     run a shell line (Claude Code uses this form, through CLAUDE_CODE_SHELL_PREFIX)
+#
+# A search that enters iCloud Drive makes macOS download the files. The macOS privacy settings have no switch for it.
+cloud="$HOME/Library/Mobile Documents"
+
+[ $# -gt 0 ] || { echo "usage: no-icloud COMMAND ARG... | no-icloud 'COMMAND LINE'" >&2; exit 2; }
+[ $# -gt 1 ] || set -- /bin/bash -c "$1"
+
+# Linux has no such folder. Inside the block, the folder is not readable, and macOS refuses a second sandbox.
+[ -r "$cloud" ] || exec "$@"
+
+# These programs fail inside a sandbox, so they run outside it: ps, top, sudo, and crontab change the user, `launchctl list`
+# shows an empty list, and sandbox-exec (Swift builds, Codex) and Chrome make a sandbox of their own.
+exec /usr/bin/sandbox-exec -D "CLOUD=$cloud" -D "DESKTOP=$HOME/Desktop" -D "DOCUMENTS=$HOME/Documents" -p '(version 1)
+(allow default)
+(deny file-read* file-write* (subpath (param "CLOUD")) (subpath (param "DESKTOP")) (subpath (param "DOCUMENTS")))
+(allow process-exec* (with no-sandbox)
+  (literal "/bin/ps") (literal "/usr/bin/top") (literal "/usr/bin/sudo") (literal "/usr/bin/crontab")
+  (literal "/bin/launchctl") (literal "/usr/bin/sandbox-exec")
+  (regex #"/(Google Chrome|Google Chrome for Testing|Chromium|chrome-headless-shell)$"))' "$@"
