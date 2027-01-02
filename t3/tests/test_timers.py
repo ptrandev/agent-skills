@@ -111,6 +111,19 @@ class Timers(unittest.TestCase):
         changed = self.plan(text.replace("Do b.", "Do c."), tasks)[0]
         self.assertEqual([task["title"] for task in changed], ["a", "b"])
 
+    def test_a_row_that_was_due_during_a_move(self):
+        """Another machine had the task. A row of a worker runs once here, and a row with a result goes away."""
+        text = HEAD + "| due | 2026-12-28 19:00 | no | routines | Do it. |\n| old | 2026-12-28 07:00 | no | routines | Do it. |\n"
+        (task,), delete, overdue = self.plan(text, [])
+        self.assertEqual((task["id"], task["threadId"]), ("herdr-timer:due:202612281900", "r"))
+        self.assertEqual(task["schedule"], {"type": "once", "runAt": "2026-12-28T20:02:00-05:00"})
+        self.assertEqual((delete, overdue), ([], ["old"]))
+        self.assertEqual(self.plan(text, [self.task(task)]), ([], [], ["due", "old"]))  # It waits for its time.
+        self.assertEqual(self.plan(text, [self.task(task, lastRunAt="2026-12-29T01:02:00Z")]), ([], [], ["old"]))
+        self.assertEqual(self.timers.finished(text, self.now), [])
+        self.digest("2026-12-28T23:59:00Z old: too early for due", "2026-12-29T00:03:00Z due: good")
+        self.assertEqual(self.timers.finished(text, self.now), ["due", "old"])
+
     def test_owner_of_a_row(self):
         text = HEAD + "| a | 23 10 * * * | yes | routines | Do a. |\n| b | 24 10 * * * | yes | watch | Do b. |\n" \
             "| c | 25 10 * * * | yes | gone | Do c. |\n"

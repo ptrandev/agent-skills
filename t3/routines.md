@@ -21,6 +21,16 @@ The orchestrator reads a very long context at each message. **You exist so that 
 | A deadline passes before the next summary | Do the approved step for it. Without an approval, send it to the orchestrator. |
 | You did not do the check, or a step failed twice | Send it to the orchestrator, with the error. **Never** write such a run as "nothing new". |
 
+The work moves between the desktop and the laptop. An older prompt can then name things of the other machine:
+
+| The prompt names | Do this |
+|---|---|
+| A thread id that is not here | Find the thread by its title with `t3_thread_list`. |
+| A worker that has no thread here | Do a read-only check yourself. For more, start the worker from its handoff. |
+| A folder in `~/.herdr/worktrees` that is not here | Its notes are in `~/.herdr/moved/<other machine>/<folder>/.context`. |
+| A file that is not here | Say so in the digest, and ask the worker that owns it. **Never** start the other machine for it. |
+| "Both machines", while `~/.herdr/orchestrator/owner` names this one | Do it on this machine only. |
+
 Send to the orchestrator with `t3_thread_send` and the id after `Parent thread:`. Send one message for each case, in at
 most six lines. Send every other question or finding to the worker that owns it.
 

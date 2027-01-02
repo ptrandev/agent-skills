@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# What the timer runs every 5 minutes: systemd on the desktop, launchd on the laptop.
+# It looks after the logins of the workers, the timers, the summary, the inbox, and the orchestrator, in this order.
+# A step that fails or hangs does not stop the later ones. The exit code is 1 when a step failed.
+
+[ "$(uname)" != Darwin ] || {
+  # Without this, the Mac sleeps after a minute without input, and no timer runs. It works only on the charger, and it ends
+  # 10 minutes after the last round.
+  caffeinate -s -t 600 </dev/null >/dev/null 2>&1 &
+  # launchd adds to one file and never cuts it. The same file must stay, because this run writes to it.
+  log=$HOME/.herdr/logs/t3-orchestrator.log
+  [ "$(stat -f %z "$log" 2>/dev/null || echo 0)" -lt 2000000 ] || { tail -n 5000 "$log" >"$log.new" && cat "$log.new" >"$log" && rm "$log.new"; }
+}
+
+failed=0
+step() {
+  limit=$1; shift
+  timeout -k 10 "$limit" "$@"
+  code=$?
+  [ "$code" = 0 ] || { failed=1; echo "t3-round: $* ended with $code"; }
+}
+
+echo "t3-round: start $(date -u +%FT%TZ)"
+# An update can put back the own link of a command. A command that is no link stays as it is.
+for name in hc codex; do [ ! -L "$HOME/.local/bin/$name" ] || "t3-$name" on | grep -vx 'already on'; done
+step 10m t3-takeover --auto  # A move of 16 workers took 47 s.
+step 5m t3-timers
+step 2m t3-note --send
+step 2m t3-inbox --pass-on
+step 4m t3-orchestrator --watch
+echo "t3-round: end $(date -u +%FT%TZ), $([ "$failed" = 0 ] && echo good || echo "a step failed")"
+exit "$failed"

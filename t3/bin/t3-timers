@@ -13,7 +13,8 @@ timer, `routines` gets one message to run it again. If the line is still missing
 gets one, because silence must not hide a broken check. Nobody else reads the member channels, so the message about the row
 `support-triage` starts with EMERGENCY and passes the inbox while Phillip is away. It comes once, until the row has a result
 again. A message about this script itself does the same, when it failed for half an hour. A one-time row of a worker
-goes away after its line is there. The orchestrator deletes its own one-time rows.
+goes away after its line is there. The orchestrator deletes its own one-time rows. A one-time row that was due while the work
+moved to this machine has no task here, so it runs once now, up to 12 hours late.
 """
 
 import fcntl
@@ -37,6 +38,7 @@ MEMBERS = "support-triage"  # The only reader of the member channels.
 RUNNING = timedelta(minutes=30)  # A run of it that started this short ago can still give the result.
 MOST_HOLD = timedelta(minutes=60)  # After a night when the machine was off, its run can wait behind others. Then it is an outage.
 MOST_FAILURES = 6  # Runs of this script in a row, one each 5 minutes.
+SOON = timedelta(minutes=2)  # T3 Code takes only a time that is not over.
 MOST_TASKS = 24  # For one row. A row with more times is a mistake, or it needs an interval.
 
 
@@ -149,9 +151,13 @@ def plan(text, tasks, now, threads, me):
             wanted.add(key)
             old = known.get(key)
             if schedule["type"] == "once" and datetime.fromisoformat(schedule["runAt"]) <= now.astimezone():
-                if not old or not old["lastRunAt"]:
+                if old and old["lastRunAt"]:
+                    continue
+                late = now.astimezone() - datetime.fromisoformat(schedule["runAt"])
+                if old or to == "orchestrator" or late > CATCH_UP:
                     overdue.append(name)
-                continue
+                    continue
+                schedule = {"type": "once", "runAt": (now + SOON).astimezone().isoformat()}
             new = {"title": name if len(found) == 1 else f"{name} {suffix(schedule)}", "prompt": text_of_task,
                    "threadId": thread, "threadMode": "continue" if thread == me else "fresh_session", "enabled": True}
             if not old or any(old[field] != value for field, value in new.items()) \
@@ -195,11 +201,10 @@ def utc(moment):
     return f"{moment.astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
 
 
-def finished(text, watched, now):
-    """The names of the one-time rows of workers whose result is in the digest."""
+def finished(text, now):
+    """The names of the one-time rows of workers whose result is in the digest, also when another machine ran them."""
     return [name for name, when, to, _ in rows(text)
             if to != "orchestrator" and re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", when)
-            and any(key.startswith(f"{PREFIX}{name}:") for key in watched)
             and datetime.fromisoformat(when) <= now and noted(name, utc(datetime.fromisoformat(when)))]
 
 
@@ -270,7 +275,7 @@ def count_failure(me, error):
 def update(me, check):
     now = datetime.now()
     state = json.loads(STATE_FILE.read_text()) if STATE_FILE.is_file() else {"watched": {}, "reported": {}}
-    done = finished(TIMERS.read_text(), state["watched"], now)
+    done = finished(TIMERS.read_text(), now)
     for name in done:
         print(f"done {name}, so its row goes away")
     if done and not check:

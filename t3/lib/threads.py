@@ -99,7 +99,9 @@ def by_agent(thread):
 
 def active_on(machine):
     """Return the active threads that agents started on another machine, with their field `stop` (logins.py), or [] when
-    it does not answer."""
+    it does not answer. When the orchestrator runs on that machine itself, active() already has them."""
+    if machine == local_env("HERDR_ROLE"):
+        return []
     try:
         result = subprocess.run(["hc", "exec", "--on", machine, "--timeout", "25", "--", "sh", "-c",
                                  "PATH=$HOME/.local/bin:$PATH exec python3 ~/.t3/setup/logins.py"],

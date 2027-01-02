@@ -60,6 +60,14 @@ class Retry(unittest.TestCase):
         self.assertTrue(all(call == list(args) for call in calls))
         return answer, len(calls)
 
+    def test_the_machine_of_the_orchestrator_is_not_another_machine(self):
+        env = self.home / "local.env"
+        env.write_text("HERDR_ROLE=laptop\n")
+        with mock.patch.dict(os.environ, HERDR_LOCAL_ENV=str(env)), \
+                mock.patch.object(self.threads.subprocess, "run", wraps=subprocess.run) as run:
+            self.assertEqual(self.threads.active_on("laptop"), [])
+            self.assertNotIn("hc", [call.args[0][0] for call in run.call_args_list])
+
     def waits(self):
         return [call.args[0] for call in self.sleep.call_args_list]
 

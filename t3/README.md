@@ -36,7 +36,9 @@ The setup has two machines:
 | `bin/t3-worktree-setup` | Copies the ignored env files into a worktree that T3 Code creates, and runs the setup hook of the repo. |
 | `cleanup.md` | The changes to the Herdr cleanup procedure. The cleanup worker reads it. |
 | `lib/` | The connection of the scripts in `bin/` to T3 Code. `rpc.mjs` needs Node 22 or later. |
-| `systemd/` | Three timers. One runs `t3-takeover --auto`, `t3-timers`, `t3-note --send`, `t3-inbox --pass-on`, and `t3-orchestrator --watch` every five minutes. Another runs `t3-backup` once a day. The third runs `t3-openai-watch` every hour. `install` copies it on the desktop only. |
+| `bin/t3-round` | What the timer runs every five minutes: `t3-takeover --auto`, `t3-timers`, `t3-note --send`, `t3-inbox --pass-on`, and `t3-orchestrator --watch`. |
+| `systemd/` | The three timers of the desktop: `t3-round`, `t3-backup` once a day, and `t3-openai-watch` every hour. |
+| `launchd/` | The two jobs of the laptop: `t3-round`, and `t3-backup` once a day. See "The timers on the laptop". |
 | `tests/` | The tests. They use temporary home folders and stand-in commands. |
 
 ## Logins
@@ -149,8 +151,28 @@ Do these steps on the desktop:
    only prints the link.
 5. Start the timers: `systemctl --user enable --now t3-orchestrator.timer t3-backup.timer t3-openai-watch.timer`.
 
-`install` does not start the timers. It copies the files and does not link them. After a `git pull`,
+On the desktop, `install` does not start the timers. It copies the files and does not link them. After a `git pull`,
 run it again. A second run without a change in the sources changes nothing.
+
+### The timers on the laptop
+
+`t3/install laptop` writes `~/Library/LaunchAgents/local.herdr.t3-orchestrator.plist` and `local.herdr.t3-backup.plist`, and
+loads each one that changed. The logs are in `~/.herdr/logs`.
+
+| To | Run |
+|---|---|
+| See the last rounds | `tail -n 40 ~/.herdr/logs/t3-orchestrator.log` |
+| See the exit code of the last round | `launchctl print gui/$(id -u)/local.herdr.t3-orchestrator` |
+| Start a round now | `launchctl kickstart gui/$(id -u)/local.herdr.t3-orchestrator` |
+| Stop the rounds | `launchctl bootout gui/$(id -u)/local.herdr.t3-orchestrator` |
+
+- Each round keeps the Mac awake for 10 minutes, but only on the charger. With the lid closed or on the battery, the Mac can
+  sleep, and then no timer runs.
+- T3 Code must be open, because it runs the scheduled tasks.
+- `t3-backup` makes no copy on the desktop, because a call to the desktop starts WSL there.
+- The desktop has two more jobs, and the laptop has no job for them. `t3-openai-watch` needs `openai-watch.json`.
+  `herdr-private backup` needs `HERDR_BACKUP_REPO` and the file `backup-leave-out`. Do not run that backup without this file:
+  it names what must stay out of the copy.
 
 `install` keeps each setting that it does not own. Before its first change of `~/.t3/userdata/settings.json`, it copies the file to
 `settings.json.before-herdr-setup` in the same folder. Later runs keep that copy.
@@ -183,7 +205,7 @@ Keep `herdr-core.service`, because `hc exec` connects the two machines.
 While `~/.herdr/orchestrator/t3-thread` exists, `herdr-orchestrator` starts nothing, and `herdr/install desktop` keeps the
 Herdr timers of the orchestrator off. So there is never a second orchestrator.
 
-An update of `hc` can put back its own link. The timer on the desktop repairs it. On the laptop, run `t3-hc on` again.
+An update of `hc` can put back its own link. `t3-round` repairs it.
 
 ## Timers
 
@@ -192,6 +214,9 @@ time of a row. To see the differences without a change, run `t3-timers --check`.
 
 T3 Code skips a daily run that it missed by more than ten minutes. `t3-timers` runs it then, up to 12 hours late. Of one
 row, it runs only the newest missed time. A one-time run that never ran shows as `overdue`.
+
+When the work moves to another machine, `t3-timers` makes all tasks there. A one-time row of a worker that was due during
+the move runs once, up to 12 hours late. If the digest already has its result, the row goes away.
 
 ## OpenAI watch
 
@@ -267,7 +292,7 @@ These ways past it stay open. The watch above finds them, and the hard limit at 
 `t3-codex` stands in front of `codex`. It refuses `codex exec` when 50% of the week of the ChatGPT plan is used, or when the
 plan cannot be read. The other half stays for real work, and no test run takes paid credits. For a review or other real
 work, set `CODEX_WORK=1`. Then the limit is 95%. All other commands of `codex` pass unchanged.
-The timer runs `t3-codex on` every 5 minutes, because an update of `codex` puts back its own link. To stop it, take
+`t3-round` runs `t3-codex on` every 5 minutes, because an update of `codex` puts back its own link. It leaves a `codex` that is no link as it is. To stop it, take
 `t3-codex on` out of `t3-orchestrator.service`, then run `t3-codex off`.
 
 ## Quiet orchestrator thread

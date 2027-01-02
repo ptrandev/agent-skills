@@ -1,6 +1,8 @@
 """t3/install: the settings of T3 Code, the rules, and the scripts."""
 
 import json
+import plistlib
+from pathlib import Path
 
 from scratch import T3, ScratchHome
 
@@ -61,6 +63,20 @@ class Install(ScratchHome):
         self.install("desktop")
         self.assertEqual({unit.name: unit.read_bytes() for unit in units.iterdir()},
                          {unit.name: unit.read_bytes() for unit in (T3 / "systemd").iterdir()})
+
+    def test_launch_agents_only_on_the_laptop(self):
+        agents = self.home / "Library/LaunchAgents"
+        self.install("desktop")
+        self.assertFalse(agents.exists())
+        self.stub("launchctl", f"touch {self.home}/touched")
+        self.install("laptop")
+        self.assertEqual({path.name for path in agents.iterdir()}, {path.name for path in (T3 / "launchd").iterdir()})
+        for path in agents.iterdir():
+            job = plistlib.loads(path.read_bytes())
+            self.assertEqual(job["Label"], path.stem)
+            self.assertTrue(Path(job["ProgramArguments"][0]).is_file(), job["ProgramArguments"])
+            self.assertNotIn("@HOME@", path.read_text())
+        self.assertFalse((self.home / "touched").exists())  # The jobs of the real login stay as they are.
 
     def test_unknown_settings_stay_and_the_old_file_is_kept(self):
         old = json.dumps({

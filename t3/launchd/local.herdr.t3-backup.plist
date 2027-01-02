@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>local.herdr.t3-backup</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@HOME@/.local/bin/t3-backup</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>@HOME@/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>WorkingDirectory</key>
+	<string>@HOME@</string>
+	<!-- No HERDR_PEER here: a copy to the desktop would start WSL there. -->
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>4</integer>
+		<key>Minute</key>
+		<integer>50</integer>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>@HOME@/.herdr/logs/t3-backup.log</string>
+	<key>StandardErrorPath</key>
+	<string>@HOME@/.herdr/logs/t3-backup.log</string>
+</dict>
+</plist>
