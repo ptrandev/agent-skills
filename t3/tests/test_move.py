@@ -59,6 +59,7 @@ LOG_STUB = '#!/bin/bash\necho "$(basename "$0") $*" >>"$HOME/log"\n'
 SYSTEMCTL = LOG_STUB + """case "$*" in
   *is-active*) echo inactive; exit 3 ;;
   *list-unit-files*) cat "$HOME/enabled" 2>/dev/null ;;
+  *" disable "*) for unit in "$@"; do [ ! -L "$HOME/.config/systemd/user/$unit" ] || rm "$HOME/.config/systemd/user/$unit"; done ;;
   *"cat old-look.timer") printf '[Timer]\\nOnCalendar=2026-12-30 08:00\\nPersistent=true\\n' ;;
 esac
 exit 0
@@ -284,7 +285,9 @@ class Move(unittest.TestCase):
         desktop.write(desktop.work / "ledger.md", (desktop.work / "ledger.md").read_text() + "- news of the desktop\n")
         desktop.write(desktop.work / "timers.md", f"{TIMERS}| check | {due.minute} {due.hour} * * * | yes | routines | look |\n")
         (desktop.work / "briefs/cart.md").rename(desktop.work / "briefs/cart-2.md")
-        desktop.write(desktop.home / "enabled", "t3-orchestrator.timer enabled\nlogrotate.timer enabled\n")
+        desktop.write(desktop.home / "enabled", "t3-orchestrator.timer enabled\nherdr-backup.timer enabled\nlogrotate.timer enabled\n")
+        linked, target = desktop.home / ".config/systemd/user/herdr-backup.timer", desktop.git_root / "agent-skills/herdr/systemd/herdr-backup.timer"
+        linked.symlink_to(target)
         laptop.git("-C", tree, "checkout", "-q", "--", "a.txt")
         (tree / "new.bin").unlink()
         self.handoff(desktop)
@@ -302,7 +305,8 @@ class Move(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in (laptop.home / "Library/LaunchAgents").iterdir()),
                          ["com.other.plist", "local.herdr.reader.plist", "local.herdr.t3-backup.plist", "local.herdr.t3-orchestrator.plist"])
         log = desktop.lines("log")
-        self.assertIn("systemctl --user disable --now t3-orchestrator.timer", log)
+        self.assertIn("systemctl --user disable --now t3-orchestrator.timer herdr-backup.timer", log)
+        self.assertEqual(linked.readlink(), target)  # `disable` deletes this link, so the move puts it back.
         self.assertIn("docker stop db api", log)
         self.assertEqual((desktop.work / "gaming-stopped-containers.txt").read_text(), "db\napi\n")
         self.assertTrue((desktop.home / ".config/herdr-core/busy").exists())
@@ -377,7 +381,8 @@ class Move(unittest.TestCase):
         laptop.write(laptop.work / "ledger.md", "new\n")
 
         def files(machine):
-            return {str(path): path.read_bytes() for path in machine.home.rglob("*") if path.is_file() and "__pycache__" not in str(path)}
+            return {str(path): path.read_bytes() for path in machine.home.rglob("*") if path.is_file() and "__pycache__" not in str(path)
+                    and path.name != ".motd_shown"}  # The login shell of Ubuntu writes this one.
         before = files(laptop), files(desktop)
         self.assertIn("  copy: orchestrator/ledger.md", self.move(laptop, "desktop", "--check"))
         self.assertEqual((files(laptop), files(desktop)), before)

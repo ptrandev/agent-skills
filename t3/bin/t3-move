@@ -167,7 +167,8 @@ def jobs_off(role):
             run("launchctl", "bootout", f"gui/{os.getuid()}/{path.stem}", check=False)
             path.replace(JOBS / path.name)  # At the next login, macOS loads each file of that folder.
         return
-    ours = {path.name for path in (HOME / ".config/systemd/user").glob("*.timer")}
+    units = HOME / ".config/systemd/user"
+    ours = {path.name for path in units.glob("*.timer")}
     listed = run("systemctl", "--user", "list-unit-files", "--type=timer", "--state=enabled", "--no-legend", "--plain", check=False)
     if listed.returncode and listed.stderr.strip():  # An empty list also returns 1, without a message.
         raise Stop(f"systemctl --user list-unit-files failed: {listed.stderr.strip()[-400:]}")
@@ -176,7 +177,13 @@ def jobs_off(role):
     if on:
         before = UNITS.read_text().split() if UNITS.is_file() else []
         UNITS.write_text("\n".join(dict.fromkeys([*before, *on])) + "\n")
+        links = {units / name: os.readlink(units / name) for name in on if (units / name).is_symlink()}
         run("systemctl", "--user", "disable", "--now", *on)
+        for path, target in links.items():  # `disable` also deletes the link to a unit file in a repository.
+            if not path.is_symlink():
+                path.symlink_to(target)
+        if links:
+            run("systemctl", "--user", "daemon-reload")
     run("systemctl", "--user", "stop", "t3-orchestrator.service", check=False)
 
 
