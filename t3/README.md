@@ -34,7 +34,8 @@ worker on the laptop with `t3-worker --on laptop`. `t3-move` brings all work to 
 | `bin/t3-openai-watch` | Tells the worker `routines` once about each jump in the OpenAI spend. It uses no model. See "OpenAI watch". |
 | `bin/t3-from-herdr` | Moves one live Claude Code session from a Herdr terminal into T3 Code, with its conversation. |
 | `bin/t3-tell` | Sends a message to a thread by its name. |
-| `bin/no-icloud` | Runs a command that cannot open iCloud Drive. See "iCloud Drive". |
+| `bin/agent-fence` | Runs a command that can open only `~/Downloads` of the personal folders. See "Closed folders". |
+| `bin/codex-laptop` | The `codex` command of the laptop: its home folder, the fence, and the closed folders for its read-only mode. |
 | `bin/t3-hc` | Stands in front of `hc`, so that `hc send <name>` also reaches T3 threads. |
 | `bin/t3-wt-archive` | Removes a worktree with `herdr-wt-archive`. It refuses the worktree of an active thread. |
 | `bin/t3-worktree-setup` | Copies the ignored env files into a worktree that T3 Code creates, and runs the setup hook of the repo. |
@@ -181,29 +182,38 @@ loads each one that changed. The logs are in `~/.herdr/logs`.
 `install` keeps each setting that it does not own. Before its first change of `~/.t3/userdata/settings.json`, it copies the file to
 `settings.json.before-herdr-setup` in the same folder. Later runs keep that copy.
 
-## iCloud Drive
+## Closed folders
 
-On 2 January 2027, a worker ran `find /`. macOS then downloaded 29 GB of old iCloud files onto an almost full disk. Since then,
-`no-icloud` starts the commands of the agents on a Mac in a sandbox of macOS. Inside it, `~/Library/Mobile Documents`, `~/Desktop`,
-and `~/Documents` answer "Operation not permitted", also through a link. iCloud syncs all three. `~/Downloads` stays open.
-Put a file for an agent there.
+Of Phillip's personal folders on the Mac, an agent can open only `~/Downloads`. Put a file for an agent there. He decided this on
+2 January 2027, after a worker ran `find /` and macOS downloaded 29 GB of old iCloud files onto an almost full disk.
 
-| Start | Where the block is |
+`agent-fence` starts each command in a sandbox of macOS. A closed folder answers "Operation not permitted", also through a link.
+`agent-fence --closed` prints the list:
+
+- Each visible folder in the home folder that is not in `open_home` in the script. So a new folder there is closed until someone adds it.
+- iCloud Drive, Google Drive, and the data of personal apps in `~/Library`.
+- `/Volumes`, with the external disks and Time Machine. To open a disk image, run `hdiutil attach -mountpoint <folder in the temp folder>`.
+
+Hidden folders, loose files in the home folder, and the rest of `~/Library` stay open.
+
+| Start | Where the fence is |
 |---|---|
 | Each shell command, hook, and MCP server of Claude Code, on every login | `CLAUDE_CODE_SHELL_PREFIX` in `settings.json`, from `scripts/link-skills` |
-| The Read tool of Claude Code | The deny rules in `settings.json`, from `scripts/link-skills` |
+| The file tools of Claude Code | The deny rules in `settings.json`, from `scripts/link-skills` |
+| `codex` on the laptop, also from T3 Code | `bin/codex-laptop`. The read-only and workspace modes get the list as a permission profile. |
 | Claude Code and Codex in a Herdr terminal | `herdr/lib/worker-terminal.sh` |
-| The two jobs in `launchd/` | `ProgramArguments` in each file |
-| `codex` on the laptop, also from T3 Code | The last line of `~/.local/bin/codex`, which is not in this repository |
+| `hc run`, `hc exec`, and `hc file` | `bin/t3-hc` |
+| The setup hook of a new worktree | `bin/t3-worktree-setup` |
+| The `launchd` jobs | `ProgramArguments` in each file. `herdr-doctor` names a `local.herdr.*` job without the fence. |
 
+- After a change of the list, run `scripts/link-skills --scope user --host claude`. Run it also after a new folder in the home folder.
 - macOS has no privacy switch for iCloud Drive that stops T3 Code. Full Disk Access is off for it, and it still read the folder.
 - The setting `binaryPath` in T3 Code does the same for a whole session. A change of it stops every running session of that login.
-- These ways go around the block: a program that starts `sandbox-exec` itself (`codex exec -s read-only` does), a command that `hc`,
-  `launchctl`, or another service starts, the Codex in the ChatGPT app and in VS Code, and a session in the Claude app.
+- These ways go around the fence: a program that starts `sandbox-exec` itself, a new `launchd` job without `agent-fence`, a template of
+  `hc`, an app that `open` or `osascript` controls, Codex in the ChatGPT app and in VS Code, and a session in the Claude app.
   So the rule stays: never search `/`, `~`, or `~/Library` as a whole.
-- To make sure that the block works, run `ls "$HOME/Library/Mobile Documents"` in a session. It must fail.
-- To turn it off, remove `CLAUDE_CODE_SHELL_PREFIX` and the three `deny` rules from each `settings.json`. Running sessions keep
-  the prefix until they end, so leave `~/.local/bin/no-icloud` in place.
+- To turn it off, remove `CLAUDE_CODE_SHELL_PREFIX` and the `deny` rules from each `settings.json`. Running sessions keep the prefix
+  until they end, so leave `~/.local/bin/agent-fence` in place.
 
 ## Link the machines
 

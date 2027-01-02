@@ -2,6 +2,11 @@
 # T3 Code runs this in each worktree that it creates itself (a thread that Phillip starts by hand).
 # It copies the ignored env files and runs the setup hook of the repo, as herdr-wt-new does.
 set -euo pipefail
+# The setup hook is code of the repo, so it runs with the closed folders of the agents.
+fence=$HOME/.local/bin/agent-fence
+if [ -x "$fence" ] && [ -z "${IN_AGENT_FENCE:-}" ]; then
+  IN_AGENT_FENCE=1 exec "$fence" bash "$0" "$@"
+fi
 : "${T3CODE_PROJECT_ROOT:?}" "${T3CODE_WORKTREE_PATH:?}"
 . "${T3_HERDR_DIR:-$(dirname -- "$(readlink -f -- "$(command -v herdr-wt-new)")")/..}/lib/common.sh"
 

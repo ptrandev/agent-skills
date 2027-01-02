@@ -1,0 +1,81 @@
+#!/bin/bash
+# Runs a command that can open only one of Phillip's personal folders on a Mac: ~/Downloads. Its child processes have the
+# same limit. The folders that the work needs stay open. On Linux, it runs the command unchanged.
+#
+#   agent-fence COMMAND ARG...     run a program (Herdr, hc, codex, and launchd use this form)
+#   agent-fence 'COMMAND LINE'     run a shell line (Claude Code uses this form, through CLAUDE_CODE_SHELL_PREFIX)
+#   agent-fence --closed           print the closed folders, one on each line (link-skills and codex-laptop use this form)
+#
+# A search that enters iCloud Drive or Google Drive makes macOS download the files. The privacy settings of macOS have no
+# switch for it. t3/README.md, "Closed folders", owns the reasons and the gaps.
+
+# A visible folder in the home folder is closed if its name is not here. So a new personal folder is closed at once.
+# find_closed always closes Desktop and Documents, which iCloud syncs.
+open_home='Desktop|Documents|Applications|Downloads|Git|Library|atllasx-david-capture|conductor|fig-export|go|lookbook-city-boy|mockups|nltk_data|opt|perl5|scikit_learn_data|src'
+
+closed_library=(
+  "Mobile Documents" CloudStorage Containers "Group Containers" "Daemon Containers"
+  Mail Messages Calendars Contacts Reminders Photos Safari Cookies Passes HomeKit Finance FinanceBackup News Maps iTunes
+  CallServices Shortcuts Suggestions PersonalizationPortrait IntelligencePlatform Biome Assistant
+  "Application Support/"{CloudDocs,iCloud,FileProvider,Google/DriveFS,MobileSync,AddressBook,CallHistoryDB,CallHistoryTransactions}
+  "Application Support/"{FaceTime,Knowledge,Mail,Music,iMovie,Logic,"Final Cut Pro",Signal,"Telegram Desktop",BeeperTexts}
+  "Application Support/"{discord,zoom.us,Teams,Spotify,Notion,"Notion Calendar",Cron,Linear,1Password,com.openai.chat}
+  "Application Support/"{Arc,BraveSoftware,Firefox,Vivaldi,"Microsoft Edge",com.operasoftware.Opera}
+)
+# Docker, Xcode, Tailscale, and the computer use of Codex keep their files in these folders.
+open_containers=(
+  Containers/{com.docker.docker,com.apple.dt.Devices,com.apple.dt.AutomationModeUI}
+  "Group Containers/"{group.com.docker,group.com.apple.dt.Xcode.SecureSettingsContainer,59GAB85EFG.com.apple.dt.XcodeCloud}
+  "Group Containers/"{W5364U7YZB.group.io.tailscale.ipn.macos,W5364U7YZB.io.tailscale.ipn.macos,group.W5364U7YZB.io.tailscale.shared}
+  "Group Containers/"{2DC432GLL2.com.openai.codex.notifications,2DC432GLL2.com.openai.sky.CUAService}
+)
+
+closed=()
+find_closed() {
+  local folder
+  closed=("$HOME/Desktop" "$HOME/Documents")
+  for folder in "$HOME"/*/; do
+    folder=${folder%/}
+    [ ! -L "$folder" ] || continue
+    [[ ${folder##*/} =~ ^($open_home)$ ]] || closed+=("$folder")
+  done
+  for folder in "${closed_library[@]}"; do closed+=("$HOME/Library/$folder"); done
+  closed+=(/Volumes)
+}
+
+if [ "${1:-}" = --closed ]; then
+  [ ! -x /usr/bin/sandbox-exec ] || { find_closed; printf '%s\n' "${closed[@]}"; }
+  exit
+fi
+[ $# -gt 0 ] || { echo "usage: agent-fence COMMAND ARG... | agent-fence 'COMMAND LINE' | agent-fence --closed" >&2; exit 2; }
+[ $# -gt 1 ] || set -- /bin/bash -c "$1"
+
+[ -x /usr/bin/sandbox-exec ] || exec "$@"
+# Inside the fence, this folder is not readable, and macOS refuses a second sandbox.
+[ ! -d "$HOME/Desktop" ] || [ -r "$HOME/Desktop" ] || exec "$@"
+
+find_closed
+settings=() deny="" names="" open="" i=0
+for folder in "${closed[@]}"; do
+  settings+=(-D "C$i=$folder")
+  deny+=" (subpath (param \"C$i\"))" names+=" (literal (param \"C$i\"))"
+  i=$((i + 1))
+done
+for folder in "${open_containers[@]}"; do
+  settings+=(-D "C$i=$HOME/Library/$folder")
+  open+=" (subpath (param \"C$i\"))"
+  i=$((i + 1))
+done
+
+# The name of a closed folder stays visible, so that `ls -l ~` works.
+# The last rule is for programs that fail inside a sandbox, so they run outside it: ps, top, sudo, and crontab change the user,
+# `launchctl list` and `log show` show nothing, and sandbox-exec (Swift builds) and Chrome make a sandbox of their own.
+exec /usr/bin/sandbox-exec "${settings[@]}" -p "(version 1)
+(allow default)
+(deny file-read* file-write*$deny)
+(allow file-read-metadata$names)
+(allow file-read* file-write*$open)
+(allow process-exec* (with no-sandbox)
+  (literal \"/bin/ps\") (literal \"/usr/bin/top\") (literal \"/usr/bin/sudo\") (literal \"/usr/bin/crontab\")
+  (literal \"/bin/launchctl\") (literal \"/usr/bin/log\") (literal \"/usr/bin/sandbox-exec\")
+  (regex #\"/(Google Chrome|Google Chrome for Testing|Chromium|chrome-headless-shell)\$\"))" "$@"

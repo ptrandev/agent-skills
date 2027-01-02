@@ -108,7 +108,7 @@ def main():
                 "\n**Claude in Chrome.** It works only with the login Claude Ultra, because the extension is signed in to "
                 f'that account. Select the browser before your first browser action: the one named "{name}", else the one '
                 "with `isLocal` true, else another connected one. Name the browser in your report.\n")
-    for name in ("model-gate", "no-icloud", "t3-backup", "t3-codex", "t3-from-herdr", "t3-hc", "t3-inbox", "t3-move", "t3-note", "t3-openai-watch", "t3-orchestrator",
+    for name in ("agent-fence", "model-gate", "t3-backup", "t3-codex", "t3-from-herdr", "t3-hc", "t3-inbox", "t3-move", "t3-note", "t3-openai-watch", "t3-orchestrator",
                  "t3-round", "t3-takeover", "t3-tell", "t3-timers", "t3-worker", "t3-worktree-setup", "t3-wt-archive"):
         copy(HERE / "bin" / name, HOME / ".local/bin" / name, 0o755)
     for agent in (".claude", ".agents"):
@@ -122,6 +122,7 @@ def main():
         if shutil.which("systemctl"):
             subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
     else:
+        copy(HERE / "bin/codex-laptop", HOME / ".local/bin/codex", 0o755)
         launch_agents()
 
     # On the laptop, ~/.codex belongs to the ChatGPT app. The codex command and Herdr use ~/.codex-work.

@@ -40,9 +40,9 @@ print(json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "com
     [ -z "$session" ] || command+=(--resume "$session")
   fi
 
-  # Agents must not open iCloud Drive. t3/README.md, "iCloud Drive", owns the reason.
-  if [ -x "$HOME/.local/bin/no-icloud" ]; then
-    command=("$HOME/.local/bin/no-icloud" "${command[@]}")
+  # Agents open no personal folder except ~/Downloads. t3/README.md, "Closed folders", owns the reason.
+  if [ -x "$HOME/.local/bin/agent-fence" ]; then
+    command=("$HOME/.local/bin/agent-fence" "${command[@]}")
   fi
 
   RESUME_ARGV=("$worker" --resume)

@@ -189,21 +189,22 @@ EOF
   done | sort -u
 }
 
-# On a Mac, each shell command, hook, and MCP server of Claude Code runs through no-icloud, and the Read tool gets the same
-# block as a deny rule. t3/README.md, "iCloud Drive", owns the reason. The copy must exist before a setting names it,
-# because without it every shell command fails.
-no_icloud=$HOME/.local/bin/no-icloud
-icloud_json='{}'
-block_icloud() {
+# On a Mac, each shell command, hook, and MCP server of Claude Code runs through agent-fence, and its file tools get the same
+# closed folders as deny rules. t3/README.md, "Closed folders", owns the reason. The copy must exist before a setting names
+# it, because without it every shell command fails.
+fence=$HOME/.local/bin/agent-fence
+fence_json='{}'
+close_folders() {
   [ "$(uname)" = Darwin ] || return 0
-  if [ "$dry_run" = false ] && ! cmp -s "$repo_root/t3/bin/no-icloud" "$no_icloud"; then
-    mkdir -p "$(dirname -- "$no_icloud")"
+  if [ "$dry_run" = false ] && ! cmp -s "$repo_root/t3/bin/agent-fence" "$fence"; then
+    mkdir -p "$(dirname -- "$fence")"
     # Running sessions read this file at each command, so it changes in one step.
-    cp "$repo_root/t3/bin/no-icloud" "$no_icloud.new" && chmod 755 "$no_icloud.new" && mv -f "$no_icloud.new" "$no_icloud" || return 1
-    echo "copied  no-icloud $no_icloud"
+    cp "$repo_root/t3/bin/agent-fence" "$fence.new" && chmod 755 "$fence.new" && mv -f "$fence.new" "$fence" || return 1
+    echo "copied  agent-fence $fence"
   fi
-  icloud_json=$(jq -n --arg prefix "$no_icloud" '{env: {CLAUDE_CODE_SHELL_PREFIX: $prefix}, permissions: {deny: [
-    "Read(~/Library/Mobile Documents/**)", "Read(~/Desktop/**)", "Read(~/Documents/**)"]}}')
+  fence_json=$("$repo_root/t3/bin/agent-fence" --closed | jq -R --arg home "$HOME/" '
+    if startswith($home) then "~/" + ltrimstr($home) else "/" + . end | "Read(\(.)/**)", "Edit(\(.)/**)"' |
+    jq -s --arg prefix "$fence" '{env: {CLAUDE_CODE_SHELL_PREFIX: $prefix}, permissions: {deny: .}}')
 }
 
 apply_settings() {
@@ -214,10 +215,10 @@ apply_settings() {
   current_settings='{}'
   [ -f "$settings_file" ] && current_settings=$(cat "$settings_file")
   new_settings=$(printf '%s\n' "$current_settings" | jq --argjson off "$names_json" --argjson shared "$shared_json" \
-    --argjson icloud "$icloud_json" '
+    --argjson fence "$fence_json" '
     (.permissions.deny // []) as $deny
-    | . * $shared * $icloud
-    | if $icloud == {} then . else .permissions.deny = $deny + ($icloud.permissions.deny - $deny) end
+    | . * $shared * $fence
+    | if $fence == {} then . else .permissions.deny = $deny + ($fence.permissions.deny - $deny) end
     | .skillOverrides = ((.skillOverrides // {}) | with_entries(select(.value != "off")))
       + ($off | map({key: ., value: "off"}) | from_entries)
     | if .skillOverrides == {} then del(.skillOverrides) else . end
@@ -250,7 +251,7 @@ if { [ "$is_herdr" = true ] || [ -f "$disabled_file" ]; } && [ "$selected_scope"
   set -- "$disabled_file"
   if [ "$is_herdr" = true ]; then
     shared_json=$(cat "$shared_settings")
-    block_icloud || exit 1
+    close_folders || exit 1
     set -- "$disabled_file" "$shared_disabled"
   fi
   names_json=$(for file in "$@"; do [ ! -f "$file" ] || { cat "$file"; echo; }; done | disabled_names | jq -R . | jq -cs .)

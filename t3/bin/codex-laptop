@@ -1,0 +1,46 @@
+#!/bin/bash
+# t3/install puts this at ~/.local/bin/codex on the laptop.
+# ~/.codex belongs to the ChatGPT app (personal account). Every other Codex uses ~/.codex-work, also from a script.
+# Codex and its commands run in agent-fence. The read-only and workspace modes of Codex make a sandbox of their own, which
+# replaces the fence. So this script gives Codex the closed folders as a permission profile for these modes.
+export CODEX_HOME="${CODEX_HOME:-$HOME/.codex-work}"
+bin=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+real=$HOME/.local/share/codex-cli/bin/codex
+
+mode="" command="" args=() value=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --) break ;;
+    -s|--sandbox) value=${2:-}; [ $# -lt 2 ] || shift ;;
+    --sandbox=*) value=${1#*=} ;;
+    -s?*) value=${1#-s} ;;
+    --dangerously-bypass-approvals-and-sandbox|--yolo) mode=full; args+=("$1") ;;
+    -c|--config) args+=("$1" "${2:-}"); case ${2:-} in sandbox_mode*|default_permissions*) mode=own ;; esac; [ $# -lt 2 ] || shift ;;
+    # The other options that take a value. Without this list, a value looks like a command.
+    -m|--model|-C|--cd|-p|--profile|-i|--image|-o|--output-last-message|--output-schema|--add-dir|--color|--enable|--disable|-a|--ask-for-approval)
+      args+=("$1" "${2:-}"); [ $# -lt 2 ] || shift ;;
+    -*) args+=("$1") ;;
+    *) [ -n "$command" ] || command=$1; args+=("$1") ;;
+  esac
+  case $value in
+    "") ;;
+    read-only|workspace-write) mode=$value ;;
+    *) mode=own; args+=(--sandbox "$value") ;;
+  esac
+  value=""
+  shift
+done
+
+# Without a mode, `codex exec` and `codex review` only read, and the chat can write in its folder.
+case $mode:$command in
+  :exec|:e|:review) mode=read-only ;;
+  :app-server|:login|:logout|:mcp|:mcp-server|:update|:completion|:sandbox|:apply|:features|:debug|:cloud|:help) mode=own ;;
+  :*) mode=workspace-write ;;
+esac
+base=""
+case $mode in read-only) base=:read-only ;; workspace-write) base=:workspace ;; esac
+if [ -n "$base" ]; then
+  folders=$("$bin/agent-fence" --closed | sed 's/.*/"&"="deny",/' | tr -d '\n')
+  args=(-c 'default_permissions="closed"' -c "permissions.closed={extends=\"$base\",filesystem={${folders%,}}}" ${args[@]+"${args[@]}"})
+fi
+exec "$bin/agent-fence" "$real" ${args[@]+"${args[@]}"} "$@"

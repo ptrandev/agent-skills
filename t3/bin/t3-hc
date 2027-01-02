@@ -41,4 +41,47 @@ if [ "${1:-}" = send ] && [ $# -ge 3 ]; then
     esac
   fi
 fi
+# The core of hc starts each program and opens each file, so the closed folders of the caller do not apply there. This part
+# puts the fence in front of a program, and refuses a file in a closed folder. `--on` names another machine, without a fence.
+# A single word that is no program is a template of hc, and stays as it is.
+fence=$bin/agent-fence
+[ -x "$fence" ] || exec "$real" "$@"
+case ${1:-} in
+  run|exec)
+    state=verb
+    for word; do
+      shift
+      case $state:$word in
+        verb:*) state=options ;;
+        value:*) state=options ;;
+        options:--on|options:--on=*) state=rest ;;
+        options:--) state=program; set -- "$@" "$word"; continue ;;
+        options:--name|options:--cwd|options:--label|options:--parent|options:--timeout|options:--env) state=value ;;
+        options:-*) ;;
+        options:*) state=program ;;
+      esac
+      if [ "$state" = program ]; then
+        state=rest
+        case $word in
+          # These set up the fence for themselves, and hc knows an agent by the name of its program.
+          claude|codex|*/claude|*/codex|*herdr-worker|*herdr-orchestrator) ;;
+          *[[:space:]]*) set -- "$@" "$fence" ;;
+          *) ! command -v "$word" >/dev/null 2>&1 || set -- "$@" "$fence" ;;
+        esac
+      fi
+      set -- "$@" "$word"
+    done ;;
+  file)
+    case " $* " in *" --on"*) ;; *)
+      for word; do
+        case $word in
+          /*|*/*)
+            if ! "$fence" test -r "$(dirname -- "$word")" || { [ -L "$word" ] && ! "$fence" test -r "$word"; }; then
+              echo "hc: $word is missing, or in a folder that is closed to agents" >&2
+              exit 1
+            fi ;;
+        esac
+      done ;;
+    esac ;;
+esac
 exec "$real" "$@"

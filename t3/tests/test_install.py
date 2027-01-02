@@ -27,7 +27,10 @@ class Install(ScratchHome):
         self.assertEqual(settings["fallbackModelSelection"]["instanceId"], "claudeAgent")
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         self.assertFalse(self.backup.exists())
+        self.assertFalse((self.home / ".local/bin/codex").exists())  # Only the laptop gets codex-laptop.
         for source in (T3 / "bin").iterdir():
+            if source.name == "codex-laptop":
+                continue
             script = self.home / ".local/bin" / source.name
             self.assertEqual(script.read_bytes(), source.read_bytes())
             self.assertTrue(script.stat().st_mode & 0o100)
@@ -70,6 +73,7 @@ class Install(ScratchHome):
         self.assertFalse(agents.exists())
         self.stub("launchctl", f"touch {self.home}/touched")
         self.install("laptop")
+        self.assertEqual((self.home / ".local/bin/codex").read_bytes(), (T3 / "bin/codex-laptop").read_bytes())
         self.assertEqual({path.name for path in agents.iterdir()}, {path.name for path in (T3 / "launchd").iterdir()})
         for path in agents.iterdir():
             job = plistlib.loads(path.read_bytes())

@@ -158,6 +158,8 @@ def services():
     if ROLE == "laptop":
         for plist in sorted((HOME / "Library/LaunchAgents").glob("local.herdr.*.plist")):
             yield "note", f"launchd job {plist.stem} is not in the repository"
+            if "/agent-fence<" not in plist.read_text():
+                yield "DIFFERENT", f"launchd job {plist.stem} can open the closed folders: put ~/.local/bin/agent-fence first"
         return
     if run("systemctl", "--user", "show-environment")[0]:
         yield "MISSING", "systemd user session: turn on systemd (SETUP.md, step 1)"
