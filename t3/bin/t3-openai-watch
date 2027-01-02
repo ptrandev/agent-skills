@@ -25,7 +25,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
-from threads import HOME, ORCHESTRATOR, STATE, active, noted, tell_routines  # noqa: E402
+from threads import HOME, ORCHESTRATOR, STATE, active, noted, only_the_owner, tell_routines  # noqa: E402
 
 CONFIG = HOME / ".config/herdr-core/openai-watch.json"
 MEMORY = ORCHESTRATOR / "openai-watch.json"
@@ -348,6 +348,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    if not args.out:
+        only_the_owner("t3-openai-watch")
     now = int(time.time())
     first = not MEMORY.is_file()
     state = {} if first else json.loads(MEMORY.read_text())

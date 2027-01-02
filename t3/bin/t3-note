@@ -5,7 +5,7 @@
   t3-note NAME TEXT --for-phillip   a result that Phillip asked for: the next summary carries it
   t3-note --send                    what the timer runs every 5 minutes: send the summary at 9:00 and 18:00, if it has a line
 
-The digest is ~/.herdr/orchestrator/digest.md on the desktop. On another machine, the command goes there.
+The digest is ~/.herdr/orchestrator/digest.md on the machine that has the work. On the other one, the command goes there.
 t3-timers reads it too: a timer without a line in the digest counts as a broken check.
 """
 
@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
-from threads import SENT, digest, note, orchestrator, summary, t3  # noqa: E402
+from threads import SENT, digest, elsewhere, note, only_the_owner, orchestrator, summary, t3  # noqa: E402
 
 HOURS = (9, 18)
 
@@ -38,6 +38,7 @@ def main():
         parser.error("pass NAME and TEXT, or --send")
     me = orchestrator()
     if args.send:
+        only_the_owner("t3-note")
         due = f"{last_time(datetime.now()).astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
         lines = summary(digest(), SENT.read_text().strip() if SENT.is_file() else "", due) if me else []
         if lines:
@@ -49,7 +50,7 @@ def main():
         note(args.name, args.text, args.for_phillip)
     else:
         command = ["t3-note", args.name, args.text, *["--for-phillip"] * args.for_phillip]
-        sys.exit(subprocess.run(["hc", "exec", "--on", "desktop", "--timeout", "60", "--", "sh", "-c",
+        sys.exit(subprocess.run(["hc", "exec", "--on", elsewhere() or "desktop", "--timeout", "60", "--", "sh", "-c",
                                  'PATH=$HOME/.local/bin:$PATH exec "$@"', "sh", *command]).returncode)
 
 

@@ -25,6 +25,7 @@ TIMERS = ORCHESTRATOR / "timers.md"
 HEAD = "| name | when | repeat | to | prompt |"  # The first line of its table.
 STARTING = ORCHESTRATOR / "starting"  # One locked file for each worker that t3-worker starts now, and its log.
 MOVED_FILE = ORCHESTRATOR / "t3-moved.json"  # {old Herdr address: name}, for `hc send t1ab`.
+OWNER = ORCHESTRATOR / "owner"  # "laptop 2027-01-02T00:52:13Z": the machine that has the work, since when. t3-move writes it.
 STATE = Path(os.environ.get("T3CODE_HOME", HOME / ".t3")) / "userdata/statev2.sqlite"
 LOCK_PAUSE = 5  # Seconds before each new try. t3 itself waits 5 seconds for the lock in each try.
 LOCK_PATIENCE = 180  # Seconds for all tries. On 1 Jan 2027 the server kept the lock for 82 seconds.
@@ -35,6 +36,24 @@ def local_env(name, default=""):
     env = Path(os.environ.get("HERDR_LOCAL_ENV", HOME / ".config/herdr-core/local.env"))
     return subprocess.run(["bash", "-c", '[ ! -f "$1" ] || . "$1"; printf %s "${!2:-$3}"', "_", env, name, default],
                           capture_output=True, text=True, check=True).stdout
+
+
+def owner():
+    """Return (the machine that has the work, since when), or ("", "") when the work never moved."""
+    words = OWNER.read_text().split() if OWNER.is_file() else []
+    return (words[0], words[1]) if len(words) > 1 else ("", "")
+
+
+def elsewhere():
+    """The name of the other machine when that one has the work, else None."""
+    name = owner()[0]
+    return name if name and name != local_env("HERDR_ROLE", name) else None
+
+
+def only_the_owner(script):
+    """End a script that must not run on both machines."""
+    if name := elsewhere():
+        sys.exit(f"{script}: the work is on the {name} since {owner()[1]}, so this machine does nothing. t3-move brings it back.")
 
 
 def codex_worker_effort(model, effort):
@@ -172,8 +191,8 @@ def wrote_since_its_run(thread, *readers):
 
 
 def orchestrator():
-    """Return the thread id of the orchestrator, or None when it does not run in T3 Code."""
-    return THREAD_FILE.read_text().strip() if THREAD_FILE.is_file() else None
+    """Return the thread id of the orchestrator, or None when it does not run in the T3 Code of this machine."""
+    return THREAD_FILE.read_text().strip() if THREAD_FILE.is_file() and not elsewhere() else None
 
 
 def for_worker(name, text):

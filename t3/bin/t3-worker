@@ -32,8 +32,8 @@ REPORTS = HOME / ".herdr/reports"
 STATE = Path(os.environ.get("T3CODE_HOME", HOME / ".t3")) / "userdata/statev2.sqlite"
 sys.path.insert(0, str(HOME / ".t3/setup"))
 from logins import INSTANCES, pin  # noqa: E402
-from threads import (ORCHESTRATOR, active, codex_worker_effort, launch, local_env, lock_start, orchestrator,  # noqa: E402
-                     report_start, write_start)
+from threads import (ORCHESTRATOR, active, codex_worker_effort, launch, local_env, lock_start, only_the_owner,  # noqa: E402
+                     orchestrator, report_start, write_start)
 
 SETUP_SECONDS = 9 * 60  # A setup that takes longer hangs. hc exec stops the start on another machine after 600 seconds.
 CLAUDE = ("team", "ultra")
@@ -120,7 +120,11 @@ def new_worktree(repo, branch):
     sys.stderr.write(output)
     if made.returncode:
         die("herdr-wt-new failed")
-    return output.strip().splitlines()[-1]
+    place = output.strip().splitlines()[-1]
+    # Commits and edits of this branch that came from the other machine. Without them, this command does nothing.
+    if which("t3-move"):
+        subprocess.run(["t3-move", "--apply", place], stdout=sys.stderr)
+    return place
 
 
 def to_ledger(started, args):
@@ -187,6 +191,8 @@ def main():
     mode.add_argument("--unattended", action="store_const", const="unattended", dest="mode")
     mode.add_argument("--ship", action="store_const", const="ship", dest="mode")
     args = parser.parse_args()
+    if not args.foreground:  # The machine that has the work can start a worker on the other one.
+        only_the_owner("t3-worker")
 
     # t3-takeover leaves such a worker on this login. It waits for the reset, because its task needs this login.
     keeps = "ultra" if args.chrome or args.profile == "ultra" else "chatgpt" if args.agent == "codex" else None
@@ -318,6 +324,8 @@ def first_message(args, brief, folder, codex, effort):
         MODES[args.mode or "attended"],
         f"Your folder: {folder}",
     ]
+    if (Path(folder) / ".context/handoff.md").is_file():
+        lines.append("Work on this task is there already. After the brief, read .context/handoff.md in your folder, and continue from it.")
     if codex:
         lines.append(f"Before you act, read {HOME}/.t3/setup/session.md. The part \"Worker\" applies to you.")
     if effort == "xhigh":

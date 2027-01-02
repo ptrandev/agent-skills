@@ -3,6 +3,7 @@
 
   t3-timers            create, change, and delete tasks until they match the file
   t3-timers --check    print the differences, and change nothing
+  t3-timers --off      delete our scheduled tasks, because the work moves to the other machine. timers.md stays
 
 T3 Code has no cron, so one row can become more than one task. The column `to` names the thread that gets the prompt.
 A worker gets it in a fresh session, so its context stays small. If its thread is gone, the worker `routines` gets it.
@@ -27,8 +28,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path.home() / ".t3/setup"))
 from logins import INSTANCES, Room  # noqa: E402
-from threads import (HOME, ORCHESTRATOR, ROUTINES, TIMERS, active, call, for_worker, noted, orchestrator, rows, show, t3,  # noqa: E402
-                     tell_routines)
+from threads import (HOME, ORCHESTRATOR, ROUTINES, TIMERS, active, call, for_worker, noted, only_the_owner, orchestrator, rows,  # noqa: E402
+                     show, t3, tell_routines)
 
 PREFIX = "herdr-timer:"
 STATE_FILE = ORCHESTRATOR / "t3-timers.json"
@@ -233,8 +234,11 @@ def standing(check):
 
 def main():
     check = sys.argv[1:] == ["--check"]
+    if sys.argv[1:] == ["--off"]:
+        return off()
     if sys.argv[1:] and not check:
         sys.exit(__doc__)
+    only_the_owner("t3-timers")
     me = orchestrator()
     if not me:
         sys.exit("t3-timers: there is no orchestrator thread. Run t3-orchestrator.")
@@ -359,6 +363,17 @@ def update(me, check):
     for key in delete:
         state["watched"].pop(key, None)
     save_state(state)
+
+
+def off():
+    """The state goes away too, because it belongs to the tasks. The next run without an option makes both again."""
+    with STATE_FILE.with_suffix(".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        ours = [task["id"] for task in call(["scheduledTasks.subscribe", {}])[0]["tasks"] if task["id"].startswith(PREFIX)]
+        if ours:
+            call(*[["scheduledTasks.delete", {"id": key}] for key in ours])
+        STATE_FILE.unlink(missing_ok=True)
+    print(f"timers: {len(ours)} deleted")
 
 
 def row_of(key):

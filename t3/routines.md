@@ -6,6 +6,7 @@ The orchestrator reads a very long context at each message. **You exist so that 
 
 ## Each message
 
+0. Run `t3-move --owner`. If it exits with an error, the other machine has the work: end your turn now, and change nothing.
 1. Do the prompt. "The orchestrator" in an older prompt or brief means you, except where it receives a message.
 2. Write one line to the digest, also when nothing is new: `t3-note <name> "<result>"`.
    `<name>` is the name in `[Timer <name>]`. Without that line, an alarm comes after 90 minutes.

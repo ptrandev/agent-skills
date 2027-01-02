@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from threads import ORCHESTRATOR, STATE, orchestrator
+from threads import ORCHESTRATOR, STATE, THREAD_FILE, elsewhere, orchestrator
 
 INBOX = ORCHESTRATOR / "inbox.jsonl"  # The open entries. t3-inbox --done moves them to HANDLED.
 HANDLED = ORCHESTRATOR / "inbox-handled.jsonl"
@@ -21,7 +21,9 @@ TURN = 5              # A younger turn can be the short one of another held mess
 STALE = 12 * 3600     # A turn without an end that started before this is not a running turn.
 KEEP = 30 * 86400
 EMERGENCY = re.compile(r"(\[[^\]\n]*\]\s*)?EMERGENCY:")
-MOVES = ("Automatic message from t3-orchestrator,", "You moved to the login ")  # A login move needs both of its turns.
+LATE = ORCHESTRATOR.parent / "move/late-messages.jsonl"  # What came here after the work moved to the other machine.
+# A login move needs both of its turns. t3-move wakes the orchestrator of the other machine.
+MOVES = ("Automatic message from t3-orchestrator,", "Automatic message from t3-move,", "You moved to the login ")
 MESSAGE = """select m.message_id, m.run_id, m.created_at, m.payload_json, t.title
              from orchestration_v2_projection_messages m left join orchestration_v2_projection_threads t
                on t.thread_id = json_extract(m.payload_json, '$.senderThreadId')
@@ -140,7 +142,8 @@ def done(last):
 
 def hold(prompt, session):
     """Decide about a message that is on its way to Claude. Return the answer of the hook, or None to let it through."""
-    thread = orchestrator()
+    other = elsewhere()
+    thread = THREAD_FILE.read_text().strip() if THREAD_FILE.is_file() else None
     if not thread:
         return None
     with connect() as db:
@@ -150,6 +153,12 @@ def hold(prompt, session):
                 break
         else:
             return None
+        if other:
+            if message["typed"]:
+                return None
+            LATE.parent.mkdir(parents=True, exist_ok=True)
+            write(LATE, [*read(LATE), {"at": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}", "from": message["from"], "text": message["text"]}])
+            return {"decision": "block", "reason": f"The work is on the {other}. This message waits in {LATE} until it comes back."}
         if message["typed"]:
             items = entries()
             if not items:

@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path.home() / ".t3/setup"))
 from inbox import phillip_is_away  # noqa: E402
 from logins import (BUSY, INSTANCES, ORDER, RESUME, STATE_FILE as TAKEOVER_FILE, Room, end_runs, is_over,  # noqa: E402
                     load as takeover_state, login_of, messages_of, quoted, replace_routines, with_stops)
-from threads import (ORCHESTRATOR, ROUTINES, THREAD_FILE, active, active_on, by_agent, note, projects,  # noqa: E402
+from threads import (ORCHESTRATOR, ROUTINES, THREAD_FILE, active, active_on, by_agent, note, only_the_owner, projects,  # noqa: E402
                      report_dead_starts, show, t3, tell_routines, wrote_since_its_run)
 
 MODELS = {"team": ("claude-opus-5-6", "effort"), "ultra": ("claude-opus-5-6", "effort"), "chatgpt": ("gpt-6.2-sol", "reasoningEffort")}
@@ -293,6 +293,7 @@ def main():
     action.add_argument("--dry-run", action="store_true")
     action.add_argument("--to", choices=ORDER)
     args = parser.parse_args()
+    only_the_owner("t3-orchestrator")
     os.chdir(ORCHESTRATOR)
     try:
         if args.watch or args.dry_run or args.to:

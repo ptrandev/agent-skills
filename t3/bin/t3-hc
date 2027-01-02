@@ -25,14 +25,19 @@ esac
 
 if [ "${1:-}" = send ] && [ $# -ge 3 ]; then
   case $2 in -*) exec "$real" "$@" ;; esac
-  if [ -f "$HOME/.herdr/orchestrator/t3-thread" ]; then
-    "$bin/t3-tell" "${2#desktop/}" "$3"
+  # The file `owner` names the machine that has the work. Without it, that is the one with the orchestrator thread.
+  owner=$(cut -d' ' -f1 "$HOME/.herdr/orchestrator/owner" 2>/dev/null)
+  env=$HOME/.config/herdr-core/local.env
+  role=$([ ! -f "$env" ] || . "$env"; printf %s "${HERDR_ROLE:-${owner:-desktop}}")
+  away=${owner:-desktop}
+  if [ -f "$HOME/.herdr/orchestrator/t3-thread" ] && [ "${owner:-$role}" = "$role" ]; then
+    "$bin/t3-tell" "${2#"$role"/}" "$3"
     code=$?
     [ "$code" = 3 ] || exit "$code"
   else
-    # The orchestrator is on the desktop. The hc there decides.
-    case $2 in orchestrator|desktop/*)
-      exec "$real" exec --on desktop --timeout 180 -- sh -c 'exec "$HOME/.local/bin/hc" send "$1" "$2"' sh "${2#desktop/}" "$3" ;;
+    # The orchestrator is on the other machine. The hc there decides.
+    case $2 in orchestrator|"$away"/*)
+      exec "$real" exec --on "$away" --timeout 180 -- sh -c 'exec "$HOME/.local/bin/hc" send "$1" "$2"' sh "${2#"$away"/}" "$3" ;;
     esac
   fi
 fi
