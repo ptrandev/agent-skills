@@ -15,11 +15,11 @@ cloud="$HOME/Library/Mobile Documents"
 [ -r "$cloud" ] || exec "$@"
 
 # These programs fail inside a sandbox, so they run outside it: ps, top, sudo, and crontab change the user, `launchctl list`
-# shows an empty list, and sandbox-exec (Swift builds, Codex) and Chrome make a sandbox of their own.
+# and `log show` show nothing, and sandbox-exec (Swift builds, Codex) and Chrome make a sandbox of their own.
 exec /usr/bin/sandbox-exec -D "CLOUD=$cloud" -D "DESKTOP=$HOME/Desktop" -D "DOCUMENTS=$HOME/Documents" -p '(version 1)
 (allow default)
 (deny file-read* file-write* (subpath (param "CLOUD")) (subpath (param "DESKTOP")) (subpath (param "DOCUMENTS")))
 (allow process-exec* (with no-sandbox)
   (literal "/bin/ps") (literal "/usr/bin/top") (literal "/usr/bin/sudo") (literal "/usr/bin/crontab")
-  (literal "/bin/launchctl") (literal "/usr/bin/sandbox-exec")
+  (literal "/bin/launchctl") (literal "/usr/bin/log") (literal "/usr/bin/sandbox-exec")
   (regex #"/(Google Chrome|Google Chrome for Testing|Chromium|chrome-headless-shell)$"))' "$@"

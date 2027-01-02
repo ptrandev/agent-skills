@@ -45,6 +45,7 @@ class NoICloud(ScratchHome):
     def test_programs_that_fail_in_a_sandbox_still_work(self):
         self.assertIn("launchd", self.call("ps", "-p", "1", "-o", "comm=").stdout)
         self.assertGreater(len(self.call("launchctl", "list").stdout.splitlines()), 1)
+        self.assertNotIn("sandboxed", self.call("/usr/bin/log show --last 1s 2>&1").stdout)
         self.assertEqual(self.call("sandbox-exec", "-p", "(version 1)(allow default)", "/bin/echo", "ok").stdout, "ok\n")
 
     @unittest.skipUnless(sys.platform == "darwin", "link-skills sets this block only on a Mac")
