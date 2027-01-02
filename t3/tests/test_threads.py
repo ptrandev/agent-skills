@@ -36,10 +36,12 @@ class Retry(unittest.TestCase):
         (self.home / "t3").write_text(STUB)
         (self.home / "t3").chmod(0o755)
         self.threads = module_of("threads_alone", T3 / "lib/threads.py")
+        self.sleep = mock.Mock(side_effect=self.pass_time)
+        # A clock of its own, because subprocess uses the real one while it waits for a slow command.
+        clock = mock.Mock(monotonic=lambda: self.clock, sleep=self.sleep)
         for patch in (mock.patch.dict(os.environ, PATH=f"{self.home}:{os.environ['PATH']}"),
-                      mock.patch.object(self.threads.time, "monotonic", lambda: self.clock),
-                      mock.patch.object(self.threads.time, "sleep", side_effect=self.pass_time)):
-            self.sleep = patch.start()
+                      mock.patch.object(self.threads, "time", clock)):
+            patch.start()
             self.addCleanup(patch.stop)
 
     def pass_time(self, pause):
